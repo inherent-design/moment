@@ -1,7 +1,7 @@
 {
   "name": "@inherent.design/moment",
   "version": "0.2.0-preview.2",
-  "description": "Local contextual memory, evidence and governed coordination for agents",
+  "description": "Local contextual memory, evidence, and governed coordination for agents",
   "type": "module",
   "license": "Apache-2.0",
   "scripts": {
@@ -45,7 +45,7 @@
     "ajv": "8.20.0"
   },
   "packageManager": "pnpm@12.18.0",
-  "author": "inherent.design",
+  "author": "inherent.design contributors",
   "homepage": "https://github.com/inherent-design/moment#readme",
   "repository": {
     "type": "git",

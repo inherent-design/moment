@@ -76,7 +76,7 @@ The tracked [implementation goal](docs/development/implementation-goal.md) is re
 
 ## Development and distribution
 
-Moment is an inherent.design project, licensed under [Apache-2.0](LICENSE). Source and issues are hosted at [inherent-design/moment](https://github.com/inherent-design/moment). Read [AGENTS.md](AGENTS.md) before changing contracts.
+Moment is developed by inherent.design contributors and licensed under [Apache-2.0](LICENSE). Source and issues are hosted at [inherent-design/moment](https://github.com/inherent-design/moment). Read [AGENTS.md](AGENTS.md) before changing contracts.
 
 The public preview package is `@inherent.design/moment`. With the required Node.js version available, install the preview using pnpm:
 
