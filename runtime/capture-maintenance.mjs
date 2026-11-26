@@ -7,7 +7,7 @@ import {canonical,digest,bytesDigest,fail,DomainError} from './json.mjs';
 import {readPrivateJson,readPrivateBytes,publishPrivate,replacePrivate} from './private-files.mjs';
 import {validateSurface} from './bindings.mjs';
 import {parseJson} from './wire.mjs';
-import {captureDirectory,captureLock,settleCaptureLock,payloadPath,retainedCapture,selectCaptureRuns} from './captures.mjs';
+import {captureDirectory,captureLock,settleCaptureLock,payloadPath,retainedCapture,readCaptureHead,selectCaptureRuns,captureFrontier} from './captures.mjs';
 
 const maximumOperationBytes=1073741824;
 function alive(pid){if(!Number.isSafeInteger(pid)||pid<1)return false;try{process.kill(pid,0);return true;}catch{return false;}}
@@ -21,6 +21,7 @@ function currentFiles(policyFile,custodyFile){
   return {policy,custody,policyDigest,custodyDigest};
 }
 function included(scope,target){return core.textContains(scope.map(canonical),canonical(target));}
+const supportDigest=(retained,frontier)=>digest(retained.manifest.formatVersion===2?{manifest:retained.support,pages:frontier.basis}:retained.support);
 const authorityEpoch=context=>{
   if(!Number.isSafeInteger(context.authorityRevision)||context.authorityRevision<0||context.authorityRevision>context.revision)fail('CAPABILITY_UNAVAILABLE','Scoped capture admission requires an epoch-aware context reader; preserve the whole-context fence on older hosts');
   return context.authorityRevision;
@@ -29,6 +30,16 @@ function scopedHost(description,target){
   if(description.systemId!==target.systemId)fail('IDENTITY_CONFLICT','Capture admission host belongs to another system');
   if(description.captureAdmission!=='scoped-v1')fail('CAPABILITY_UNAVAILABLE','Running host does not advertise scoped capture admission; a retained epoch field alone is insufficient');
   if(typeof description.principalId!=='string'||!description.principalId)fail('CAPABILITY_UNAVAILABLE','Scoped capture admission requires an authenticated principal observation');
+}
+async function scopedDescription(domain,target){
+  let value;
+  try{value=await domain('system.describe',{protocolVersion:'0.1',includeCapabilities:true});}
+  catch(error){if(['INVALID_ARGUMENT','UNSUPPORTED_VERSION'].includes(error.code))fail('CAPABILITY_UNAVAILABLE','Running host does not support scoped capture admission negotiation');throw error;}
+  scopedHost(value,target);return value;
+}
+async function captureContext(domain,target,scoped){
+  try{return await domain('context.get',{contextId:target.contextId,...(scoped?{includeAuthorityRevision:true}:{})});}
+  catch(error){if(scoped&&['INVALID_ARGUMENT','UNSUPPORTED_VERSION'].includes(error.code))fail('CAPABILITY_UNAVAILABLE','Running host cannot supply the requested capture authority epoch');throw error;}
 }
 const nativePath=fileURLToPath(new URL('./capture-native.py',import.meta.url));
 
@@ -75,13 +86,14 @@ export async function planCaptureMaintenance(root,input,domain,backend=nativeCap
   const {policy,custody,policyDigest,custodyDigest}=currentFiles(input.policyFile,input.custodyFile);
   if(!included(policy.scope,input.target)||!included(custody.scope,input.target))fail('FORBIDDEN','Capture target is outside the coordinated policy scope');
   if(!core.captureTargets(input.pairs.map(x=>x.targetId),policy.maximumFiles))fail('LIMIT_EXCEEDED','Select bounded distinct target payloads');
-  const context=await domain('context.get',{contextId:input.target.contextId}),incident=await domain('incident.get',{contextId:input.target.contextId,incidentId:input.target.incidentId});
+  const description=input.admission==='scoped'?await scopedDescription(domain,input.target):undefined;
+  const context=await captureContext(domain,input.target,!!description),incident=await domain('incident.get',{contextId:input.target.contextId,incidentId:input.target.incidentId});
   const retained=await retainedCapture(root,input.target,domain);if(!retained||retained.head.digest!==input.manifestDigest)fail('REVISION_CONFLICT','Selected capture disposition changed or is unavailable','refresh');
-  const manifest=retained.manifest,roots=[join(root,'incidents',input.target.incidentId,'captures')],protectedPaths=[...manifest.payloads.filter(x=>core.captureProtection(x)).map(x=>payloadPath(root,input.target,x.path)),...custody.exclusions.map(x=>payloadPath(root,input.target,x))],items=[],deferred=[];
+  const manifest=retained.manifest,frontier=await captureFrontier(manifest,domain),entries=frontier.payloads,roots=[join(root,'incidents',input.target.incidentId,'captures')],protectedPaths=[...entries.filter(x=>core.captureProtection(x)).map(x=>payloadPath(root,input.target,x.path)),...custody.exclusions.map(x=>payloadPath(root,input.target,x))],items=[],deferred=[];
   if(!core.captureSurvivors(input.pairs.map(x=>x.sourceId),input.pairs.map(x=>x.targetId)))fail('INVALID_ARGUMENT','A retained survivor cannot also be replaced in the same plan');
   let bytes=0;
   for(const pair of input.pairs){
-    const source=manifest.payloads.find(x=>x.id===pair.sourceId),target=manifest.payloads.find(x=>x.id===pair.targetId);
+    const source=entries.find(x=>x.id===pair.sourceId),target=entries.find(x=>x.id===pair.targetId);
     if(!source||!target)fail('NOT_FOUND','Selected capture payload identity is unavailable');
     const reject=reason=>deferred.push({id:pair.targetId,reason});
     const candidate=core.captureCandidate(source,target,policy.kinds,bytes,policy.maximumBytes),reasons={CaptureCandidateProtected:'Protected, pinned or unsupported capture class',CaptureCandidateAbsent:'Exact local survivor/target representation is not present',CaptureCandidateDifferent:'Original byte identities differ',CaptureCandidateBudget:'Operation byte budget'};
@@ -98,9 +110,7 @@ export async function planCaptureMaintenance(root,input,domain,backend=nativeCap
   }
   const plan={formatVersion:1,id:input.id,operation:'exact-share',target:input.target,contextRevision:context.revision,manifestDigest:retained.head.digest,policyFile:resolve(input.policyFile),policyDigest,custodyFile:resolve(input.custodyFile),custodyDigest,roots,items,protectedPaths,deferred,retainedRunIds:selectCaptureRuns([manifest]),duplicateAllocatedUpperBound:core.captureSum(items.map(x=>x.before.allocated)),limitations:['Selected incident/frontier only; no claim of complete reverse-reference discovery.','Writer custody is cooperative and confirmed by the operator, not a security boundary.','Preserves paths, bytes and qualified metadata; inode/ctime change.','Allocated upper bounds and observed free-space changes do not measure exclusive APFS extents.','Exact byte sharing only; no raw retirement, orphan pruning or world/state effects.']};
   if(input.admission==='scoped'){
-    const description=await domain('system.describe',{protocolVersion:'0.1'});
-    scopedHost(description,input.target);
-    plan.admission={kind:'scoped',authorityRevision:authorityEpoch(context),principalId:description.principalId,incidentRevision:incident.revision,incidentDigest:incident.digest,supportDigest:digest(retained.support)};
+    plan.admission={kind:'scoped',authorityRevision:authorityEpoch(context),principalId:description.principalId,incidentRevision:incident.revision,incidentDigest:incident.digest,supportDigest:supportDigest(retained,frontier)};
     plan.limitations.push('Scoped admission binds the current authority epoch, selected incident/support and private custody; unrelated graph updates may continue.');
   }
   validateSurface('CaptureMaintenancePlan',plan);return plan;
@@ -124,29 +134,38 @@ export async function applyCaptureMaintenance(root,plan,domain,{backend=nativeCa
   if(existsSync(statePath)){if(canonical(readPrivateJson(statePath,524288))!==canonical(plan))fail('IDENTITY_CONFLICT','Retained maintenance plan differs');}
   else publishPrivate(statePath,canonical(plan)+'\n');
   const release=captureLock(root,plan.target,{operationDigest:identity,reconcile});
-  const check=async()=>{
+  const check=async(attempt=0)=>{
     const {policy,custody,policyDigest,custodyDigest}=currentFiles(plan.policyFile,plan.custodyFile);
     if(policyDigest!==plan.policyDigest||custodyDigest!==plan.custodyDigest||!included(policy.scope,plan.target)||!included(custody.scope,plan.target))fail('REVISION_CONFLICT','Capture policy/custody changed since preview','refresh');
-    const context=await domain('context.get',{contextId:plan.target.contextId});
+    const description=plan.admission?await scopedDescription(domain,plan.target):undefined,context=await captureContext(domain,plan.target,!!plan.admission);
     const current=await retainedCapture(root,plan.target,domain);if(!current||current.head.digest!==plan.manifestDigest)fail('REVISION_CONFLICT','Capture disposition changed since preview','refresh');
+    const frontier=await captureFrontier(current.manifest,domain),entries=frontier.payloads;
     let authority=true,incident=true,support=true,principal=true;
     if(plan.admission){
-      const selected=await domain('incident.get',{contextId:plan.target.contextId,incidentId:plan.target.incidentId}),description=await domain('system.describe',{protocolVersion:'0.1'});
-      scopedHost(description,plan.target);
+      const selected=await domain('incident.get',{contextId:plan.target.contextId,incidentId:plan.target.incidentId});
       authority=authorityEpoch(context)===plan.admission.authorityRevision;
       incident=selected.revision===plan.admission.incidentRevision&&selected.digest===plan.admission.incidentDigest;
-      support=digest(current.support)===plan.admission.supportDigest;
+      support=supportDigest(current,frontier)===plan.admission.supportDigest;
       principal=description.systemId===plan.target.systemId&&description.principalId===plan.admission.principalId;
     }
     if(!core.captureAdmission(!!plan.admission,context.revision===plan.contextRevision,authority,incident,support,principal,context.state==='open'))fail('REVISION_CONFLICT','Capture admission basis changed since preview','refresh');
     if(!core.captureCapacity(plan.items.length,policy.maximumFiles,core.captureSum(plan.items.map(x=>x.before.size)),policy.maximumBytes))fail('LIMIT_EXCEEDED','Frozen plan exceeds current operation bounds');
-    const expectedProtected=[...current.manifest.payloads.filter(x=>core.captureProtection(x)).map(x=>payloadPath(root,plan.target,x.path)),...custody.exclusions.map(x=>payloadPath(root,plan.target,x))];if(canonical(expectedProtected)!==canonical(plan.protectedPaths))fail('FORBIDDEN','Protected capture frontier differs');
+    const expectedProtected=[...entries.filter(x=>core.captureProtection(x)).map(x=>payloadPath(root,plan.target,x.path)),...custody.exclusions.map(x=>payloadPath(root,plan.target,x))];if(canonical(expectedProtected)!==canonical(plan.protectedPaths))fail('FORBIDDEN','Protected capture frontier differs');
     if(!core.captureTargets(plan.items.map(x=>x.targetId),policy.maximumFiles)||!core.captureSurvivors(plan.items.map(x=>x.sourceId),plan.items.map(x=>x.targetId)))fail('INVALID_ARGUMENT','Select distinct replacements and unchanged survivors');
     // Reconstruct the allowlist from the current manifest; a hand-edited plan cannot add paths.
     const rootPath=join(root,'incidents',plan.target.incidentId,'captures');if(canonical(plan.roots)!==canonical([rootPath]))fail('INVALID_ARGUMENT','Capture plan roots differ');
     for(const item of plan.items){
-      const source=current.manifest.payloads.find(x=>x.id===item.sourceId),target=current.manifest.payloads.find(x=>x.id===item.targetId);
+      const source=entries.find(x=>x.id===item.sourceId),target=entries.find(x=>x.id===item.targetId);
       if(!source||!target||item.source!==payloadPath(root,plan.target,source.path)||item.target!==payloadPath(root,plan.target,target.path)||core.captureCandidate(source,target,policy.kinds,0,policy.maximumBytes)!=='CaptureCandidateReady'||core.captureObservedPair(source,target,item.source_before,item.before)!=='CapturePairReady')fail('FORBIDDEN','Plan is not eligible under its current payload manifest and qualified adapter');
+    }
+    const finalFiles=currentFiles(plan.policyFile,plan.custodyFile);
+    if(finalFiles.policyDigest!==plan.policyDigest||finalFiles.custodyDigest!==plan.custodyDigest||readCaptureHead(root,plan.target)?.digest!==plan.manifestDigest)fail('REVISION_CONFLICT','Capture custody/disposition changed during admission observation','refresh');
+    const after=await captureContext(domain,plan.target,!!plan.admission);
+    if(after.revision!==context.revision){
+      // Recollect once rather than bless a mixture of independent snapshots.
+      // A busy writer remains busy; this never freezes or rewinds its work.
+      if(plan.admission&&attempt===0)return check(1);
+      fail('REVISION_CONFLICT','Capture admission inputs changed while being observed; retain the plan and obtain a stable current basis','refresh');
     }
     return policy;
   };

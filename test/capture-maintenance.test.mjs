@@ -54,10 +54,18 @@ test('scoped admission requires an epoch-aware reader and still binds the exact 
 
 test('a retained epoch cannot impersonate a running host that maintains scoped admission',nativeOptions,async t=>{
  const f=await fixture(t),older=async(method,input)=>{const value=await f.domain(method,input);if(method==='system.describe'){const {captureAdmission,...legacy}=value;return legacy;}return value;};
- assert.equal((await older('context.get',{contextId:f.contextId})).authorityRevision,0);
+ assert.equal((await older('context.get',{contextId:f.contextId,includeAuthorityRevision:true})).authorityRevision,0);
  await assert.rejects(planCaptureMaintenance(f.root,{...f.request,admission:'scoped'},older),{code:'CAPABILITY_UNAVAILABLE'});
  const plan=await planCaptureMaintenance(f.root,{...f.request,admission:'scoped'},f.domain),before=statSync(f.replacement,{bigint:true});
  await assert.rejects(applyCaptureMaintenance(f.root,plan,older),{code:'CAPABILITY_UNAVAILABLE'});assert.equal(statSync(f.replacement,{bigint:true}).ino,before.ino);
+});
+
+test('a host rejecting new negotiation declines only scoped admission without a silent fence downgrade',nativeOptions,async t=>{
+ const f=await fixture(t);let inspected=0;
+ const older=async(method,input)=>{if(input.includeCapabilities||input.includeAuthorityRevision)throw new DomainError('INVALID_ARGUMENT','Old host input boundary');return f.domain(method,input);};
+ const backend=async(operation,input,options)=>{inspected++;return nativeCapture(operation,input,options);};
+ await assert.rejects(planCaptureMaintenance(f.root,{...f.request,admission:'scoped'},older,backend),{code:'CAPABILITY_UNAVAILABLE'});assert.equal(inspected,0);
+ assert.equal((await planCaptureMaintenance(f.root,f.request,older,backend)).items.length,1);
 });
 
 test('the native boundary rechecks scoped authority after staging and preserves the original on revocation',nativeOptions,async t=>{
@@ -76,6 +84,26 @@ test('a scoped native operation cannot silently fall back to a controller withou
  const f=await fixture(t),plan=await planCaptureMaintenance(f.root,{...f.request,admission:'scoped'},f.domain);
  await assert.rejects(applyCaptureMaintenance(f.root,plan,f.domain,{backend:(operation,input)=>nativeCapture(operation,input)}),{code:'CAPABILITY_UNAVAILABLE'});
  assert.deepEqual(readFileSync(f.source),readFileSync(f.replacement));
+});
+
+test('frontier observation cannot authorize staging across an authority change during its own reads',nativeOptions,async t=>{
+ const f=await fixture(t),plan=await planCaptureMaintenance(f.root,{...f.request,admission:'scoped'},f.domain);let reads=0;
+ const changing=async(method,input)=>{const value=await f.domain(method,input);if(method==='graph.query'&&input.selector.ids.includes(f.manifest.id)&&++reads===2){const context=await f.domain('context.get',{contextId:f.contextId});assert.equal(f.write('policy.activate',{policy:context.policy,evidence:{sources:[],method:'Owned mid-observation authority change',artifactDigests:[]}}).ok,true);}return value;};
+ await assert.rejects(applyCaptureMaintenance(f.root,plan,changing),{code:'REVISION_CONFLICT'});
+ assert.equal(existsSync(join(captureDirectory(f.root,f.target),'maintenance-'+digest(plan).slice(7)+'.journal.json')),false,'Revoked admission must stop before staging, not at a later boundary');
+});
+
+test('an admission response cannot conceal private custody changed while the controller was checking',nativeOptions,async t=>{
+ const f=await fixture(t),plan=await planCaptureMaintenance(f.root,{...f.request,admission:'scoped'},f.domain);let boundaries=0;
+ const backend=(operation,input,options)=>nativeCapture(operation,input,{...options,authorize:async()=>{await options.authorize();if(++boundaries===1)writeFileSync(f.custodyFile,canonical({...f.custody,confirmed:false})+'\n');}});
+ await assert.rejects(applyCaptureMaintenance(f.root,plan,f.domain,{backend}));
+ assert.equal(existsSync(join(captureDirectory(f.root,f.target),'maintenance-'+digest(plan).slice(7)+'.journal.json')),false,'Native custody must be checked after the controller response too');
+});
+
+test('a bounded admission recollection preserves unrelated work arriving during native observation',nativeOptions,async t=>{
+ const f=await fixture(t),plan=await planCaptureMaintenance(f.root,{...f.request,admission:'scoped'},f.domain),other=randomUUID();let reads=0;
+ const changing=async(method,input)=>{const value=await f.domain(method,input);if(method==='graph.query'&&input.selector.ids.includes(f.manifest.id)&&++reads===2)assert.equal(f.write('incident.create',{id:other,incident}).ok,true);return value;};
+ const receipt=await applyCaptureMaintenance(f.root,plan,changing);assert.equal(receipt.state,'complete');assert.equal((await f.domain('incident.get',{contextId:f.contextId,incidentId:other})).value.purpose,incident.purpose);assert.deepEqual(readFileSync(f.source),readFileSync(f.replacement));
 });
 
 test('native preview/apply preserves byte paths and metadata; completion replay does not touch later replacement',nativeOptions,async t=>{

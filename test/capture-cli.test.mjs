@@ -1,6 +1,7 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,statSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {spawnSync} from 'node:child_process';import {randomUUID} from 'node:crypto';
 import {start,stop,cli} from './daemon-fixture.mjs';import {createClient} from '../runtime/client.mjs';import {issueCredential} from '../runtime/credentials.mjs';import {canonical,bytesDigest,digest} from '../runtime/json.mjs';import {limits,incident} from './helpers.mjs';
+import {captureTreeDigest} from '../runtime/captures.mjs';
 
 test('operator capture CLI publishes, discovers, previews and reconciles exact path sharing without owner fallback',{skip:process.platform!=='darwin'},async t=>{
  const root=mkdtempSync(join(tmpdir(),'moment-capture-cli-')),child=await start(root);t.after(async()=>{await stop(child);rmSync(root,{recursive:true,force:true});});
@@ -23,4 +24,9 @@ test('operator capture CLI publishes, discovers, previews and reconciles exact p
  const preview=run(['plan','--file',request,'--out',planPath,'--json'],ownerEnv);assert.equal(preview.status,0,JSON.stringify(preview));assert.equal(preview.value.items.length,1);assert.equal(statSync(join(dir,paths[1]),{bigint:true}).ino,original.ino);
  const applied=run(['apply','--file',planPath,'--json'],ownerEnv);assert.equal(applied.status,0,JSON.stringify(applied));assert.equal(applied.value.state,'complete');assert.deepEqual(readFileSync(join(dir,paths[1])),data);assert.notEqual(statSync(join(dir,paths[1]),{bigint:true}).ino,original.ino);
  writeFileSync(join(dir,paths[1]),'LATER OWNER WRITE');const replay=run(['reconcile','--file',planPath,'--json'],ownerEnv);assert.deepEqual(replay.value,applied.value);assert.equal(readFileSync(join(dir,paths[1]),'utf8'),'LATER OWNER WRITE');
+ const tree={id:'cli-tree',path:'captures/paged-inputs',bytes:4,digest:'',kind:'tree',availability:{kind:'members'},pins:[],dependencies:[],requiredBy:[],membership:{files:2,pages:[]}},pageId=randomUUID(),members=['one','two'].map((name,index)=>({id:name,path:'captures/paged-inputs/'+name+'.jar',bytes:2,digest:bytesDigest('m'+index),kind:'archive',availability:{kind:'present'},pins:[],dependencies:[],requiredBy:[]}));mkdirSync(join(dir,'paged-inputs'));for(const [index,member]of members.entries())writeFileSync(join(dir,member.path.slice(9)),'m'+index);
+ const page={formatVersion:1,target,treeId:tree.id,root:tree.path,index:0,members};tree.membership.pages=[{index:0,digest:digest(page),record:{systemId,contextId,id:pageId}}];tree.digest=captureTreeDigest(tree);
+ const next={...manifest,formatVersion:2,id:randomUUID(),generation:2,previousDigest:digest(manifest),payloads:[...manifest.payloads,tree]},nextInput=save('tree-publication.json',{contextId,expectedRevision:(await call('context.get',{contextId})).revision,idempotencyKey:randomUUID(),manifest:next,membershipPages:[{id:pageId,page}]});
+ const recordedTree=run(['record','--file',nextInput,'--json'],ownerEnv);assert.equal(recordedTree.status,0,JSON.stringify(recordedTree));
+ const readMembers=run(['read','--context',contextId,'--incident',incidentId,'--membership','{"payloadId":"cli-tree","page":0}','--json'],ownerEnv);assert.equal(readMembers.status,0,JSON.stringify(readMembers));assert.equal(readMembers.value.membership.members.length,2);assert.equal(readMembers.value.membership.members[0].observation,'present-unverified');
 });

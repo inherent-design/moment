@@ -3602,6 +3602,87 @@ function $captures_sum(_values_0) {
   return $captures_sum_fold(_values_0, {$: "BudgetFinite", "count": $$accounting_zero()});
 }
 
+function $captures_support_required(_mode_0, _evidence_0, _limitations_0) {
+  const _x_0 = $$Bool_not($$String_eq(_mode_0, "historical"));
+  const _x_1 = $$Bool_not($$Bool_and(_evidence_0, _limitations_0));
+  return (_x_0 || _x_1);
+}
+
+function $captures_required_root(_protected_0, _guarantee_0, _support_0) {
+  const _x_0 = $$Bool_not($$collections_contains({$: "Con", "head": "exact", "tail": {$: "Con", "head": "rebuild", "tail": {$: "Con", "head": "meaning", "tail": {$: "Nil"}}}}, _guarantee_0));
+  const _x_1 = (_support_0 || _x_0);
+  return (_protected_0 || _x_1);
+}
+
+function $captures_dependency_root(_required_0, _container_0, _selected_0, _decision_0) {
+  if (_decision_0.$ === "CaptureRetentionKeepProtected") {
+    return true;
+  } else if (_decision_0.$ === "CaptureRetentionKeepActive") {
+    return true;
+  } else if (_decision_0.$ === "CaptureRetentionKeepOriginal") {
+    return true;
+  } else if (_decision_0.$ === "CaptureRetentionDeferUnsupported") {
+    return true;
+  } else if (_decision_0.$ === "CaptureRetentionDeferPolicy") {
+    const _x_0 = $$Bool_not(_container_0);
+    return (_required_0 || _x_0);
+  } else if (_decision_0.$ === "CaptureRetentionDeferDependencies") {
+    const _x_1 = $$Bool_not(_container_0);
+    return (_required_0 || _x_1);
+  } else if (_decision_0.$ === "CaptureRetentionDeferEvidence") {
+    const _x_2 = $$Bool_not(_container_0);
+    return (_required_0 || _x_2);
+  } else if (_decision_0.$ === "CaptureRetentionDeferConsumers") {
+    const _x_3 = $$Bool_not(_container_0);
+    return (_required_0 || _x_3);
+  } else if (_decision_0.$ === "CaptureRetentionDeferRecovery") {
+    const _x_4 = $$Bool_not(_container_0);
+    return (_required_0 || _x_4);
+  } else if (_decision_0.$ === "CaptureRetentionDeferLoss") {
+    const _x_5 = $$Bool_not(_container_0);
+    return (_required_0 || _x_5);
+  } else if (_decision_0.$ === "CaptureRetentionCandidateExact") {
+    const _x_6 = $$Bool_and($$Bool_not(_container_0), $$Bool_not(_selected_0));
+    return (_required_0 || _x_6);
+  } else if (_decision_0.$ === "CaptureRetentionCandidateRebuild") {
+    const _x_7 = $$Bool_and($$Bool_not(_container_0), $$Bool_not(_selected_0));
+    return (_required_0 || _x_7);
+  } else {
+    const _x_8 = $$Bool_and($$Bool_not(_container_0), $$Bool_not(_selected_0));
+    return (_required_0 || _x_8);
+  }
+}
+
+function $captures_retention_dependencies(_decision_0, _required_0) {
+  if (_decision_0.$ === "CaptureRetentionCandidateExact") {
+    return $Bool_pick(_required_0, {$: "CaptureRetentionDeferDependencies"}, {$: "CaptureRetentionCandidateExact"});
+  } else if (_decision_0.$ === "CaptureRetentionCandidateRebuild") {
+    return $Bool_pick(_required_0, {$: "CaptureRetentionDeferDependencies"}, {$: "CaptureRetentionCandidateRebuild"});
+  } else if (_decision_0.$ === "CaptureRetentionCandidateMeaning") {
+    return $Bool_pick(_required_0, {$: "CaptureRetentionDeferDependencies"}, {$: "CaptureRetentionCandidateMeaning"});
+  } else if (_decision_0.$ === "CaptureRetentionKeepProtected") {
+    return {$: "CaptureRetentionKeepProtected"};
+  } else if (_decision_0.$ === "CaptureRetentionKeepActive") {
+    return {$: "CaptureRetentionKeepActive"};
+  } else if (_decision_0.$ === "CaptureRetentionKeepOriginal") {
+    return {$: "CaptureRetentionKeepOriginal"};
+  } else if (_decision_0.$ === "CaptureRetentionDeferUnsupported") {
+    return {$: "CaptureRetentionDeferUnsupported"};
+  } else if (_decision_0.$ === "CaptureRetentionDeferPolicy") {
+    return {$: "CaptureRetentionDeferPolicy"};
+  } else if (_decision_0.$ === "CaptureRetentionDeferDependencies") {
+    return {$: "CaptureRetentionDeferDependencies"};
+  } else if (_decision_0.$ === "CaptureRetentionDeferEvidence") {
+    return {$: "CaptureRetentionDeferEvidence"};
+  } else if (_decision_0.$ === "CaptureRetentionDeferConsumers") {
+    return {$: "CaptureRetentionDeferConsumers"};
+  } else if (_decision_0.$ === "CaptureRetentionDeferRecovery") {
+    return {$: "CaptureRetentionDeferRecovery"};
+  } else {
+    return {$: "CaptureRetentionDeferLoss"};
+  }
+}
+
 function $captures_retention_admission(_guarantee_0, _policy_0, _dependencies_0, _evidence_0, _coverage_0, _released_0, _aware_0, _recovery_0, _loss_0) {
   return $Bool_pick(_policy_0, $$Bool_pick(_dependencies_0, $$Bool_pick(_evidence_0, $$Bool_pick($$Bool_and(_coverage_0, $$Bool_and(_released_0, _aware_0)), $$Bool_pick($$String_eq(_guarantee_0, "exact"), $$Bool_pick(_recovery_0, {$: "CaptureRetentionCandidateExact"}, {$: "CaptureRetentionDeferRecovery"}), $$Bool_pick(_loss_0, $$Bool_pick($$String_eq(_guarantee_0, "rebuild"), {$: "CaptureRetentionCandidateRebuild"}, {$: "CaptureRetentionCandidateMeaning"}), {$: "CaptureRetentionDeferLoss"})), {$: "CaptureRetentionDeferConsumers"}), {$: "CaptureRetentionDeferEvidence"}), {$: "CaptureRetentionDeferDependencies"}), {$: "CaptureRetentionDeferPolicy"});
 }
@@ -5251,6 +5332,22 @@ function $capture_retention(_guarantee_0, _protected_0, _active_0, _policy_0, _d
   return $captures_retention(_guarantee_0, _protected_0, _active_0, _policy_0, _dependencies_0, _evidence_0, _coverage_0, _released_0, _aware_0, _recovery_0, _loss_0);
 }
 
+function $capture_support_required(_mode_0, _evidence_0, _limitations_0) {
+  return $captures_support_required(_mode_0, _evidence_0, _limitations_0);
+}
+
+function $capture_required_root(_protected_0, _guarantee_0, _support_0) {
+  return $captures_required_root(_protected_0, _guarantee_0, _support_0);
+}
+
+function $capture_dependency_root(_required_0, _container_0, _selected_0, _decision_0) {
+  return $captures_dependency_root(_required_0, _container_0, _selected_0, _decision_0);
+}
+
+function $capture_retention_dependencies(_decision_0, _required_0) {
+  return $captures_retention_dependencies(_decision_0, _required_0);
+}
+
 function $capture_authority_change(_method_0) {
   return $captures_authority_change(_method_0);
 }
@@ -6061,6 +6158,10 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "captures:lock_reclaim": run_lib((a0,a1,a2,a3,a4) => run_loop($captures_lock_reclaim(str_in(a0),str_in(a1),str_in(a2),str_in(a3),a4)), 5),
   "captures:sum_fold": run_lib((a0,a1) => run_loop($captures_sum_fold(a0,a1)), 2),
   "captures:sum": run_lib((a0) => run_loop($captures_sum(a0)), 1),
+  "captures:support_required": run_lib((a0,a1,a2) => run_loop($captures_support_required(str_in(a0),a1,a2)), 3),
+  "captures:required_root": run_lib((a0,a1,a2) => run_loop($captures_required_root(a0,str_in(a1),a2)), 3),
+  "captures:dependency_root": run_lib((a0,a1,a2,a3) => run_loop($captures_dependency_root(a0,a1,a2,a3)), 4),
+  "captures:retention_dependencies": run_lib((a0,a1) => run_loop($captures_retention_dependencies(a0,a1)), 2),
   "captures:retention_admission": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8) => run_loop($captures_retention_admission(str_in(a0),a1,a2,a3,a4,a5,a6,a7,a8)), 9),
   "captures:retention": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10) => run_loop($captures_retention(str_in(a0),a1,a2,a3,a4,a5,a6,a7,a8,a9,a10)), 11),
   "storage:format": run_lib((a0,a1) => run_loop($storage_format(str_in(a0),a1)), 2),
@@ -6369,6 +6470,10 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "storage_enrollment": run_lib((a0,a1,a2,a3,a4) => run_loop($storage_enrollment_1(str_in(a0),str_in(a1),str_in(a2),str_in(a3),a4)), 5),
   "capture_protection": run_lib((a0,a1) => run_loop($capture_protection(str_in(a0),a1)), 2),
   "capture_retention": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10) => run_loop($capture_retention(str_in(a0),a1,a2,a3,a4,a5,a6,a7,a8,a9,a10)), 11),
+  "capture_support_required": run_lib((a0,a1,a2) => run_loop($capture_support_required(str_in(a0),a1,a2)), 3),
+  "capture_required_root": run_lib((a0,a1,a2) => run_loop($capture_required_root(a0,str_in(a1),a2)), 3),
+  "capture_dependency_root": run_lib((a0,a1,a2,a3) => run_loop($capture_dependency_root(a0,a1,a2,a3)), 4),
+  "capture_retention_dependencies": run_lib((a0,a1) => run_loop($capture_retention_dependencies(a0,a1)), 2),
   "capture_authority_change": run_lib((a0) => run_loop($capture_authority_change(str_in(a0))), 1),
   "capture_admission": run_lib((a0,a1,a2,a3,a4,a5,a6) => run_loop($capture_admission(a0,a1,a2,a3,a4,a5,a6)), 7),
   "storage_initialization": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8) => run_loop($storage_initialization_1(a0,a1,a2,str_in(a3),str_in(a4),str_in(a5),str_in(a6),str_in(a7),str_in(a8))), 9),

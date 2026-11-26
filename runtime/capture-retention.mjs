@@ -2,7 +2,7 @@ import {readPrivateBytes} from './private-files.mjs';
 import {parseJson} from './wire.mjs';
 import {canonical,bytesDigest,fail} from './json.mjs';
 import {validateSurface} from './bindings.mjs';
-import {retainedCapture} from './captures.mjs';
+import {retainedCapture,captureFrontier} from './captures.mjs';
 import * as core from './semantic-core.mjs';
 
 const within=(path,parent)=>path===parent||path.startsWith(parent+'/');
@@ -22,7 +22,7 @@ export async function reviewCaptureRetention(root,input,domain){
   const context=await domain('context.get',{contextId:input.target.contextId}),incident=await domain('incident.get',{contextId:input.target.contextId,incidentId:input.target.incidentId});
   const retained=await retainedCapture(root,input.target,domain);
   if(!retained||retained.head.digest!==input.manifestDigest)fail('REVISION_CONFLICT','Capture review disposition changed or is unavailable','refresh');
-  const {head,manifest}=retained,rules=policy.retention??[];
+  const {head,manifest}=retained,rules=policy.retention??[],frontier=await captureFrontier(manifest,domain),entries=frontier.payloads;
   if(rules.length>64)fail('LIMIT_EXCEEDED','Capture policy exceeds64 retention scopes');
   distinct(rules.map(rule=>canonical(rule.target)),'retention scope');
   const rule=rules.find(value=>canonical(value.target)===selectedScope);
@@ -30,13 +30,14 @@ export async function reviewCaptureRetention(root,input,domain){
   const payloads=rule?.payloads??[],claims=rule?.claims??[],readers=custody.consumers?.readers??[];
   if(payloads.length>128||claims.length>128||readers.length>64)fail('LIMIT_EXCEEDED','Capture review exceeds its bounded preservation/consumer frontier');
   distinct(payloads.map(p=>p.id),'preservation payload');distinct(claims.map(c=>c.id),'preservation claim');distinct(readers.map(r=>r.id),'consumer');
-  if(payloads.some(p=>!manifest.payloads.some(value=>value.id===p.id))||claims.some(c=>!manifest.claims.some(value=>value.id===c.id)))fail('NOT_FOUND','Capture preservation rule names unknown support');
-  if(readers.some(reader=>reader.payloadIds.length>128||reader.payloadIds.some(id=>!manifest.payloads.some(p=>p.id===id))))fail('INVALID_ARGUMENT','Capture reader frontier names unknown or excessive payloads');
+  const preservationFor=p=>payloads.find(value=>value.id===p.id)??payloads.find(value=>value.id===p.parentTree);
+  if(payloads.some(p=>!entries.some(value=>value.id===p.id))||claims.some(c=>!manifest.claims.some(value=>value.id===c.id)))fail('NOT_FOUND','Capture preservation rule names unknown support');
+  if(readers.some(reader=>reader.payloadIds.length>128||reader.payloadIds.some(id=>!entries.some(p=>p.id===id))))fail('INVALID_ARGUMENT','Capture reader frontier names unknown or excessive payloads');
   const ids=input.payloadIds??manifest.payloads.map(p=>p.id);distinct(ids,'review selection');
   if(ids.length>128)fail('LIMIT_EXCEEDED','Select at most128 capture payloads');
-  if(ids.some(id=>!manifest.payloads.some(p=>p.id===id)))fail('NOT_FOUND','Selected capture payload is unavailable');
+  if(ids.some(id=>!entries.some(p=>p.id===id)))fail('NOT_FOUND','Selected capture payload is unavailable');
 
-  const basis=[{ref:head.record,digest:retained.recordDigest}],observed=new Map();let evidenceBytes=0;
+  const basis=[{ref:head.record,digest:retained.recordDigest},...frontier.basis.map(item=>({ref:item.ref,digest:item.digest}))],observed=new Map();let evidenceBytes=0;
   // Fetch the actual currently asserted bodies. Presence is not comprehension,
   // and retrieval does not make an operator's preservation judgment true.
   async function evidenceAvailable(evidence){
@@ -68,20 +69,26 @@ export async function reviewCaptureRetention(root,input,domain){
     const preservation=claims.find(value=>value.id===claim.id);
     const evidence=preservation?await evidenceAvailable(preservation.evidence):false;
     claimEvidence.set(claim.id,evidence);
-    if(!preservation||preservation.support==='original'||!preservation.limitations.some(value=>value.trim())||!evidence)originalClaims.add(claim.id);
+    if(core.captureSupportRequired(preservation?.support??'original',evidence,preservation?.limitations.some(value=>value.trim())??false))originalClaims.add(claim.id);
   }
-  const roots=manifest.payloads.filter(p=>core.captureProtection(p)||core.captureProtectedPath(p.path)||custody.exclusions.some(path=>within(p.path,path)||within(path,p.path))||!payloads.some(value=>value.id===p.id&&value.guarantee!=='original')||p.requiredBy.some(id=>originalClaims.has(id))||manifest.claims.some(claim=>originalClaims.has(claim.id)&&claim.payloadIds.includes(p.id))).map(p=>p.id);
-  const required=new Set(core.captureDependencies(roots,manifest.payloads));
+  const active=manifest.run.state==='active'||manifest.run.current||!['completed','cancelled'].includes(incident.value.status),states=new Map(),roots=[];
+  for(const payload of entries){
+    const preservation=preservationFor(payload),guarantee=preservation?.guarantee??'original',selected=ids.includes(payload.id)||ids.includes(payload.parentTree);
+    const supportIds=[...new Set([...payload.requiredBy,...manifest.claims.filter(claim=>claim.payloadIds.includes(payload.id)).map(claim=>claim.id)])],related=readers.filter(reader=>reader.payloadIds.includes(payload.id)||reader.payloadIds.includes(payload.parentTree));
+    const support=selected&&preservation?await evidenceAvailable(preservation.evidence):false;
+    let readerEvidence=true;if(selected)for(const reader of related)if(!await evidenceAvailable(reader.evidence))readerEvidence=false;
+    const protectedValue=core.captureProtection(payload)||core.captureProtectedPath(payload.path)||custody.exclusions.some(path=>within(payload.path,path)||within(path,payload.path));
+    const facts={guarantee,protected:protectedValue,active,policy:selected&&policy.enabled&&!!rule&&policyEvidence&&core.textContains(policy.kinds,payload.kind),dependencies:true,evidence:support&&supportIds.every(claim=>originalClaims.has(claim)||claimEvidence.get(claim)===true),coverage:custody.consumers?.complete===true,released:core.captureCustody(policy,custody,live(custody.ownerPid))&&custodyEvidence&&related.every(reader=>reader.released)&&readerEvidence,aware:related.every(reader=>reader.representation==='disposition'),recovery:false,loss:preservation?.lossAcknowledged===true&&preservation.limitations.some(value=>value.trim())};
+    const preliminary=core.captureRetention(facts);states.set(payload.id,{facts,supportIds,preservation,preliminary});
+    const intrinsic=core.captureRequiredRoot(protectedValue,guarantee,supportIds.some(id=>originalClaims.has(id)));
+    if(core.captureDependencyRoot(intrinsic,payload.kind==='tree',selected,preliminary))roots.push(payload.id);
+  }
+  const required=new Set(core.captureDependencies(roots,entries));
   const packet={target:input.target,contextRevision:context.revision,generation:head.generation,manifestDigest:head.digest,policyDigest,custodyDigest,basis,items:[],omittedPayloadIds:[...ids],omittedFields:[],limitations:['Read-only semantic candidates; no native effect is admitted or performed.','Evidence bodies were retrieved under current access; retrieval proves no semantic inspection, supersession, or recoverability.','Consumer completeness is an operator declaration, not OS isolation or universal reverse-reference discovery.','Original manifests and their schema identities are unchanged.','Exact recovery and reconstruction protocols are not qualified by this review.']};
   const fits=()=>Buffer.byteLength(canonical(packet))<=budget;
   for(const id of ids){
-    const payload=manifest.payloads.find(p=>p.id===id),preservation=payloads.find(value=>value.id===id),guarantee=preservation?.guarantee??'original';
-    const supportIds=[...new Set([...payload.requiredBy,...manifest.claims.filter(claim=>claim.payloadIds.includes(id)).map(claim=>claim.id)])];
-    const related=readers.filter(reader=>reader.payloadIds.includes(id));
-    const support=preservation?await evidenceAvailable(preservation.evidence):false;
-    let readerEvidence=true;for(const reader of related)if(!await evidenceAvailable(reader.evidence))readerEvidence=false;
-    const facts={guarantee,protected:core.captureProtection(payload)||core.captureProtectedPath(payload.path)||custody.exclusions.some(path=>within(payload.path,path)||within(path,payload.path)),active:manifest.run.state==='active'||manifest.run.current||!['completed','cancelled'].includes(incident.value.status),policy:policy.enabled&&!!rule&&policyEvidence&&core.textContains(policy.kinds,payload.kind),dependencies:!required.has(id),evidence:support&&supportIds.every(claim=>claimEvidence.get(claim)===true),coverage:custody.consumers?.complete===true,released:core.captureCustody(policy,custody,live(custody.ownerPid))&&custodyEvidence&&related.every(reader=>reader.released)&&readerEvidence,aware:related.every(reader=>reader.representation==='disposition'),recovery:false,loss:preservation?.lossAcknowledged===true&&preservation.limitations.some(value=>value.trim())};
-    const item={id,path:payload.path,bytes:payload.bytes,guarantee,decision:core.captureRetention(facts),dependencies:payload.dependencies,requiredBy:supportIds,limitations:preservation?.limitations??['No operator preservation rule; retain original support.']};
+    const payload=entries.find(p=>p.id===id),state=states.get(id),{supportIds,preservation}=state,guarantee=state.facts.guarantee;
+    const item={id,path:payload.path,bytes:payload.bytes,guarantee,decision:core.captureRetentionDependencies(state.preliminary,required.has(id)),dependencies:payload.dependencies,requiredBy:supportIds,limitations:preservation?.limitations??['No operator preservation rule; retain original support.']};
     packet.items.push(item);packet.omittedPayloadIds=packet.omittedPayloadIds.filter(value=>value!==id);
     if(!fits()){packet.items.pop();packet.omittedPayloadIds.push(id);}
   }

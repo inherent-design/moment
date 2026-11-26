@@ -120,7 +120,7 @@ export interface Context {
   systemId: Id;
   label: string;
   revision: Revision;
-  /** Present on context.get from an epoch-aware host; absent is not epoch zero. */
+  /** Opt-in context.get observation from an epoch-aware host; absence is not zero. */
   authorityRevision?:Revision;
   state: "open" | "closed";
   policy: Ref;
@@ -924,7 +924,7 @@ export type Result<T> = { ok: true; value: T } | { ok: false; error: Fault };
 /** Public operations. Authentication is bound by transport outside these inputs. */
 export interface Methods {
   "system.describe": {
-    input: { protocolVersion: "0.1" };
+    input: { protocolVersion: "0.1"; includeCapabilities?:boolean };
     output: { systemId: Id; protocolVersion: "0.1"; methods: string[]; implementationVersion: string; catalog?: CatalogIdentity; instanceId?: Id; principalId?: Id; grants?: { [contextId: string]: Ref }; captureAdmission?:'scoped-v1' };
   };
   "service.stop": { input: { expectedInstanceId: Id }; output: { accepted: true; instanceId: Id } };
@@ -944,7 +944,7 @@ export interface Methods {
     input: { idempotencyKey: string; id: Id; label: string; bootstrapProfile: string; limits: Limits };
     output: Context;
   };
-  "context.get": { input: Read; output: Context };
+  "context.get": { input: Read & {includeAuthorityRevision?:boolean}; output: Context };
   /** Local operator only. Does not alter active policy, grants, usage or reservations. */
   "context.limits": { input: Mutation & { limits: Limits; evidence: Evidence }; output: Commit };
   "control.get": {

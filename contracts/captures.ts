@@ -38,15 +38,32 @@ export interface CaptureManifest {
   continuation:{summary:string; nextAction?:string; unresolved:string[]};
   evidence:Evidence;
 }
+/** Version 1 stays frozen so existing admitted schema identities remain readable. */
+export interface CaptureTreePayload {
+  id:string; path:string; bytes:number; digest:Digest; kind:'tree';
+  availability:{kind:'members'}; pins:string[]; dependencies:string[]; requiredBy:string[];
+  membership:{files:number; pages:{index:number; digest:Digest; record:Ref}[]};
+}
+export interface CaptureTreeManifest extends Omit<CaptureManifest,'formatVersion'|'payloads'> {
+  formatVersion:2; payloads:(CapturePayload|CaptureTreePayload)[];
+}
+export type CaptureDisposition = CaptureManifest|CaptureTreeManifest;
+/** Each immutable page contains at most64 regular-file declarations, never nested trees. */
+export interface CaptureMembershipPage {
+  formatVersion:1; target:CaptureTarget; treeId:string; root:string; index:number;
+  members:CapturePayload[];
+}
 export interface CapturePublication {
-  contextId:Id; expectedRevision:Revision; idempotencyKey:string; manifest:CaptureManifest;
+  contextId:Id; expectedRevision:Revision; idempotencyKey:string; manifest:CaptureDisposition;
+  membershipPages?:{id:Id; page:CaptureMembershipPage}[];
 }
 export interface CapturePublicationResult {target:CaptureTarget; generation:Revision; digest:Digest; record:Ref; replayed:boolean;}
-export interface CaptureReadInput { target:CaptureTarget; payloadIds?:string[]; maximumBytes?:number; }
+export interface CaptureReadInput { target:CaptureTarget; payloadIds?:string[]; maximumBytes?:number; membership?:{payloadId:string; page:number}; }
 export interface CapturePacket {
   target:CaptureTarget; availability:'unregistered'|'registered';
-  generation?:Revision; manifestDigest?:Digest; record?:Ref; manifest?:CaptureManifest;
-  payloads:{id:string; path:string; declared:CaptureAvailability; observation:'present-unverified'|'absent'|'unexpectedly-present'|'materialization-required';}[];
+  generation?:Revision; manifestDigest?:Digest; record?:Ref; manifest?:CaptureDisposition;
+  payloads:{id:string; path:string; declared:CaptureAvailability|{kind:'members'}; observation:'present-unverified'|'absent'|'unexpectedly-present'|'materialization-required'|'membership-required';}[];
+  membership?:{payloadId:string; page:number; pageDigest:Digest; record:Ref; totalPages:number; totalFiles:number; members:{payload:CapturePayload; observation:'present-unverified'|'absent'|'unexpectedly-present'|'materialization-required'}[]; omittedMemberIds:string[]};
   omittedPayloadIds:string[]; omittedFields:string[];
 }
 

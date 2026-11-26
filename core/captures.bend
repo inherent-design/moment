@@ -253,6 +253,12 @@ def sum(values: +List<Budget.Count>) -> Budget.Amount:
 
 # Eligibility for a representation reduction, not authority for an effect.
 # Original support and active/protected bytes remain before all loss decisions.
+def support_required(mode: String, evidence: Bool, limitations: Bool) -> Bool:
+  Bool.or(Bool.not(String.eq(mode, "historical")), Bool.not(Bool.and(evidence, limitations)))
+
+def required_root(protected: Bool, guarantee: String, support: Bool) -> Bool:
+  Bool.or(protected, Bool.or(support, Bool.not(Text.contains(Con{"exact", Con{"rebuild", Con{"meaning", Nil{}}}}, guarantee))))
+
 type Retention is Data:
   CaptureRetentionKeepProtected{}
   CaptureRetentionKeepActive{}
@@ -267,6 +273,64 @@ type Retention is Data:
   CaptureRetentionCandidateExact{}
   CaptureRetentionCandidateRebuild{}
   CaptureRetentionCandidateMeaning{}
+
+def dependency_root(+required: Bool, +container: Bool, +selected: Bool, decision: Retention) -> Bool:
+  match decision:
+    case CaptureRetentionKeepProtected{}:
+      True{}
+    case CaptureRetentionKeepActive{}:
+      True{}
+    case CaptureRetentionKeepOriginal{}:
+      True{}
+    case CaptureRetentionDeferUnsupported{}:
+      True{}
+    case CaptureRetentionDeferPolicy{}:
+      Bool.or(required, Bool.not(container))
+    case CaptureRetentionDeferDependencies{}:
+      Bool.or(required, Bool.not(container))
+    case CaptureRetentionDeferEvidence{}:
+      Bool.or(required, Bool.not(container))
+    case CaptureRetentionDeferConsumers{}:
+      Bool.or(required, Bool.not(container))
+    case CaptureRetentionDeferRecovery{}:
+      Bool.or(required, Bool.not(container))
+    case CaptureRetentionDeferLoss{}:
+      Bool.or(required, Bool.not(container))
+    case CaptureRetentionCandidateExact{}:
+      Bool.or(required, Bool.and(Bool.not(container), Bool.not(selected)))
+    case CaptureRetentionCandidateRebuild{}:
+      Bool.or(required, Bool.and(Bool.not(container), Bool.not(selected)))
+    case CaptureRetentionCandidateMeaning{}:
+      Bool.or(required, Bool.and(Bool.not(container), Bool.not(selected)))
+
+def retention_dependencies(decision: Retention, +required: Bool) -> Retention:
+  match decision:
+    case CaptureRetentionCandidateExact{}:
+      Bool.pick(Retention, required, CaptureRetentionDeferDependencies{}, CaptureRetentionCandidateExact{})
+    case CaptureRetentionCandidateRebuild{}:
+      Bool.pick(Retention, required, CaptureRetentionDeferDependencies{}, CaptureRetentionCandidateRebuild{})
+    case CaptureRetentionCandidateMeaning{}:
+      Bool.pick(Retention, required, CaptureRetentionDeferDependencies{}, CaptureRetentionCandidateMeaning{})
+    case CaptureRetentionKeepProtected{}:
+      CaptureRetentionKeepProtected{}
+    case CaptureRetentionKeepActive{}:
+      CaptureRetentionKeepActive{}
+    case CaptureRetentionKeepOriginal{}:
+      CaptureRetentionKeepOriginal{}
+    case CaptureRetentionDeferUnsupported{}:
+      CaptureRetentionDeferUnsupported{}
+    case CaptureRetentionDeferPolicy{}:
+      CaptureRetentionDeferPolicy{}
+    case CaptureRetentionDeferDependencies{}:
+      CaptureRetentionDeferDependencies{}
+    case CaptureRetentionDeferEvidence{}:
+      CaptureRetentionDeferEvidence{}
+    case CaptureRetentionDeferConsumers{}:
+      CaptureRetentionDeferConsumers{}
+    case CaptureRetentionDeferRecovery{}:
+      CaptureRetentionDeferRecovery{}
+    case CaptureRetentionDeferLoss{}:
+      CaptureRetentionDeferLoss{}
 
 def retention_admission(+guarantee: String, policy: Bool, dependencies: Bool, evidence: Bool, coverage: Bool, released: Bool, aware: Bool, recovery: Bool, loss: Bool) -> Retention:
   Bool.pick(Retention, policy,

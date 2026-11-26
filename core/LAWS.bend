@@ -1222,3 +1222,59 @@ law capture_policy_activation_advances_authority:
 
 law capture_unrelated_graph_preserves_authority:
   {Core.capture_authority_change("graph.transact") == False{} : Bool}
+
+law capture_original_support_is_required:
+  for evidence: Bool
+  for limitations: Bool
+  {Core.capture_support_required("original", evidence, limitations) == True{} : Bool}
+
+law capture_historical_support_needs_evidence:
+  {Core.capture_support_required("historical", False{}, True{}) == True{} : Bool}
+
+law capture_historical_support_needs_limitations:
+  {Core.capture_support_required("historical", True{}, False{}) == True{} : Bool}
+
+law capture_historical_support_can_be_qualified:
+  {Core.capture_support_required("historical", True{}, True{}) == False{} : Bool}
+
+law capture_protected_is_a_required_root:
+  for guarantee: String
+  for support: Bool
+  {Core.capture_required_root(True{}, guarantee, support) == True{} : Bool}
+
+law capture_original_is_a_required_root:
+  for support: Bool
+  {Core.capture_required_root(False{}, "original", support) == True{} : Bool}
+
+law capture_required_support_is_a_root:
+  for guarantee: String
+  {Core.capture_required_root(False{}, guarantee, True{}) == True{} : Bool}
+
+law capture_unknown_preservation_is_a_root:
+  {Core.capture_required_root(False{}, "future", False{}) == True{} : Bool}
+
+law capture_unselected_file_is_a_root:
+  {Core.capture_dependency_root(False{}, False{}, False{}, Caps.CaptureRetentionCandidateMeaning{}) == True{} : Bool}
+
+law capture_deferred_file_is_a_root:
+  {Core.capture_dependency_root(False{}, False{}, True{}, Caps.CaptureRetentionDeferEvidence{}) == True{} : Bool}
+
+law capture_selected_reducible_file_is_not_a_root:
+  {Core.capture_dependency_root(False{}, False{}, True{}, Caps.CaptureRetentionCandidateMeaning{}) == False{} : Bool}
+
+law capture_required_container_is_a_root:
+  for selected: Bool
+  {Core.capture_dependency_root(True{}, True{}, selected, Caps.CaptureRetentionCandidateMeaning{}) == True{} : Bool}
+
+law capture_active_container_is_a_root:
+  {Core.capture_dependency_root(False{}, True{}, False{}, Caps.CaptureRetentionKeepActive{}) == True{} : Bool}
+
+law capture_dependency_admission_preserves_deferral:
+  for required: Bool
+  {Core.capture_retention_dependencies(Caps.CaptureRetentionDeferEvidence{}, required) == Caps.CaptureRetentionDeferEvidence{} : Caps.Retention}
+
+law capture_dependency_admission_blocks_needed_candidate:
+  {Core.capture_retention_dependencies(Caps.CaptureRetentionCandidateMeaning{}, True{}) == Caps.CaptureRetentionDeferDependencies{} : Caps.Retention}
+
+law capture_dependency_admission_preserves_useful_candidate:
+  {Core.capture_retention_dependencies(Caps.CaptureRetentionCandidateMeaning{}, False{}) == Caps.CaptureRetentionCandidateMeaning{} : Caps.Retention}

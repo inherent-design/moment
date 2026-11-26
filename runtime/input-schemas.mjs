@@ -66,7 +66,7 @@ const mutation = { contextId: id, expectedRevision: integer, idempotencyKey: str
 const page = { type: 'integer', minimum: 1, maximum: 100 };
 export const primitives={Id:id,Digest:hash,Revision:integer,Instant:instant,Cursor:string};
 export const inputSchemas = {
-  'system.describe': object({ protocolVersion: { const: '0.1' } }),
+  'system.describe': object({ protocolVersion: { const: '0.1' } },{includeCapabilities:{type:'boolean'}}),
   'service.stop': object({ expectedInstanceId: id }),
   'memory.read':object({session:reference('MemorySession')},{sourceIds:{...array(string),maxItems:100,uniqueItems:true},maximumBytes:{type:'integer',minimum:1,maximum:262144},workingSetId:{...string,maxLength:128},includeWorkingSets:{type:'boolean'}}),
   'memory.assessments.read':object({session:reference('MemorySession')},{assessmentId:{...string,maxLength:128},maximumBytes:{type:'integer',minimum:1,maximum:262144},limit:{type:'integer',minimum:1,maximum:32},cursor:{...string,maxLength:1024},part:enumeration('basis','profile','nativeProfile','preparation','request','renderedInput','nativeSchema','outcome','rawOutput'),bodyRange:object({offset:integer,byteLength:{type:'integer',minimum:1,maximum:131072}})}),
@@ -77,7 +77,7 @@ export const inputSchemas = {
   'memory.cancel':object({session:reference('MemorySession'),sequence:{...integer,minimum:1}}),
   'memory.reconcile':object({dispatchId:string,resolution:reference('MemoryResolution')}),
   'context.create': object({ idempotencyKey: string, id, label: string, bootstrapProfile: string, limits: reference('Limits') }),
-  'context.get': object(read, readOptional),
+  'context.get': object(read, {...readOptional,includeAuthorityRevision:{type:'boolean'}}),
   'context.limits': object({ ...mutation,limits:reference('Limits'),evidence:reference('Evidence') }),
   'guidance.register':object({...mutation,id,definition:reference('GuidanceSourceDefinition'),active:{type:'boolean'}}),
   'guidance.refresh':object({...mutation,sourceId:id}),
@@ -124,6 +124,6 @@ export const inputSchemas = {
   'prompt.compose':object({ ...read,incidentId:id,template:reference('Ref'),sourceRefs:{ ...array(reference('Ref')),maxItems:32 },outputSchema:reference('SchemaRef'),maximumInputBytes:{ type:'integer',minimum:1,maximum:262144 } },readOptional),
   'bindings.discover':object({}, {operationId:string,cursor:string,limit:page}),
   'workspace.attach':object({}, {projectId:id,location:string,contextId:id,incidentId:id}),
-  'captures.read':object({target:object({systemId:id,contextId:id,incidentId:id})},{payloadIds:{...array({...string,maxLength:128}),maxItems:64,uniqueItems:true},maximumBytes:{type:'integer',minimum:1024,maximum:65536}}),
+  'captures.read':object({target:object({systemId:id,contextId:id,incidentId:id})},{payloadIds:{...array({...string,maxLength:128}),maxItems:64,uniqueItems:true},maximumBytes:{type:'integer',minimum:1024,maximum:65536},membership:object({payloadId:{...string,maxLength:128},page:{type:'integer',minimum:0,maximum:15}})}),
   'workspace.read':object({target:object({systemId:id,contextId:id},{incidentId:id,projectId:id})}, {maximumBytes:{type:'integer',minimum:1,maximum:65536},limit:page,detailRefs:{...array(reference('Ref')),maxItems:100},includeMessages:{type:'boolean'}}),
 };

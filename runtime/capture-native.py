@@ -195,7 +195,7 @@ def read_private(path, maximum=524288):
         os.close(fd)
 
 
-def custody(request, plan):
+def local_custody(request, plan):
     require(os.getppid() == request['controllerPid'], 'The owning controller has retired')
     for name, expected in [('policyFile', 'policyDigest'), ('custodyFile', 'custodyDigest')]:
         raw = read_private(plan[name])
@@ -205,6 +205,10 @@ def custody(request, plan):
     require(lock['pid'] == request['controllerPid'] and lock['operationDigest'] == request['planDigest'],
             'Cooperative capture scope custody changed')
     require(lock['target'] == plan['target'], 'Scope identity changed')
+
+
+def custody(request, plan):
+    local_custody(request, plan)
     if plan.get('admission'):
         require(request['formatVersion'] == 3, 'Scoped custody requires the owning admission channel')
         message = json.dumps(dict(planDigest=request['planDigest'], index=request['index'])).encode() + b'\n'
@@ -215,6 +219,7 @@ def custody(request, plan):
             require(part, 'Owning admission channel closed')
             reply += part
         require(len(reply) <= 128 and decode(reply) == dict(ok=True), 'Current capture admission refused; preserve the exact journal')
+        local_custody(request, plan)
 
 
 def open_guard(paths):

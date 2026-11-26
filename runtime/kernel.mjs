@@ -20,6 +20,10 @@ import { kernelMethods as methods } from './operations.mjs';
 const bootstrapActions = [...methods];
 const equal = (a,b) => canonical(a) === canonical(b);
 const ok = value => ({ ok: true, value });
+const publicContext=(value,includeAuthority=false)=>{
+  const {authorityRevision,...context}=value;
+  return includeAuthority?{...context,authorityRevision:authorityRevision??0}:context;
+};
 
 /** In-process API. principalId must come from an authenticated transport binding. */
 export class Kernel {
@@ -103,7 +107,7 @@ export class Kernel {
       if (!principalId) fail('UNAUTHENTICATED', 'Authenticated principal required');
       if (!methods.includes(method)) fail('INVALID_ARGUMENT', 'Method is not implemented');
       validateInput(method, input);
-      if (method === 'system.describe') return ok({ systemId: this.store.systemId, protocolVersion: '0.1', methods: [...methods], implementationVersion: packageMetadata.version, captureAdmission:'scoped-v1', ...(this.catalog?{catalog:this.catalog}:{}), ...(this.instanceId?{instanceId:this.instanceId}:{}) });
+      if (method === 'system.describe') return ok({ systemId: this.store.systemId, protocolVersion: '0.1', methods: [...methods], implementationVersion: packageMetadata.version, ...(input.includeCapabilities?{captureAdmission:'scoped-v1'}:{}), ...(this.catalog?{catalog:this.catalog}:{}), ...(this.instanceId?{instanceId:this.instanceId}:{}) });
       if (method === 'context.create') return this.create(input, principalId);
       if (principalId!==this.ownerId && !boundGrant) fail('NOT_FOUND','Context is not accessible');
       this.executions.maintain(input.contextId);
@@ -151,7 +155,7 @@ export class Kernel {
           control('executions',execution.id,this.stored(input.contextId,prepared.execution,revision,principalId,execution.id));
           control('executionOrigins',execution.id,prepared.origin);batch.outbox.push(execution);batch.response=prepared.execution;break;
         }
-        case 'context.get': return ok({...snapshot.context,authorityRevision:snapshot.context.authorityRevision??0});
+        case 'context.get': return ok(publicContext(snapshot.context,input.includeAuthorityRevision===true));
         case 'context.limits': {
           const totals=this.executions.totals(current);
           if (!core.sameText(input.limits.currency,current.context.limits.currency)) fail('FORBIDDEN','A resource revision cannot redenominate retained accounting');
@@ -456,7 +460,8 @@ export class Kernel {
     const schemas=Object.fromEntries(builtinSchemas.map(item=>[canonical([item.schema.name,item.schema.version]),this.stored(input.id,{ schema:item.schema,document:item.document },1,principalId,randomUUID())]));
     const controlState = { schemas,owners: { principalId }, policies: { [policyId]: this.stored(input.id, policy, 1, principalId) } };
     const context = { id: input.id, label: input.label, policy: this.ref(input.id, policyId), limits: input.limits, imports: [], authorityRevision:0 };
-    return this.store.create(context, principalId, input.idempotencyKey, digest(input), controlState);
+    const result=this.store.create(context, principalId, input.idempotencyKey, digest(input), controlState);
+    return result.ok?ok(publicContext(result.value)):result;
   }
   compiled(schema) {
     const key=schema.value.schema.digest;

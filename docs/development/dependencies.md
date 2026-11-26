@@ -16,6 +16,8 @@
 
 Review upstream releases and real consumers before changing pins. Use pnpm for changes and retain one lockfile. Regenerate bindings after covered changes, run frozen installation and qualify affected boundaries. `pnpm check:bindings` refuses drift without rewriting. Boundary shapes, input refinements, declarations, schemas and CLI/client/MCP projections must agree. A file extension or version label is not a compatibility result.
 
+Protocol `0.1` consumers validate closed response shapes. An optional field in a new TypeScript contract can still break an earlier running client when returned by default. Negotiate capture capability/epoch metadata explicitly and qualify default discovery, bootstrap, and context reads against the frozen shipped boundary. Test older bridge/new kernel combinations before rollout; matching version labels do not prove compatibility.
+
 ## Formal tools
 
 `mise run setup:formal` delegates to `pnpm setup:formal`. The installer verifies exact platform archive SHA-256 before extraction, preserves existing installations and checks selected versions. Explicit local `MOMENT_BEND_HOME`/`MOMENT_LEAN_HOME` overrides are development conveniences; source qualification is independent of their location. A fresh checkout uses its own `.tools` directory. The distributed runtime executes the included JavaScript and installs neither compiler.

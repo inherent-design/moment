@@ -1727,6 +1727,46 @@ theorem cap_retention_meaning_candidate_is_useful :
 def capLock (actual expected actualScope expectedScope : String) (retired : Bool) : Bool := retired && expected != "" && actual == expected && actualScope == expectedScope
 
 def capAuthorityChange (method : String) : Bool := ["policy.activate", "grant.issue", "grant.revoke", "context.close", "context.limits"].contains method
+def capSupportRequired (mode : String) (evidence limitations : Bool) : Bool := if mode == "historical" then !(evidence && limitations) else true
+def capRequiredRoot (guarded : Bool) (guarantee : String) (support : Bool) : Bool := if guarded || support then true else !["exact", "rebuild", "meaning"].contains guarantee
+theorem cap_original_support_is_required (evidence limitations : Bool) : capSupportRequired "original" evidence limitations = true := by simp [capSupportRequired]
+theorem cap_historical_support_needs_evidence : capSupportRequired "historical" false true = true := by decide
+theorem cap_historical_support_needs_limitations : capSupportRequired "historical" true false = true := by decide
+theorem cap_historical_support_can_be_qualified : capSupportRequired "historical" true true = false := by decide
+theorem cap_protected_is_a_required_root (guarantee : String) (support : Bool) : capRequiredRoot true guarantee support = true := by simp [capRequiredRoot]
+theorem cap_original_is_a_required_root (support : Bool) : capRequiredRoot false "original" support = true := by cases support <;> decide
+theorem cap_required_support_is_a_root (guarantee : String) : capRequiredRoot false guarantee true = true := by simp [capRequiredRoot]
+theorem cap_unknown_preservation_is_a_root : capRequiredRoot false "future" false = true := by decide
+#print axioms cap_original_support_is_required
+#print axioms cap_historical_support_needs_evidence
+#print axioms cap_historical_support_needs_limitations
+#print axioms cap_historical_support_can_be_qualified
+#print axioms cap_protected_is_a_required_root
+#print axioms cap_original_is_a_required_root
+#print axioms cap_required_support_is_a_root
+#print axioms cap_unknown_preservation_is_a_root
+def capRetentionTags : List String := ["CaptureRetentionKeepProtected", "CaptureRetentionKeepActive", "CaptureRetentionKeepOriginal", "CaptureRetentionDeferUnsupported", "CaptureRetentionDeferPolicy", "CaptureRetentionDeferDependencies", "CaptureRetentionDeferEvidence", "CaptureRetentionDeferConsumers", "CaptureRetentionDeferRecovery", "CaptureRetentionDeferLoss", "CaptureRetentionCandidateExact", "CaptureRetentionCandidateRebuild", "CaptureRetentionCandidateMeaning"]
+def capReductionCandidate (decision : String) : Bool := ["CaptureRetentionCandidateExact", "CaptureRetentionCandidateRebuild", "CaptureRetentionCandidateMeaning"].contains decision
+def capDependencyRoot (required container selected : Bool) (decision : String) : Bool :=
+  if ["CaptureRetentionKeepProtected", "CaptureRetentionKeepActive", "CaptureRetentionKeepOriginal", "CaptureRetentionDeferUnsupported"].contains decision then true
+  else required || (!container && (!selected || !capReductionCandidate decision))
+def capRetentionDependencies (decision : String) (required : Bool) : String := if required && capReductionCandidate decision then "CaptureRetentionDeferDependencies" else decision
+theorem cap_unselected_file_is_a_root : capDependencyRoot false false false "CaptureRetentionCandidateMeaning" = true := by decide
+theorem cap_deferred_file_is_a_root : capDependencyRoot false false true "CaptureRetentionDeferEvidence" = true := by decide
+theorem cap_selected_reducible_file_is_not_a_root : capDependencyRoot false false true "CaptureRetentionCandidateMeaning" = false := by decide
+theorem cap_required_container_is_a_root (selected : Bool) : capDependencyRoot true true selected "CaptureRetentionCandidateMeaning" = true := by cases selected <;> decide
+theorem cap_active_container_is_a_root : capDependencyRoot false true false "CaptureRetentionKeepActive" = true := by decide
+theorem cap_dependency_admission_preserves_deferral (required : Bool) : capRetentionDependencies "CaptureRetentionDeferEvidence" required = "CaptureRetentionDeferEvidence" := by cases required <;> decide
+theorem cap_dependency_admission_blocks_needed_candidate : capRetentionDependencies "CaptureRetentionCandidateMeaning" true = "CaptureRetentionDeferDependencies" := by decide
+theorem cap_dependency_admission_preserves_useful_candidate : capRetentionDependencies "CaptureRetentionCandidateMeaning" false = "CaptureRetentionCandidateMeaning" := by decide
+#print axioms cap_unselected_file_is_a_root
+#print axioms cap_deferred_file_is_a_root
+#print axioms cap_selected_reducible_file_is_not_a_root
+#print axioms cap_required_container_is_a_root
+#print axioms cap_active_container_is_a_root
+#print axioms cap_dependency_admission_preserves_deferral
+#print axioms cap_dependency_admission_blocks_needed_candidate
+#print axioms cap_dependency_admission_preserves_useful_candidate
 def capScopeAdmission (narrowed revision authority incident support principal opened : Bool) : Bool := opened && (if narrowed then authority && incident && support && principal else revision)
 theorem cap_scoped_admission_allows_unrelated_revision : capScopeAdmission true false true true true true true = true := by decide
 theorem cap_scoped_admission_refuses_revocation (revision : Bool) : capScopeAdmission true revision false true true true true = false := by simp [capScopeAdmission]
@@ -3183,6 +3223,22 @@ def storageInitializationCases : IO Unit := do
         IO.println s!"case|stInitialization|{mask}|{version}|{stage}|{Moment.stInitialization (capFlag mask 0) (capFlag mask 1) version (if capFlag mask 2 then "memory" else "other") stage (if capFlag mask 3 then "system" else "other") "system" (if capFlag mask 4 then "plan" else "other") "plan"}"
 
 def captureRetentionCases : IO Unit := do
+  for required in [false, true] do
+    for container in [false, true] do
+      for selected in [false, true] do
+        for decision in Moment.capRetentionTags do
+          IO.println s!"case|capDependencyRoot|{required}|{container}|{selected}|{decision}|{Moment.capDependencyRoot required container selected decision}"
+  for decision in Moment.capRetentionTags do
+    for required in [false, true] do
+      IO.println s!"case|capRetentionDependencies|{decision}|{required}|{Moment.capRetentionDependencies decision required}"
+  for mode in ["original", "historical", "future"] do
+    for evidence in [false, true] do
+      for limitations in [false, true] do
+        IO.println s!"case|capSupportRequired|{mode}|{evidence}|{limitations}|{Moment.capSupportRequired mode evidence limitations}"
+  for guarded in [false, true] do
+    for guarantee in ["original", "exact", "rebuild", "meaning", "future"] do
+      for support in [false, true] do
+        IO.println s!"case|capRequiredRoot|{guarded}|{guarantee}|{support}|{Moment.capRequiredRoot guarded guarantee support}"
   for mask in List.range 128 do
     IO.println s!"case|capScopeAdmission|{mask}|{Moment.capScopeAdmission (capFlag mask 0) (capFlag mask 1) (capFlag mask 2) (capFlag mask 3) (capFlag mask 4) (capFlag mask 5) (capFlag mask 6)}"
   for method in ["policy.activate", "grant.issue", "grant.revoke", "context.close", "context.limits", "graph.transact", "incident.update", "messages.send", "policy.publish", "future"] do

@@ -50,6 +50,14 @@ test('a protected descendant excludes a parent selection, and a policy cannot re
   f.custody.exclusions=[];f.policy.kinds=['cache'];f.save();assert.equal((await f.review()).items[1].decision,'CaptureRetentionDeferPolicy');
 });
 
+test('deferred and unselected raw payloads retain their dependencies until they are also admitted for reduction',async t=>{
+ const f=await fixture(t,manifest=>{manifest.payloads[0].dependencies=['retire'];});
+ const keeper={...f.policy.retention[0].payloads[0],id:'keeper',evidence:{...f.evidence,sources:[{...f.publication.record,id:randomUUID()}]}};f.policy.retention[0].payloads.push(keeper);f.save();
+ let review=await f.review();assert.equal(review.items[0].decision,'CaptureRetentionDeferEvidence');assert.equal(review.items[1].decision,'CaptureRetentionDeferDependencies');
+ keeper.evidence=f.evidence;f.save();review=await f.review({payloadIds:['retire']});assert.equal(review.items[0].decision,'CaptureRetentionDeferDependencies');
+ review=await f.review();assert.deepEqual(review.items.map(item=>item.decision),['CaptureRetentionCandidateMeaning','CaptureRetentionCandidateMeaning']);
+});
+
 test('unknown, live, unaware or unsupported consumers remain distinct deferrals',async t=>{
   const f=await fixture(t);
   delete f.custody.consumers;f.save();assert.equal((await f.review()).items[1].decision,'CaptureRetentionDeferConsumers');

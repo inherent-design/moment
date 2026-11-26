@@ -1040,3 +1040,55 @@ def Laws.capture_policy_activation_advances_authority():
 
 def Laws.capture_unrelated_graph_preserves_authority():
   {==}
+
+def Laws.capture_original_support_is_required(evidence, limitations):
+  {==}
+
+def Laws.capture_historical_support_needs_evidence():
+  {==}
+
+def Laws.capture_historical_support_needs_limitations():
+  {==}
+
+def Laws.capture_historical_support_can_be_qualified():
+  {==}
+
+def Laws.capture_protected_is_a_required_root(guarantee, support):
+  {==}
+
+def Laws.capture_original_is_a_required_root(support):
+  match support:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.capture_required_support_is_a_root(guarantee):
+  {==}
+
+def Laws.capture_unknown_preservation_is_a_root():
+  {==}
+
+def Laws.capture_unselected_file_is_a_root():
+  {==}
+
+def Laws.capture_deferred_file_is_a_root():
+  {==}
+
+def Laws.capture_selected_reducible_file_is_not_a_root():
+  {==}
+
+def Laws.capture_required_container_is_a_root(selected):
+  {==}
+
+def Laws.capture_active_container_is_a_root():
+  {==}
+
+def Laws.capture_dependency_admission_preserves_deferral(required):
+  {==}
+
+def Laws.capture_dependency_admission_blocks_needed_candidate():
+  {==}
+
+def Laws.capture_dependency_admission_preserves_useful_candidate():
+  {==}

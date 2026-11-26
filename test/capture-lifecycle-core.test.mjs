@@ -40,3 +40,11 @@ test('the shared dependency machine retains transitive and cyclic support and re
   assert.throws(()=>core.captureDependencies(['original-failure'],nodes.filter(node=>node.id!=='fixture')),{code:'NOT_FOUND'});
   assert.throws(()=>core.captureDependencies([],nodes.concat(nodes[0])),{code:'INVALID_ARGUMENT'});
 });
+
+test('original-support classification preserves unknown modes and rejects coerced observations',()=>{
+ assert.equal(core.captureSupportRequired('future',true,true),true);
+ assert.equal(core.captureRequiredRoot(false,'future',false),true);
+ assert.equal(core.captureSupportRequired('historical',true,true),false);
+ assert.throws(()=>core.captureSupportRequired('historical','false',true),{code:'INVALID_ARGUMENT'});
+ assert.throws(()=>core.captureRequiredRoot(false,'meaning','false'),{code:'INVALID_ARGUMENT'});
+});

@@ -92,6 +92,6 @@ export function compileContract(filename) {
     const member = name => checker.getTypeOfSymbolAtLocation(type.getProperty(name), prop.valueDeclaration);
     methods.set(prop.name, { input: document(member('input')), output: document(member('output')), envelope: document(member('output'), true) });
   }
-  methods.surfaces=Object.fromEntries(['AgentManifest','AgentRecord','StatusEnvelope','StopEnvelope','IntegrationEnvelope','CaptureManifest','CapturePublication','CapturePublicationResult','CaptureMaintenancePolicy','CaptureCustody','CaptureMaintenanceRequest','CaptureMaintenancePlan','CaptureMaintenanceReceipt','CaptureRetentionReviewInput','CaptureRetentionReview'].map(name=>[name,document(interfaceType(name))]));
+  methods.surfaces=Object.fromEntries(['AgentManifest','AgentRecord','StatusEnvelope','StopEnvelope','IntegrationEnvelope','CaptureManifest','CaptureTreeManifest','CaptureMembershipPage','CapturePublication','CapturePublicationResult','CaptureMaintenancePolicy','CaptureCustody','CaptureMaintenanceRequest','CaptureMaintenancePlan','CaptureMaintenanceReceipt','CaptureRetentionReviewInput','CaptureRetentionReview'].map(name=>[name,document(interfaceType(name))]));
   return methods;
 }

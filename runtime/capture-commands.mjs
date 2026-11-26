@@ -11,18 +11,19 @@ import {canonical,DomainError,fail} from './json.mjs';
 import {publishCapture} from './captures.mjs';
 import {planCaptureMaintenance,applyCaptureMaintenance} from './capture-maintenance.mjs';
 import {reviewCaptureRetention} from './capture-retention.mjs';
+import {parseJson} from './wire.mjs';
 
-const help='moment captures read --context ID --incident ID [--payloads JSON] [--maximum-bytes N] [--json]\nmoment captures record --file PUBLICATION [--json]\nmoment captures review --file REVIEW [--json]\nmoment captures plan --file REQUEST [--out PLAN] [--json]\nmoment captures apply|reconcile --file PLAN [--json]\nReview reports semantic candidates without admitting effects. Owner-local maintenance preserves exact paths/bytes only; requires enabled scoped policy and coordinated custody. No generic orphan prune.';
+const help='moment captures read --context ID --incident ID [--payloads JSON] [--membership JSON] [--maximum-bytes N] [--json]\nmoment captures record --file PUBLICATION [--json]\nmoment captures review --file REVIEW [--json]\nmoment captures plan --file REQUEST [--out PLAN] [--json]\nmoment captures apply|reconcile --file PLAN [--json]\nReview reports semantic candidates without admitting effects. Owner-local maintenance preserves exact paths/bytes only; requires enabled scoped policy and coordinated custody. No generic orphan prune.';
 export async function runCaptureCommand(args){
   try{
     if(!args.length||args[0]==='--help'){console.log(help);return true;}
-    const [operation,...rest]=args,{options,positionals}=argumentsFor(rest,['--file','--out','--context','--incident','--payloads','--maximum-bytes'],['--json']);
-    const allowed={read:['--context','--incident','--payloads','--maximum-bytes','--json'],record:['--file','--json'],review:['--file','--json'],plan:['--file','--out','--json'],apply:['--file','--json'],reconcile:['--file','--json']};
+    const [operation,...rest]=args,{options,positionals}=argumentsFor(rest,['--file','--out','--context','--incident','--payloads','--membership','--maximum-bytes'],['--json']);
+    const allowed={read:['--context','--incident','--payloads','--membership','--maximum-bytes','--json'],record:['--file','--json'],review:['--file','--json'],plan:['--file','--out','--json'],apply:['--file','--json'],reconcile:['--file','--json']};
     if(positionals.length||!allowed[operation]||Object.keys(options).some(k=>!allowed[operation].includes(k)))fail('INVALID_ARGUMENT',help);
     const home=inspectHome();if(!home.registry)fail('NOT_FOUND','Select the initialized existing Moment home');
     if(operation==='read'){
       if(!options['--context']||!options['--incident'])fail('INVALID_ARGUMENT','Select --context and --incident');
-      const result=await createManaged({root:home.root}).call('captures.read',{target:{systemId:home.registry.systemId,contextId:options['--context'],incidentId:options['--incident']},...(options['--payloads']?{payloadIds:JSON.parse(options['--payloads'])}:{}),...(options['--maximum-bytes']?{maximumBytes:Number(options['--maximum-bytes'])}:{})});
+      const result=await createManaged({root:home.root}).call('captures.read',{target:{systemId:home.registry.systemId,contextId:options['--context'],incidentId:options['--incident']},...(options['--payloads']?{payloadIds:parseJson(options['--payloads'])}:{}),...(options['--membership']?{membership:parseJson(options['--membership'])}:{}),...(options['--maximum-bytes']?{maximumBytes:Number(options['--maximum-bytes'])}:{})});
       console.log(JSON.stringify(result));if(!result.ok)process.exitCode=1;return true;
     }
     if(!options['--file'])fail('INVALID_ARGUMENT','Select the exact reviewed JSON input through --file');

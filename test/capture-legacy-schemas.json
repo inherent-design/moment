@@ -1,0 +1,237 @@
+{
+  "source": {
+    "implementationVersion": "0.2.0-preview.2",
+    "contractDigest": "sha256:7697e178d33fbfbc13335f1c49ab07184a42d21ce7ba5b9a8e312199f960fd2d"
+  },
+  "describe": {
+    "$defs": {
+      "t1": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "t2": {
+        "additionalProperties": false,
+        "properties": {
+          "contractDigest": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "digest": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "formatVersion": {
+            "const": 1
+          },
+          "implementationVersion": {
+            "type": "string"
+          },
+          "sourceDigest": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "formatVersion",
+          "digest",
+          "implementationVersion",
+          "sourceDigest",
+          "contractDigest"
+        ],
+        "type": "object"
+      },
+      "t3": {
+        "additionalProperties": {
+          "$ref": "#/$defs/t4"
+        },
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "t4": {
+        "additionalProperties": false,
+        "properties": {
+          "contextId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "systemId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "systemId",
+          "contextId",
+          "id"
+        ],
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "catalog": {
+        "$ref": "#/$defs/t2"
+      },
+      "grants": {
+        "$ref": "#/$defs/t3"
+      },
+      "implementationVersion": {
+        "type": "string"
+      },
+      "instanceId": {
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "type": "string"
+      },
+      "methods": {
+        "$ref": "#/$defs/t1"
+      },
+      "principalId": {
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "type": "string"
+      },
+      "protocolVersion": {
+        "const": "0.1"
+      },
+      "systemId": {
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "type": "string"
+      }
+    },
+    "required": [
+      "systemId",
+      "protocolVersion",
+      "methods",
+      "implementationVersion"
+    ],
+    "type": "object"
+  },
+  "context": {
+    "$defs": {
+      "t1": {
+        "additionalProperties": false,
+        "properties": {
+          "contextId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "systemId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "systemId",
+          "contextId",
+          "id"
+        ],
+        "type": "object"
+      },
+      "t2": {
+        "additionalProperties": false,
+        "properties": {
+          "apiSpendMicrounits": {
+            "type": "number"
+          },
+          "concurrentExecutions": {
+            "type": "number"
+          },
+          "cpuMillis": {
+            "type": "number"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "deadline": {
+            "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(?:\\.\\d{1,3})?Z$",
+            "type": "string"
+          },
+          "memoryBytes": {
+            "type": "number"
+          },
+          "modelTokens": {
+            "type": "number"
+          },
+          "outputBytes": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "concurrentExecutions",
+          "cpuMillis",
+          "memoryBytes",
+          "outputBytes",
+          "modelTokens",
+          "apiSpendMicrounits",
+          "currency"
+        ],
+        "type": "object"
+      },
+      "t3": {
+        "items": {
+          "$ref": "#/$defs/t1"
+        },
+        "type": "array"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "type": "string"
+      },
+      "imports": {
+        "$ref": "#/$defs/t3"
+      },
+      "label": {
+        "type": "string"
+      },
+      "limits": {
+        "$ref": "#/$defs/t2"
+      },
+      "policy": {
+        "$ref": "#/$defs/t1"
+      },
+      "revision": {
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "state": {
+        "anyOf": [
+          {
+            "const": "closed"
+          },
+          {
+            "const": "open"
+          }
+        ]
+      },
+      "systemId": {
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "systemId",
+      "label",
+      "revision",
+      "state",
+      "policy",
+      "limits",
+      "imports"
+    ],
+    "type": "object"
+  }
+}

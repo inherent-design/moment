@@ -610,11 +610,28 @@ export function memoryNativeAvailability(manifest) {
 }
 
 const captureTag=(value,tags)=>{if(!tags.includes(value?.$))fail('INTERNAL','Invalid core capture decision');return value.$;};
+const captureRetentionTags=['CaptureRetentionKeepProtected','CaptureRetentionKeepActive','CaptureRetentionKeepOriginal','CaptureRetentionDeferUnsupported','CaptureRetentionDeferPolicy','CaptureRetentionDeferDependencies','CaptureRetentionDeferEvidence','CaptureRetentionDeferConsumers','CaptureRetentionDeferRecovery','CaptureRetentionDeferLoss','CaptureRetentionCandidateExact','CaptureRetentionCandidateRebuild','CaptureRetentionCandidateMeaning'];
 const coreComparison=value=>({LT:-1,EQ:0,GT:1}[captureTag(value,['LT','EQ','GT'])]);
 const capturePayload=value=>({$:'CapturePayload',id:codecText(value.id),kind:codecText(value.kind),availability:codecText(value.availability.kind),digest:codecText(value.digest),bytes:count(value.bytes),pins:count(value.pins.length),parts:codecTexts(value.path.split('/').map(part=>part.toLowerCase()))});
 const captureWord=value=>{if(!Number.isInteger(value)||value<0||value>0xffffffff)fail('INVALID_ARGUMENT','Capture file words must be unsigned32-bit observations');return value;};
 const captureFile=value=>({$:'CaptureFile',digest:'sha256:'+codecText(value.sha256),bytes:count(value.size),mode:captureWord(value.mode),uid:count(value.uid),gid:count(value.gid),flags:captureWord(value.flags),attrs:canonical(value.attrs)});
 export const captureProtectedParts=()=>textValues(Core.capture_protected_parts(),64);
+export function captureSupportRequired(mode,evidence,limitations){
+ if(typeof mode!=='string'||typeof evidence!=='boolean'||typeof limitations!=='boolean')fail('INVALID_ARGUMENT','Capture support requires an explicit mode and boolean observations');
+ return coreBoolean(Core.capture_support_required(codecText(mode),evidence,limitations));
+}
+export function captureRequiredRoot(protectedValue,guarantee,support){
+ if(typeof guarantee!=='string'||typeof protectedValue!=='boolean'||typeof support!=='boolean')fail('INVALID_ARGUMENT','Capture roots require an explicit preservation mode and boolean observations');
+ return coreBoolean(Core.capture_required_root(protectedValue,codecText(guarantee),support));
+}
+export function captureDependencyRoot(required,container,selected,decision){
+ if([required,container,selected].some(value=>typeof value!=='boolean')||!captureRetentionTags.includes(decision))fail('INVALID_ARGUMENT','Capture dependency roots require boolean observations and a known retention decision');
+ return coreBoolean(Core.capture_dependency_root(required,container,selected,{$:decision}));
+}
+export function captureRetentionDependencies(decision,required){
+ if(typeof required!=='boolean'||!captureRetentionTags.includes(decision))fail('INVALID_ARGUMENT','Capture dependency admission requires a known retention decision and a boolean observation');
+ return captureTag(Core.capture_retention_dependencies({$:decision},required),captureRetentionTags);
+}
 export const captureAuthorityChange=method=>coreBoolean(Core.capture_authority_change(codecText(method)));
 export function captureAdmission(...observations){
  if(observations.length!==7||observations.some(value=>typeof value!=='boolean'))fail('INVALID_ARGUMENT','Capture admission requires seven explicit boundary observations');
@@ -623,7 +640,7 @@ export function captureAdmission(...observations){
 export function captureRetention(facts) {
  const fields=['protected','active','policy','dependencies','evidence','coverage','released','aware','recovery','loss'];
  if(!facts||typeof facts!=='object'||Array.isArray(facts)||typeof facts.guarantee!=='string'||Object.keys(facts).length!==fields.length+1||Object.keys(facts).some(key=>key!=='guarantee'&&!fields.includes(key))||fields.some(key=>typeof facts[key]!=='boolean'))fail('INVALID_ARGUMENT','Capture retention requires explicit typed boundary observations');
- return captureTag(Core.capture_retention(codecText(facts.guarantee),...fields.map(key=>facts[key])),['CaptureRetentionKeepProtected','CaptureRetentionKeepActive','CaptureRetentionKeepOriginal','CaptureRetentionDeferUnsupported','CaptureRetentionDeferPolicy','CaptureRetentionDeferDependencies','CaptureRetentionDeferEvidence','CaptureRetentionDeferConsumers','CaptureRetentionDeferRecovery','CaptureRetentionDeferLoss','CaptureRetentionCandidateExact','CaptureRetentionCandidateRebuild','CaptureRetentionCandidateMeaning']);
+ return captureTag(Core.capture_retention(codecText(facts.guarantee),...fields.map(key=>facts[key])),captureRetentionTags);
 }
 export const captureProtectedKind=kind=>coreBoolean(Core.capture_protected_kind(codecText(kind)));
 export const captureProtectedPath=path=>coreBoolean(Core.capture_protected_path(codecTexts(path.split('/').map(part=>part.toLowerCase()))));

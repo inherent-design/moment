@@ -1392,6 +1392,18 @@ def capture_protection(kind: String, pins: Budget.Count) -> Bool:
 def capture_retention(guarantee: String, protected: Bool, active: Bool, policy: Bool, dependencies: Bool, evidence: Bool, coverage: Bool, released: Bool, aware: Bool, recovery: Bool, loss: Bool) -> Caps.Retention:
   Caps.retention(guarantee, protected, active, policy, dependencies, evidence, coverage, released, aware, recovery, loss)
 
+def capture_support_required(mode: String, evidence: Bool, limitations: Bool) -> Bool:
+  Caps.support_required(mode, evidence, limitations)
+
+def capture_required_root(protected: Bool, guarantee: String, support: Bool) -> Bool:
+  Caps.required_root(protected, guarantee, support)
+
+def capture_dependency_root(required: Bool, container: Bool, selected: Bool, decision: Caps.Retention) -> Bool:
+  Caps.dependency_root(required, container, selected, decision)
+
+def capture_retention_dependencies(decision: Caps.Retention, required: Bool) -> Caps.Retention:
+  Caps.retention_dependencies(decision, required)
+
 def capture_authority_change(method: String) -> Bool:
   Caps.authority_change(method)
 
