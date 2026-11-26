@@ -16,6 +16,10 @@ export const captureMembershipSchema=()=>({name:'local.capture-membership',versi
 export const captureTreeDigest=tree=>digest({formatVersion:1,id:tree.id,path:tree.path,bytes:tree.bytes,membership:tree.membership});
 const optionalStat=p=>{try{return lstatSync(p);}catch(e){if(e.code==='ENOENT')return;throw e;}};
 const within=(path,root)=>path.startsWith(root+'/');
+function referenceDeclaration(payload){
+  const value=payload.availability;if(value.kind!=='referenced')return;
+  if(value.sourceId===payload.id||!value.sourceId||value.path===payload.path||!value.path.startsWith('captures/')||value.path.includes('\\')||value.path.includes(String.fromCharCode(0))||value.path.split('/').some(part=>!part||part==='.'||part==='..')||core.captureProtectedPath(value.path)||value.before.size!==payload.bytes||'sha256:'+value.before.sha256!==payload.digest||!hash.test(value.operationDigest))fail('IDENTITY_CONFLICT','Capture recovery reference differs from its retained payload identity');
+}
 
 function publicationRecords(input){
   return [{id:input.manifest.id,kind:'atom',schema:captureSchema(input.manifest),value:input.manifest},...(input.membershipPages??[]).map(item=>({id:item.id,kind:'atom',schema:captureMembershipSchema(),value:item.page}))];
@@ -42,6 +46,13 @@ function storedLock(value){
   return value;
 }
 const retired=pid=>{try{process.kill(pid,0);return false;}catch(error){return error.code==='ESRCH';}};
+// Borrowing covers one owned nested publication, not a same-PID lock bypass.
+const leases=new WeakMap();
+function borrowedLock(root,target,lease){
+  const held=leases.get(lease),path=join(captureDirectory(root,target),'scope.lock');
+  if(!held||held.root!==resolve(root)||canonical(held.value.target)!==canonical(target)||canonical(storedLock(readPrivateJson(path,8192)))!==canonical(held.value))fail('IDENTITY_CONFLICT','Capture publication has no current matching parent scope lease');
+  return()=>{};
+}
 function publicationJournal(value,input,identity){
   storedVersion(value,'publication journal');privateRecord(value,['formatVersion','input','identity','steps','initialized','before'],['schemaPresent','membershipSchemaPresent','result'],'publication journal');
   if(value.identity!==identity||!core.sameValue(value.input,input))fail('IDEMPOTENCY_CONFLICT','Capture retry key names different content');
@@ -109,7 +120,7 @@ export function validateCaptureManifest(manifest){
       if(p.membership.pages.length>16||p.membership.files>1024||p.membership.files<p.membership.pages.length||p.membership.files>p.membership.pages.length*64)fail('LIMIT_EXCEEDED','Capture tree exceeds 16 pages of 64 members or declares inconsistent coverage');
       for(const [index,page] of p.membership.pages.entries())if(page.index!==index||!hash.test(page.digest)||page.record.systemId!==manifest.target.systemId||page.record.contextId!==manifest.target.contextId)fail('IDENTITY_CONFLICT','Capture membership page order or scope differs');
       if(p.digest!==captureTreeDigest(p))fail('IDENTITY_CONFLICT','Capture tree digest differs from its exact membership declaration');
-    }else if(!core.captureDeclaration(p))fail('INVALID_ARGUMENT','Capture representation needs distinct recovery and attributable evidence');
+    }else {if(!core.captureDeclaration(p))fail('INVALID_ARGUMENT','Capture representation needs distinct recovery and attributable evidence');referenceDeclaration(p);}
   }
   for(const p of manifest.payloads){
     if(!core.textSubset(p.dependencies,[...ids])||!core.textSubset(p.requiredBy,[...claims]))fail('INVALID_ARGUMENT','Capture dependency/claim identity is unavailable');
@@ -136,6 +147,7 @@ function validateMembershipPage(page,manifest,tree,descriptor){
     string(p.id,'member ID',128);string(p.path,'member path');integer(p.bytes,'member bytes');
     if(ids.has(p.id)||paths.has(p.path)||!hash.test(p.digest)||!within(p.path,tree.path)||p.path.includes('\\')||p.path.includes(String.fromCharCode(0))||p.path.split('/').some(part=>!part||part==='.'||part==='..'))fail('IDENTITY_CONFLICT','Capture member identity/path is invalid or outside its tree');
     if(!core.captureDeclaration(p)||!core.captureProtectedAvailability(p.kind,p.availability.kind)||!core.textSubset(p.requiredBy,claims))fail('FORBIDDEN','Capture member declaration loses protected or unknown support');
+    referenceDeclaration(p);
     ids.add(p.id);paths.add(p.path);
   }
   return page;
@@ -158,12 +170,13 @@ export async function captureFrontier(manifest,domain,suppliedPages=[]){
   const supplied=new Map(suppliedPages.map(item=>[item.id,item]));if(supplied.size!==suppliedPages.length||supplied.has(manifest.id))fail('IDENTITY_CONFLICT','Capture publication record identities overlap');
   const referenced=new Set(manifest.payloads.flatMap(p=>p.kind==='tree'?p.membership.pages.map(page=>page.record.id):[]));
   if(suppliedPages.some(item=>!uuid.test(item.id)||!referenced.has(item.id)))fail('INVALID_ARGUMENT','Publication supplies an unreferenced membership page');
-  const flat=[],basis=[],ids=new Set(manifest.payloads.map(p=>p.id)),paths=new Set(manifest.payloads.map(p=>p.path));
+  const flat=[],basis=[],pages=[],ids=new Set(manifest.payloads.map(p=>p.id)),paths=new Set(manifest.payloads.map(p=>p.path));
   for(const payload of manifest.payloads){
     if(payload.kind!=='tree'){flat.push(payload);continue;}
     const members=[];
     for(const descriptor of payload.membership.pages){
       const observed=await membershipPage(manifest,payload,descriptor,domain,supplied),page=observed.page;
+      pages.push({treeId:payload.id,descriptor,page});
       if(observed.basis)basis.push(observed.basis);
       for(const member of page.members){
         if(ids.has(member.id)||paths.has(member.path))fail('IDENTITY_CONFLICT','Capture membership repeats an identity or path');
@@ -173,8 +186,14 @@ export async function captureFrontier(manifest,domain,suppliedPages=[]){
     if(members.length!==payload.membership.files||core.captureSum(members.map(member=>member.bytes))!==payload.bytes)fail('IDENTITY_CONFLICT','Capture membership count or byte coverage differs');
     flat.push({...payload,dependencies:[...new Set([...payload.dependencies,...members.map(member=>member.id)])]},...members);
   }
-  for(const member of flat)if(!core.textSubset(member.dependencies,[...ids]))fail('NOT_FOUND','Required member dependency is outside the complete capture frontier');
-  return {payloads:flat,basis};
+  for(const member of flat){
+    if(!core.textSubset(member.dependencies,[...ids]))fail('NOT_FOUND','Required member dependency is outside the complete capture frontier');
+    if(member.availability.kind==='referenced'){
+      const reference=member.availability,source=flat.find(value=>value.id===reference.sourceId);
+      if(!source||source.path!==reference.path||source.digest!==member.digest||source.bytes!==member.bytes||!['present','exact-shared'].includes(source.availability.kind)||!member.dependencies.includes(source.id))fail('IDENTITY_CONFLICT','Capture recovery reference has no matching independent retained source');
+    }
+  }
+  return {payloads:flat,basis,pages};
 }
 export function readCaptureHead(root,target){
   const dir=captureDirectory(root,target),path=join(dir,'current.json');if(!optionalStat(path))return;
@@ -186,7 +205,9 @@ export function captureLock(root,target,{operationDigest,reconcile=false}={}){
   if(optionalStat(path)&&reconcile&&operationDigest){const old=storedLock(readPrivateJson(path,8192));if(core.captureLockReclaim(old,target,operationDigest,retired(old.pid)))unlinkSync(path);}
   try{publishPrivate(path,canonical(value)+'\n');}
   catch(e){if(e.code!=='EEXIST')throw e;fail('IDENTITY_CONFLICT','Another or interrupted capture operation owns this scope; reconcile only its exact bound request after observed owner retirement');}
-  return()=>{const actual=storedLock(readPrivateJson(path,8192));if(canonical(actual)!==canonical(value))fail('IDENTITY_CONFLICT','Capture scope lock changed; preserve it');unlinkSync(path);};
+  const lease=Object.freeze({});leases.set(lease,{root:resolve(root),value});
+  const release=()=>{const actual=storedLock(readPrivateJson(path,8192));if(canonical(actual)!==canonical(value))fail('IDENTITY_CONFLICT','Capture scope lock changed; preserve it');unlinkSync(path);leases.delete(lease);};
+  Object.defineProperty(release,'lease',{value:lease});return release;
 }
 /** Settle only this completed operation's retired cooperative controller lock.
  * Reconciliation still requires serialized operator custody; this is no OS lease. */
@@ -208,9 +229,30 @@ export async function retainedCapture(root,target,domain){
   if(canonical(snapshot)!==canonical({manifest,digest:head.digest,record:head.record}))fail('IDENTITY_CONFLICT','Retained capture representation differs');
   return {head,manifest,support:item.support,recordDigest:item.record.digest};
 }
+function lifecycleRead(root,target){
+  const dir=captureDirectory(root,target),path=join(dir,'lifecycle-pending.json');if(!optionalStat(path))return;
+  const pending=readPrivateJson(path,8192);storedVersion(pending,'pending lifecycle');privateRecord(pending,['formatVersion','planDigest'],[],'pending lifecycle');
+  if(!hash.test(pending.planDigest))fail('IDENTITY_CONFLICT','Pending lifecycle identity is invalid');
+  const stem='lifecycle-'+pending.planDigest.slice(7),controllerPath=join(dir,stem+'.controller.json'),journalPath=join(dir,stem+'.journal.json'),packet={planDigest:pending.planDigest,state:'pending',controllerPath,journalPath,completedItems:0,files:0,limitations:['Pending maintenance is not a completed availability publication. Reconcile the exact retained controller plan; preserve its guard, journal and any original quarantine.']};
+  try{
+    const controller=readPrivateJson(controllerPath,2097152);validateSurface('CaptureLifecyclePlan',controller.plan);
+    if(controller.formatVersion!==2||digest(controller.plan)!==pending.planDigest||!sameTarget(controller.plan.target,target))fail('IDENTITY_CONFLICT','Pending lifecycle controller differs');
+    packet.files=controller.plan.items.length;
+    if(optionalStat(journalPath)){
+      const journal=readPrivateJson(journalPath,524288);
+      if(journal.formatVersion!==2||journal.planDigest!==pending.planDigest||!plain(journal.items)||Object.entries(journal.items).some(([key,item])=>!/^\d+$/.test(key)||String(Number(key))!==key||Number(key)>=packet.files||!['preparing','prepared','quarantined','purging','complete'].includes(item.phase)))fail('UNSUPPORTED_VERSION','Pending lifecycle journal needs an explicit compatible reader');
+      packet.completedItems=Object.values(journal.items).filter(item=>item.phase==='complete').length;
+    }
+    if(controller.result?.state==='complete')packet.state='complete';else if(controller.effects)packet.state='effects-complete';
+  }catch(error){packet.state='unknown';packet.limitations.push(error.code??'Unavailable controller or journal');}
+  return packet;
+}
+const sameTarget=(a,b)=>canonical(a)===canonical(b);
 export async function captureRead(root,input,domain){
   const {target}=input;captureTarget(target);integer(input.maximumBytes??16384,'read budget',1024);if((input.maximumBytes??16384)>65536)fail('LIMIT_EXCEEDED','Capture read budget exceeds65536bytes');await domain('incident.get',{contextId:target.contextId,incidentId:target.incidentId});
   const selected=await retainedCapture(root,target,domain),packet={target,availability:selected?'registered':'unregistered',payloads:[],omittedPayloadIds:[],omittedFields:[]};
+  if(input.includeLifecycle)packet.lifecycle=lifecycleRead(root,target);
+  if(packet.lifecycle===undefined)delete packet.lifecycle;
   if(!selected)return packet;
   const {head,manifest}=selected,budget=input.maximumBytes??16384;
   Object.assign(packet,{generation:head.generation,manifestDigest:head.digest,record:head.record});
@@ -231,20 +273,20 @@ export async function captureRead(root,input,domain){
   for(const p of payloads){
     const actual=optionalStat(payloadPath(root,target,p.path));
     if(actual&&(p.kind==='tree'?!actual.isDirectory():!actual.isFile()))fail('IDENTITY_CONFLICT','Capture payload filesystem kind differs from its declaration');
-    const archive=p.availability.kind==='packed'&&!actual?optionalStat(payloadPath(root,target,p.availability.path)):undefined,observation=p.kind==='tree'?'membership-required':core.captureObservation(p.availability.kind,!!actual,!!archive?.isFile());
+    const archive=['packed','referenced'].includes(p.availability.kind)&&!actual?optionalStat(payloadPath(root,target,p.availability.path)):undefined,observation=p.kind==='tree'?'membership-required':core.captureObservation(p.availability.kind,!!actual,!!archive?.isFile());
     const prior=packet.omittedPayloadIds;packet.omittedPayloadIds=prior.filter(x=>x!==p.id);packet.payloads.push({id:p.id,path:p.path,declared:p.availability,observation});
     if(!fits()){packet.payloads.pop();packet.omittedPayloadIds=prior;}
   }
   for(const member of members){
     const actual=optionalStat(payloadPath(root,target,member.path));if(actual&&!actual.isFile())fail('IDENTITY_CONFLICT','Capture member is not a regular file');
-    const archive=member.availability.kind==='packed'&&!actual?optionalStat(payloadPath(root,target,member.availability.path)):undefined;
+    const archive=['packed','referenced'].includes(member.availability.kind)&&!actual?optionalStat(payloadPath(root,target,member.availability.path)):undefined;
     const previous=packet.membership.omittedMemberIds;packet.membership.omittedMemberIds=previous.filter(id=>id!==member.id);packet.membership.members.push({payload:member,observation:core.captureObservation(member.availability.kind,!!actual,!!archive?.isFile())});
     if(!fits()){packet.membership.members.pop();packet.membership.omittedMemberIds=previous;}
   }
   return packet;
 }
 /** Existing kernel admission plus explicit private publication journal. No payload effects. */
-export async function publishCapture(root,input,domain){
+export async function publishCapture(root,input,domain,{lease}={}){
   validateSurface('CapturePublication',input);const manifest=validateCaptureManifest(input.manifest),target=manifest.target;
   if(Buffer.byteLength(canonical(input))>maximumPublicationBytes)fail('LIMIT_EXCEEDED','Capture publication exceeds 524288 bytes; publish reusable pages in bounded graph batches first');
   if(input.contextId!==target.contextId)fail('INVALID_ARGUMENT','Capture publication context differs');
@@ -253,11 +295,11 @@ export async function publishCapture(root,input,domain){
   const dir=captureDirectory(root,target,{create:true}),key=digest({contextId:input.contextId,idempotencyKey:input.idempotencyKey}),journalPath=join(dir,'publication-'+key.slice(7)+'.json'),identity=digest(input);
   const journal=optionalStat(journalPath)?publicationJournal(readPrivateJson(journalPath,maximumJournalBytes),input,identity):{formatVersion:1,input,identity,steps:{}};
   if(journal.identity!==identity)fail('IDEMPOTENCY_CONFLICT','Capture retry key names different content');
-  if(journal.result){settleCaptureLock(root,target,identity);return {...journal.result,replayed:true};}
+  if(journal.result){if(lease)borrowedLock(root,target,lease);else settleCaptureLock(root,target,identity);return {...journal.result,replayed:true};}
   await captureFrontier(manifest,domain,input.membershipPages??[]);
-  const release=captureLock(root,target,{operationDigest:identity,reconcile:true});
+  const release=lease?borrowedLock(root,target,lease):captureLock(root,target,{operationDigest:identity,reconcile:true});
   try{
-    const save=()=>{const bytes=canonical(journal)+'\n';if(Buffer.byteLength(bytes)>maximumJournalBytes)fail('LIMIT_EXCEEDED','Capture publication journal exceeds its bounded recovery representation');replacePrivate(journalPath,bytes);};
+    const save=()=>{if(lease)borrowedLock(root,target,lease);const bytes=canonical(journal)+'\n';if(Buffer.byteLength(bytes)>maximumJournalBytes)fail('LIMIT_EXCEEDED','Capture publication journal exceeds its bounded recovery representation');replacePrivate(journalPath,bytes);};
     const before=readCaptureHead(root,target);
     if(!journal.initialized){
       const context=await domain('context.get',{contextId:input.contextId});if(context.revision!==input.expectedRevision)fail('REVISION_CONFLICT','Capture publication basis changed','refresh');

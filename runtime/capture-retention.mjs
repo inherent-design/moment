@@ -10,7 +10,7 @@ const live=pid=>{if(!Number.isSafeInteger(pid)||pid<1||pid>0x7fffffff)return fal
 function distinct(values,label){if(new Set(values).size!==values.length)fail('INVALID_ARGUMENT','Duplicate capture '+label);}
 
 /** Read-only review of the selected operator policy, not an effect plan or a recovery proof. */
-export async function reviewCaptureRetention(root,input,domain){
+export async function reviewCaptureRetention(root,input,domain,{qualifiedRecoveryIds=new Set(),onAnalysis}={}){
   validateSurface('CaptureRetentionReviewInput',input);
   const budget=input.maximumBytes??16384;
   if(!Number.isSafeInteger(budget)||budget<1024||budget>65536)fail('LIMIT_EXCEEDED','Capture review budget must be1024–65536bytes');
@@ -71,19 +71,23 @@ export async function reviewCaptureRetention(root,input,domain){
     claimEvidence.set(claim.id,evidence);
     if(core.captureSupportRequired(preservation?.support??'original',evidence,preservation?.limitations.some(value=>value.trim())??false))originalClaims.add(claim.id);
   }
-  const active=manifest.run.state==='active'||manifest.run.current||!['completed','cancelled'].includes(incident.value.status),states=new Map(),roots=[];
+  const active=manifest.run.state==='active'||manifest.run.current||!['completed','cancelled'].includes(incident.value.status),states=new Map(),roots=[],originalRoots=[];
   for(const payload of entries){
     const preservation=preservationFor(payload),guarantee=preservation?.guarantee??'original',selected=ids.includes(payload.id)||ids.includes(payload.parentTree);
     const supportIds=[...new Set([...payload.requiredBy,...manifest.claims.filter(claim=>claim.payloadIds.includes(payload.id)).map(claim=>claim.id)])],related=readers.filter(reader=>reader.payloadIds.includes(payload.id)||reader.payloadIds.includes(payload.parentTree));
     const support=selected&&preservation?await evidenceAvailable(preservation.evidence):false;
     let readerEvidence=true;if(selected)for(const reader of related)if(!await evidenceAvailable(reader.evidence))readerEvidence=false;
     const protectedValue=core.captureProtection(payload)||core.captureProtectedPath(payload.path)||custody.exclusions.some(path=>within(payload.path,path)||within(path,payload.path));
-    const facts={guarantee,protected:protectedValue,active,policy:selected&&policy.enabled&&!!rule&&policyEvidence&&core.textContains(policy.kinds,payload.kind),dependencies:true,evidence:support&&supportIds.every(claim=>originalClaims.has(claim)||claimEvidence.get(claim)===true),coverage:custody.consumers?.complete===true,released:core.captureCustody(policy,custody,live(custody.ownerPid))&&custodyEvidence&&related.every(reader=>reader.released)&&readerEvidence,aware:related.every(reader=>reader.representation==='disposition'),recovery:false,loss:preservation?.lossAcknowledged===true&&preservation.limitations.some(value=>value.trim())};
+    const facts={guarantee,protected:protectedValue,active,policy:selected&&policy.enabled&&!!rule&&policyEvidence&&core.textContains(policy.kinds,payload.kind),dependencies:true,evidence:support&&supportIds.every(claim=>originalClaims.has(claim)||claimEvidence.get(claim)===true),coverage:custody.consumers?.complete===true,released:core.captureCustody(policy,custody,live(custody.ownerPid))&&custodyEvidence&&related.every(reader=>reader.released)&&readerEvidence,aware:related.every(reader=>reader.representation==='disposition'),recovery:qualifiedRecoveryIds.has(payload.id),loss:preservation?.lossAcknowledged===true&&preservation.limitations.some(value=>value.trim())};
     const preliminary=core.captureRetention(facts);states.set(payload.id,{facts,supportIds,preservation,preliminary});
     const intrinsic=core.captureRequiredRoot(protectedValue,guarantee,supportIds.some(id=>originalClaims.has(id)));
+    if(intrinsic)originalRoots.push(payload.id);
     if(core.captureDependencyRoot(intrinsic,payload.kind==='tree',selected,preliminary))roots.push(payload.id);
   }
   const required=new Set(core.captureDependencies(roots,entries));
+  // Native planning may inspect this same observed semantic basis without
+  // pretending that restoration has already been proved.
+  onAnalysis?.({originalRequired:new Set(core.captureDependencies(originalRoots,entries))});
   const packet={target:input.target,contextRevision:context.revision,generation:head.generation,manifestDigest:head.digest,policyDigest,custodyDigest,basis,items:[],omittedPayloadIds:[...ids],omittedFields:[],limitations:['Read-only semantic candidates; no native effect is admitted or performed.','Evidence bodies were retrieved under current access; retrieval proves no semantic inspection, supersession, or recoverability.','Consumer completeness is an operator declaration, not OS isolation or universal reverse-reference discovery.','Original manifests and their schema identities are unchanged.','Exact recovery and reconstruction protocols are not qualified by this review.']};
   const fits=()=>Buffer.byteLength(canonical(packet))<=budget;
   for(const id of ids){

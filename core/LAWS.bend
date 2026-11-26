@@ -924,6 +924,12 @@ law capture_equal_archive_pair_is_useful:
 law capture_packed_representation_is_not_an_exact_local_target:
   {Core.capture_candidate(Caps.CapturePayload{"s", "archive", "present", "d", Budget.BudgetCount{0, 1}, Budget.BudgetCount{0, 0}, Nil{}}, Caps.CapturePayload{"t", "archive", "packed", "d", Budget.BudgetCount{0, 1}, Budget.BudgetCount{0, 0}, Nil{}}, Con{"archive", Nil{}}, Budget.BudgetFinite{Budget.zero()}, Budget.BudgetCount{0, 1}) == Caps.CaptureCandidateAbsent{} : Caps.Candidate}
 
+law capture_reference_needs_evidence:
+  {Core.capture_declaration("referenced", Budget.one(), Budget.zero(), Budget.one(), False{}) == False{} : Bool}
+
+law capture_reference_presence_is_explicit:
+  {Core.capture_observation("referenced", True{}, False{}) == "unexpectedly-present" : String}
+
 
 law capture_pinned_payload_is_not_a_replacement:
   {Core.capture_candidate(Caps.CapturePayload{"s", "archive", "present", "d", Budget.BudgetCount{0, 1}, Budget.BudgetCount{0, 0}, Nil{}}, Caps.CapturePayload{"t", "archive", "present", "d", Budget.BudgetCount{0, 1}, Budget.BudgetCount{0, 1}, Nil{}}, Con{"archive", Nil{}}, Budget.BudgetFinite{Budget.zero()}, Budget.BudgetCount{0, 1}) == Caps.CaptureCandidateProtected{} : Caps.Candidate}

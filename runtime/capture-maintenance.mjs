@@ -11,15 +11,16 @@ import {captureDirectory,captureLock,settleCaptureLock,payloadPath,retainedCaptu
 
 const maximumOperationBytes=1073741824;
 function alive(pid){if(!Number.isSafeInteger(pid)||pid<1)return false;try{process.kill(pid,0);return true;}catch{return false;}}
-function currentFiles(policyFile,custodyFile){
+export function currentCaptureFiles(policyFile,custodyFile){
   const policyBytes=readPrivateBytes(policyFile),custodyBytes=readPrivateBytes(custodyFile),policy=parseJson(policyBytes.toString('utf8')),custody=parseJson(custodyBytes.toString('utf8'));
   validateSurface('CaptureMaintenancePolicy',policy);validateSurface('CaptureCustody',custody);
   if(!core.captureCustody(policy,custody,alive(custody.ownerPid)))fail('FORBIDDEN','Capture policy or coordinated live owner custody is unavailable');
   for(const [name,value,max] of [['maximumFiles',policy.maximumFiles,64],['maximumBytes',policy.maximumBytes,maximumOperationBytes]])if(!Number.isSafeInteger(value)||value<1||value>max)fail('INVALID_ARGUMENT','Invalid capture policy '+name);
   const policyDigest=bytesDigest(policyBytes),custodyDigest=bytesDigest(custodyBytes);
   if(custody.policyDigest!==policyDigest)fail('IDENTITY_CONFLICT','Capture custody names a different policy representation');
-  return {policy,custody,policyDigest,custodyDigest};
+  return {policy,custody,policyDigest,custodyDigest,policyBytes,custodyBytes};
 }
+const currentFiles=currentCaptureFiles;
 function included(scope,target){return core.textContains(scope.map(canonical),canonical(target));}
 const supportDigest=(retained,frontier)=>digest(retained.manifest.formatVersion===2?{manifest:retained.support,pages:frontier.basis}:retained.support);
 const authorityEpoch=context=>{
@@ -31,13 +32,14 @@ function scopedHost(description,target){
   if(description.captureAdmission!=='scoped-v1')fail('CAPABILITY_UNAVAILABLE','Running host does not advertise scoped capture admission; a retained epoch field alone is insufficient');
   if(typeof description.principalId!=='string'||!description.principalId)fail('CAPABILITY_UNAVAILABLE','Scoped capture admission requires an authenticated principal observation');
 }
-async function scopedDescription(domain,target){
+export async function scopedCaptureDescription(domain,target){
   let value;
   try{value=await domain('system.describe',{protocolVersion:'0.1',includeCapabilities:true});}
   catch(error){if(['INVALID_ARGUMENT','UNSUPPORTED_VERSION'].includes(error.code))fail('CAPABILITY_UNAVAILABLE','Running host does not support scoped capture admission negotiation');throw error;}
   scopedHost(value,target);return value;
 }
-async function captureContext(domain,target,scoped){
+const scopedDescription=scopedCaptureDescription;
+export async function captureContext(domain,target,scoped){
   try{return await domain('context.get',{contextId:target.contextId,...(scoped?{includeAuthorityRevision:true}:{})});}
   catch(error){if(scoped&&['INVALID_ARGUMENT','UNSUPPORTED_VERSION'].includes(error.code))fail('CAPABILITY_UNAVAILABLE','Running host cannot supply the requested capture authority epoch');throw error;}
 }
@@ -62,11 +64,12 @@ export function nativeCapture(operation,input,{python='/usr/bin/python3',adapter
       channel.on('data',async bytes=>{
         try{
           pending+=bytes.toString('utf8');
-          if(checking||Buffer.byteLength(pending)>1024)throw new DomainError('OUTCOME_UNKNOWN','Native capture admission channel exceeded its bound','reconcile');
+          if(checking||Buffer.byteLength(pending)>8192)throw new DomainError('OUTCOME_UNKNOWN','Native capture admission channel exceeded its bound','reconcile');
           const newline=pending.indexOf('\n');if(newline<0)return;
           const message=parseJson(pending.slice(0,newline));pending=pending.slice(newline+1);
-          if(pending||++checks>8||canonical(message)!==canonical({planDigest:input.planDigest,index:input.index}))throw new DomainError('OUTCOME_UNKNOWN','Native capture admission request differs from its owned operation','reconcile');
-          checking=true;await authorize();checking=false;channel.write('{"ok":true}\n');
+          const base={planDigest:input.planDigest,index:input.index},lifecycle=input.plan?.formatVersion===2;
+          if(pending||++checks>8||canonical(message)!==canonical({...base,...(lifecycle?{phase:message.phase,proof:message.proof}:{})})||lifecycle&&!['preflight','prepared','quarantined','purging','materialized'].includes(message.phase))throw new DomainError('OUTCOME_UNKNOWN','Native capture admission request differs from its owned operation','reconcile');
+          checking=true;if(lifecycle)await authorize(message);else await authorize();checking=false;channel.write('{"ok":true}\n');
         }catch(error){boundaryError=error;checking=false;channel.end('{"ok":false}\n');}
       });
     }
@@ -84,6 +87,7 @@ export function nativeCapture(operation,input,{python='/usr/bin/python3',adapter
 export async function planCaptureMaintenance(root,input,domain,backend=nativeCapture){
   validateSurface('CaptureMaintenanceRequest',input);
   const {policy,custody,policyDigest,custodyDigest}=currentFiles(input.policyFile,input.custodyFile);
+  if(!core.textContains(policy.effects??['exact-share'],'exact-share'))fail('FORBIDDEN','Operator policy does not admit exact sharing');
   if(!included(policy.scope,input.target)||!included(custody.scope,input.target))fail('FORBIDDEN','Capture target is outside the coordinated policy scope');
   if(!core.captureTargets(input.pairs.map(x=>x.targetId),policy.maximumFiles))fail('LIMIT_EXCEEDED','Select bounded distinct target payloads');
   const description=input.admission==='scoped'?await scopedDescription(domain,input.target):undefined;
@@ -136,6 +140,7 @@ export async function applyCaptureMaintenance(root,plan,domain,{backend=nativeCa
   const release=captureLock(root,plan.target,{operationDigest:identity,reconcile});
   const check=async(attempt=0)=>{
     const {policy,custody,policyDigest,custodyDigest}=currentFiles(plan.policyFile,plan.custodyFile);
+    if(!core.textContains(policy.effects??['exact-share'],'exact-share'))fail('FORBIDDEN','Operator policy does not admit exact sharing');
     if(policyDigest!==plan.policyDigest||custodyDigest!==plan.custodyDigest||!included(policy.scope,plan.target)||!included(custody.scope,plan.target))fail('REVISION_CONFLICT','Capture policy/custody changed since preview','refresh');
     const description=plan.admission?await scopedDescription(domain,plan.target):undefined,context=await captureContext(domain,plan.target,!!plan.admission);
     const current=await retainedCapture(root,plan.target,domain);if(!current||current.head.digest!==plan.manifestDigest)fail('REVISION_CONFLICT','Capture disposition changed since preview','refresh');

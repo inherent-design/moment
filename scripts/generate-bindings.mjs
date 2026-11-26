@@ -13,7 +13,7 @@ export const outputPath = join(root, 'runtime/generated/bindings.json');
 export const lockCopyPath = join(root, 'runtime/generated/source-lock.yaml');
 const source = path => ({ path, digest: bytesDigest(readFileSync(join(root, path))) });
 const summaries = {
-  'captures.read': 'Read the registered incident capture disposition and selected payload availability under current incident/record authority. Inspect this before relying on legacy paths. Declared sharing/packing/retirement is distinct from current presence and hash verification. Reading neither prunes nor invokes a model; owner-local capture publication/maintenance commands have separate permissions.',
+  'captures.read': 'Read current incident capture availability before relying on legacy paths. Select a membership page for bounded tree detail; follow needed evidence bodies rather than only forwarding references. includeLifecycle exposes pending effects and exact reconciliation paths. Declared sharing, recovery references and retirement differ from present bytes and hash verification. Reading neither mutates nor invokes a model. Owner-local publication, retirement, materialization and recovery require separate current policy/custody.',
   'system.describe': 'Inspect protocol, implemented methods and service identity.',
   'context.create': 'Create an owner-local governed context when work needs a new policy/resource boundary; preserve existing project conventions.',
   'context.get': 'Read the selected context and its current revision.',

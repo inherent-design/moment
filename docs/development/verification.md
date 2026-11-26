@@ -63,6 +63,8 @@ Scheduler comparisons also cover lifecycle, readiness/backpressure, event gates,
 
 Storage tests cover independently decoded pooled values, exact historical identity/order, interrupted explicit conversion, forward recovery and preserved later writes. Capture tests cover additive dispositions, current authority, protected worlds/state, custody, exact bytes/metadata, interruption and matching-operation recovery. Darwin clone cases are platform-specific and skip explicitly elsewhere. Process-death checks establish neither power-loss durability nor hostile filesystem isolation. See [storage](../reference/storage.md) and [captures](../reference/captures.md).
 
+Lifecycle checks exercise actual Darwin restoration, classified raw retirement, no-overwrite materialization and additive availability through kernel, CLI and managed readers. Separate cases cover deferred dependents, selected versus unrelated consumers, lost evidence/publication acknowledgments, retained scope ownership, concurrent controller refusal and fresh-authority recovery of an unchanged quarantine. Native interruption tests instrument owned adapter copies; production exposes no fault switch. These are isolated fixtures, not evidence of installed enrollment, a live closed-capture canary or background maintenance.
+
 ## Session-memory candidate
 
 Memory tests separate enrollment, observation, coverage, focus, active retention, assessment and native goal state. They cover source/profile/raw-result reconstruction, rejected-original recovery, old retries, purpose switching, late dormant-set results, current work/guidance access, UTF-8 limits and recoverable omissions. Scripted providers test transport/state boundaries rather than retention quality.

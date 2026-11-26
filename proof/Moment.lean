@@ -1660,10 +1660,10 @@ def capPair (source target : CapPayload) (a b : CapFile) : String :=
   else if a.mode != b.mode || a.uid != b.uid || a.gid != b.gid || a.flags != b.flags || a.attrs != b.attrs then "CapturePairMetadata"
   else if Nat.land (Nat.lor a.mode b.mode) 73 != 0 then "CapturePairExecutable" else "CapturePairReady"
 def capObservation (kind : String) (present archive : Bool) : String :=
-  if present then if kind == "intentionally-retired" then "unexpectedly-present" else "present-unverified"
-  else if kind == "packed" && archive then "materialization-required" else "absent"
+  if present then if kind == "intentionally-retired" || kind == "referenced" then "unexpectedly-present" else "present-unverified"
+  else if (kind == "packed" || kind == "referenced") && archive then "materialization-required" else "absent"
 def capDeclaration (kind : String) (restoration evidence disposition : Nat) (samePath : Bool) : Bool :=
-  if kind == "packed" then restoration > 0 && evidence > 0 && !samePath else if kind == "intentionally-retired" then disposition > 0 else true
+  if kind == "packed" then restoration > 0 && evidence > 0 && !samePath else if kind == "intentionally-retired" then disposition > 0 else if kind == "referenced" then evidence > 0 && !samePath else true
 
 def capHeader (generation : Nat) (previous : Bool) : Bool := generation ≥ 1 && previous == (generation != 1)
 def capGeneration (generation : Nat) (previous : Option String) (head : Option (Nat × String)) : String :=
@@ -1851,6 +1851,8 @@ theorem cap_world_availability_is_not_recovery (availability : String) (h : avai
     (!capProtectedKinds.contains "world" || availability == "present") = false := by simp [capProtectedKinds,h]
 theorem cap_retired_presence_is_explicit (archive : Bool) : capObservation "intentionally-retired" true archive = "unexpectedly-present" := rfl
 theorem cap_packed_needs_restoration (evidence disposition : Nat) (samePath : Bool) : capDeclaration "packed" 0 evidence disposition samePath = false := rfl
+theorem cap_reference_needs_evidence (restoration disposition : Nat) (samePath : Bool) : capDeclaration "referenced" restoration 0 disposition samePath = false := rfl
+theorem cap_reference_presence_is_explicit (archive : Bool) : capObservation "referenced" true archive = "unexpectedly-present" := rfl
 theorem cap_candidate_preserves_digest (s t : CapPayload) (allowed : List String) (used : Option Nat) (maximum : Nat)
     (h : capCandidate s t allowed used maximum = "CaptureCandidateReady") : s.digest = t.digest := by
   unfold capCandidate at h
@@ -1936,6 +1938,8 @@ theorem st_other_labor_is_not_memory_custody : stLabor true 1 (some "guidance") 
 #print axioms cap_world_availability_is_not_recovery
 #print axioms cap_retired_presence_is_explicit
 #print axioms cap_packed_needs_restoration
+#print axioms cap_reference_needs_evidence
+#print axioms cap_reference_presence_is_explicit
 #print axioms cap_candidate_preserves_digest
 #print axioms cap_candidate_preserves_length
 #print axioms cap_unknown_amount_cannot_fit
@@ -3089,7 +3093,7 @@ def captureAdmissionCases : IO Unit := do
     for mode in [420,484,428,421,493,2147483647,4294967295] do
       let observed := capPairInputs mask mode
       IO.println s!"case|capPair|{mask}|{mode}|{Moment.capPair (capPayload "s") (capPayload "t") observed.1 observed.2}"
-  for kind in ["present","exact-shared","packed","rebuild-only","intentionally-retired"] do
+  for kind in ["present","exact-shared","packed","rebuild-only","intentionally-retired","referenced"] do
     for present in [false,true] do
       for archive in [false,true] do
         IO.println s!"case|capObservation|{kind}|{present}|{archive}|{Moment.capObservation kind present archive}"

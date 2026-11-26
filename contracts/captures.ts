@@ -44,34 +44,46 @@ export interface CaptureTreePayload {
   availability:{kind:'members'}; pins:string[]; dependencies:string[]; requiredBy:string[];
   membership:{files:number; pages:{index:number; digest:Digest; record:Ref}[]};
 }
+/** V2 references an independently retained file; evidence is not a current byte check. */
+export interface CaptureReferencedAvailability {
+  kind:'referenced'; sourceId:string; path:string; operationDigest:Digest;
+  verifiedEvidence:Ref[]; before:CaptureFileIdentity;
+}
+export interface CaptureFilePayload extends Omit<CapturePayload,'availability'> {
+  availability:CaptureAvailability|CaptureReferencedAvailability;
+}
 export interface CaptureTreeManifest extends Omit<CaptureManifest,'formatVersion'|'payloads'> {
-  formatVersion:2; payloads:(CapturePayload|CaptureTreePayload)[];
+  formatVersion:2; payloads:(CaptureFilePayload|CaptureTreePayload)[];
 }
 export type CaptureDisposition = CaptureManifest|CaptureTreeManifest;
 /** Each immutable page contains at most64 regular-file declarations, never nested trees. */
 export interface CaptureMembershipPage {
   formatVersion:1; target:CaptureTarget; treeId:string; root:string; index:number;
-  members:CapturePayload[];
+  members:CaptureFilePayload[];
 }
 export interface CapturePublication {
   contextId:Id; expectedRevision:Revision; idempotencyKey:string; manifest:CaptureDisposition;
   membershipPages?:{id:Id; page:CaptureMembershipPage}[];
 }
 export interface CapturePublicationResult {target:CaptureTarget; generation:Revision; digest:Digest; record:Ref; replayed:boolean;}
-export interface CaptureReadInput { target:CaptureTarget; payloadIds?:string[]; maximumBytes?:number; membership?:{payloadId:string; page:number}; }
+export interface CaptureReadInput { target:CaptureTarget; payloadIds?:string[]; maximumBytes?:number; membership?:{payloadId:string; page:number}; includeLifecycle?:boolean; }
 export interface CapturePacket {
   target:CaptureTarget; availability:'unregistered'|'registered';
   generation?:Revision; manifestDigest?:Digest; record?:Ref; manifest?:CaptureDisposition;
-  payloads:{id:string; path:string; declared:CaptureAvailability|{kind:'members'}; observation:'present-unverified'|'absent'|'unexpectedly-present'|'materialization-required'|'membership-required';}[];
-  membership?:{payloadId:string; page:number; pageDigest:Digest; record:Ref; totalPages:number; totalFiles:number; members:{payload:CapturePayload; observation:'present-unverified'|'absent'|'unexpectedly-present'|'materialization-required'}[]; omittedMemberIds:string[]};
+  payloads:{id:string; path:string; declared:CaptureAvailability|CaptureReferencedAvailability|{kind:'members'}; observation:'present-unverified'|'absent'|'unexpectedly-present'|'materialization-required'|'membership-required';}[];
+  membership?:{payloadId:string; page:number; pageDigest:Digest; record:Ref; totalPages:number; totalFiles:number; members:{payload:CaptureFilePayload; observation:'present-unverified'|'absent'|'unexpectedly-present'|'materialization-required'}[]; omittedMemberIds:string[]};
+  /** Opt-in projection keeps older strict readers' default response shape intact. */
+  lifecycle?:{planDigest:Digest; state:'pending'|'effects-complete'|'complete'|'unknown'; controllerPath:string; journalPath:string; completedItems:number; files:number; limitations:string[]};
   omittedPayloadIds:string[]; omittedFields:string[];
 }
 
-/** Owner-local configuration, not supplied by an MCP model call. No retirement permission. */
+/** Owner-local configuration, not supplied by an MCP model call. */
 export interface CaptureMaintenancePolicy {
   formatVersion:1; id:Id; revision:Revision; enabled:boolean;
   scope:CaptureTarget[]; kinds:('binary'|'archive'|'cache')[]; maximumFiles:number; maximumBytes:number;
   authority:Evidence;
+  /** Omission permits only legacy exact sharing. Other effects need explicit admission. */
+  effects?:('exact-share'|'retire'|'materialize'|'recover')[];
   /** Optional operator-authored preservation rules, bound to one exact disposition. */
   retention?:CaptureRetentionRule[];
 }
@@ -127,3 +139,39 @@ export interface CaptureMaintenanceReceipt {
   observedFreeBytesBefore:number; observedFreeBytesAfter:number; finishedAt:Instant; limitations:string[];
   journalPath:string; details?:Json;
 }
+
+/** Explicit operator lifecycle request. The model cannot supply a recovery proof. */
+export interface CaptureLifecycleRequest {
+  formatVersion:2; id:Id; operation:'retire'|'materialize'; target:CaptureTarget;
+  manifestDigest:Digest; policyFile:string; custodyFile:string;
+  selections:{targetId:string; sourceId?:string}[];
+}
+export interface CaptureLifecycleItem {
+  target:string; targetId:string; before:CaptureFileIdentity; guarantee:'exact'|'meaning';
+  source?:string; sourceId?:string; source_before?:CaptureFileIdentity;
+}
+export interface CaptureLifecyclePlan extends Omit<CaptureMaintenancePlan,'formatVersion'|'operation'|'items'|'duplicateAllocatedUpperBound'|'admission'> {
+  formatVersion:2; operation:'retire'|'materialize'; admission:CaptureAdmission;
+  items:CaptureLifecycleItem[]; allocatedUpperBound:number;
+  /** Exact current input retained for authority/meaning revalidation, not a new permission. */
+  request:CaptureLifecycleRequest;
+}
+export interface CaptureRestorationProof {source:CaptureFileIdentity; restored:CaptureFileIdentity;}
+export interface CaptureLifecycleReceipt {
+  formatVersion:2; planDigest:Digest; target:CaptureTarget; state:'effects-complete'|'complete';
+  effects:{id:string; guarantee:'exact'|'meaning'; proof:CaptureRestorationProof|null; rawAbsenceObserved?:true; after?:CaptureFileIdentity}[];
+  journalPath:string; publication?:CapturePublicationResult;
+  logicalPathsRemoved:number; logicalBytesRemoved:number; allocatedUpperBound:number;
+  observedFreeBytesBefore:number; observedFreeBytesAfter:number; finishedAt:Instant; limitations:string[];
+  recoveryAdmissions?:CaptureRecoveryAdmission[];
+}
+/** Re-admission never edits the original physical plan or journal. */
+export interface CaptureRecoveryRequest {
+  formatVersion:3; id:Id; originalPlan:CaptureLifecyclePlan; policyFile:string; custodyFile:string;
+}
+export interface CaptureRecoveryAdmission {
+  formatVersion:1; id:Id; planDigest:Digest; target:CaptureTarget; manifestDigest:Digest;
+  admission:CaptureAdmission; policyFile:string; policyDigest:Digest; custodyFile:string; custodyDigest:Digest;
+  nativeJournalDigest?:Digest;
+}
+export interface CaptureRecoveryPlan {formatVersion:3; originalPlan:CaptureLifecyclePlan; recovery:CaptureRecoveryAdmission;}

@@ -1,6 +1,7 @@
-"""Darwin exact-byte clone adapter. The owner-local controller supplies custody.
+"""Bounded Darwin capture adapter. The owner-local controller supplies custody.
 
-No general retirement, archive extraction, fixture bypass, or caller-selected code.
+Explicit sharing, classified retirement and restoration; no recursive pruning,
+archive extraction, fixture bypass, or caller-selected code.
 All checks are explicit (also under python -O). Process interruption is qualified;
 neither a cooperative lock nor fsync is a power-loss or isolation guarantee.
 """
@@ -197,21 +198,35 @@ def read_private(path, maximum=524288):
 
 def local_custody(request, plan):
     require(os.getppid() == request['controllerPid'], 'The owning controller has retired')
+    authority = request.get('recoveryAdmission', plan)
+    if authority is not plan:
+        require(plan['formatVersion'] == 2 and plan['operation'] in ['retire', 'materialize'] and request['formatVersion'] == 3 and
+                type(authority['formatVersion']) is int and authority['formatVersion'] == 1 and
+                authority['planDigest'] == request['planDigest'] and authority['target'] == plan['target'] and
+                authority['manifestDigest'] == plan['manifestDigest'], 'Recovery admission names another original effect')
     for name, expected in [('policyFile', 'policyDigest'), ('custodyFile', 'custodyDigest')]:
-        raw = read_private(plan[name])
-        require('sha256:' + hashlib.sha256(raw).hexdigest() == plan[expected],
+        raw = read_private(authority[name])
+        require('sha256:' + hashlib.sha256(raw).hexdigest() == authority[expected],
                 'Policy or writer custody changed')
     lock = decode(read_private(request['scopeLock']))
     require(lock['pid'] == request['controllerPid'] and lock['operationDigest'] == request['planDigest'],
             'Cooperative capture scope custody changed')
     require(lock['target'] == plan['target'], 'Scope identity changed')
+    policy = decode(read_private(authority['policyFile']))
+    require(plan['operation'] in policy.get('effects', ['exact-share']),
+            'Operator policy does not admit this capture effect')
+    if authority is not plan:
+        require('recover' in policy.get('effects', []), 'Operator policy does not admit recovery')
 
 
-def custody(request, plan):
+def custody(request, plan, phase=None, proof=None):
     local_custody(request, plan)
     if plan.get('admission'):
         require(request['formatVersion'] == 3, 'Scoped custody requires the owning admission channel')
-        message = json.dumps(dict(planDigest=request['planDigest'], index=request['index'])).encode() + b'\n'
+        message = dict(planDigest=request['planDigest'], index=request['index'])
+        if phase is not None:
+            message.update(phase=phase, proof=proof)
+        message = json.dumps(message).encode() + b'\n'
         require(os.write(3, message) == len(message), 'Admission request was not fully delivered')
         reply = b''
         while not reply.endswith(b'\n') and len(reply) <= 128:
@@ -278,14 +293,14 @@ def apply_one(request):
     require(plan['operation'] == 'exact-share' and 0 <= index < len(plan['items']), 'Invalid clone selection')
     row, maximum = plan['items'][index], request['maximumBytes']
     source, target = Path(row['source']), Path(row['target'])
-    for path in [source, target]:
-        guarded_path(path, plan['roots'], plan['protectedPaths'], request['protectedComponents'])
     journal_path = Path(request['journalPath'])
     state = journal_state(decode(read_private(journal_path)), plan, identity) if journal_path.exists() else dict(formatVersion=1, planDigest=identity, items={})
     key = str(index)
     item = state['items'].get(key)
     if item and item.get('done') is True:
         return item  # Never inspect or replace a later restored path on exact replay.
+    for path in [source, target]:
+        guarded_path(path, plan['roots'], plan['protectedPaths'], request['protectedComponents'])
     stage = target.with_name('.moment-share-' + identity[7:27] + '-' + key)
     custody(request, plan)
     if not item:
@@ -352,6 +367,9 @@ def apply_one(request):
                 exact(snapshot(source, maximum), row['source_before']), 'Preview or staging identity changed')
         custody(request, plan)
         open_guard([source, target, stage])
+        require(exact(snapshot(target, maximum), row['before']) and
+                exact(snapshot(source, maximum), row['source_before']) and
+                exact(snapshot(stage, maximum), item['clone']), 'Cutover identities changed during admission')
         directory = strict_parent(target)
         try:
             native(LIB.renameatx_np(directory, os.fsencode(target.name), directory,
@@ -370,18 +388,208 @@ def apply_one(request):
                 'Moved original differs; preserve it')
         custody(request, plan)
         open_guard([source, target, stage])
-        directory = strict_parent(target)
-        try:
-            check = os.stat(stage.name, dir_fd=directory, follow_symlinks=False)
-            require(str(check.st_ino) == old['ino'] and str(check.st_mtime_ns) == old['mtime_ns'],
-                    'Quarantined object changed')
-            os.unlink(stage.name, dir_fd=directory)
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+        require(exact(snapshot(source, maximum), row['source_before']), 'Survivor changed before original removal')
+        remove_exact(stage, old, maximum)
     require(equivalent(snapshot(target, maximum), row['before']) and
             exact(snapshot(source, maximum), row['source_before']), 'Post-cutover evidence differs')
     item.update(done=True, phase='complete', after=snapshot(target, maximum))
+    save(journal_path, state)
+    return item
+
+
+def absent(path):
+    return not path.exists() and not path.is_symlink()
+
+
+def move_exclusive(source, target):
+    require(source.parent == target.parent, 'Cutover requires one qualified directory')
+    directory = strict_parent(target)
+    try:
+        # Darwin sys/stdio.h: RENAME_EXCL | RENAME_NOFOLLOW_ANY. Never overwrite.
+        native(LIB.renameatx_np(directory, os.fsencode(source.name), directory,
+                               os.fsencode(target.name), 0x4 | 0x10))
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def remove_exact(path, expected, maximum):
+    current = snapshot(path, maximum)
+    require(exact(current, expected), 'Owned staging identity changed; preserve it')
+    open_guard([path])
+    directory = strict_parent(path)
+    try:
+        check = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
+        require(str(check.st_ino) == expected['ino'] and str(check.st_ctime_ns) == expected['ctime_ns'],
+                'Owned staging changed before removal')
+        os.unlink(path.name, dir_fd=directory)
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def restored_clone(source, stage, before, source_before, maximum, reconcile):
+    require(exact(snapshot(source, maximum), source_before), 'Retained recovery input changed')
+    if absent(stage):
+        sfd, directory = os.open(source, os.O_RDONLY | os.O_NOFOLLOW), strict_parent(stage)
+        try:
+            require(str(os.fstat(sfd).st_ino) == source_before['ino'], 'Recovery input changed before cloning')
+            native(LIB.fclonefileat(sfd, directory, os.fsencode(stage.name), 0))
+            os.fsync(directory)
+        finally:
+            os.close(sfd)
+            os.close(directory)
+    else:
+        require(reconcile, 'Interrupted restoration staging requires exact reconciliation')
+    observed = snapshot(stage, maximum)
+    require(all(observed[k] == before[k] for k in ['dev', 'size', 'sha256', 'mode', 'uid', 'gid', 'flags', 'attrs'])
+            and observed['ino'] not in [source_before['ino'], before['ino']],
+            'Restoration staging differs; preserve it')
+    fd = os.open(stage, os.O_RDWR | os.O_NOFOLLOW)
+    try:
+        require(str(os.fstat(fd).st_ino) == observed['ino'], 'Restoration staging changed')
+        birth_set(fd, before['birth'])
+        os.utime(fd, ns=(int(before['atime_ns']), int(before['mtime_ns'])))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    restored = snapshot(stage, maximum)
+    require(equivalent(restored, before) and exact(snapshot(source, maximum), source_before),
+            'Restored bytes or qualified metadata differ')
+    return dict(source=source_before, restored=restored)
+
+
+def lifecycle_journal(value, plan, identity):
+    require(isinstance(value, dict) and set(value) == {'formatVersion', 'planDigest', 'items'}
+            and type(value['formatVersion']) is int and value['formatVersion'] == 2
+            and value['planDigest'] == identity and isinstance(value['items'], dict),
+            'Unsupported lifecycle journal identity/version')
+    for key, item in value['items'].items():
+        require(isinstance(key, str) and key.isascii() and key.isdigit() and
+                str(int(key)) == key and 0 <= int(key) < len(plan['items']), 'Invalid lifecycle journal index')
+        require(isinstance(item, dict) and {'phase', 'stage', 'quarantine', 'proof'} <= set(item)
+                and set(item) <= {'phase', 'stage', 'quarantine', 'proof', 'quarantined', 'after', 'rawAbsenceObserved'},
+                'Unsupported lifecycle journal item')
+        require(item['phase'] in ['preparing', 'prepared', 'quarantined', 'purging', 'complete'],
+                'Unsupported lifecycle journal phase; preserve it')
+        target = Path(plan['items'][int(key)]['target'])
+        stem = '.moment-lifecycle-' + identity[7:27] + '-' + key
+        require(item['stage'] == str(target.with_name(stem + '.restore')) and
+                item['quarantine'] == str(target.with_name(stem + '.original')),
+                'Lifecycle journal paths differ')
+        proof = item['proof']
+        require(proof is None or isinstance(proof, dict) and set(proof) == {'source', 'restored'}
+                and isinstance(proof['source'], dict) and isinstance(proof['restored'], dict),
+                'Unsupported restoration evidence')
+        require(item['phase'] == 'preparing' or plan['items'][int(key)]['guarantee'] != 'exact' or proof is not None,
+                'Qualified restoration evidence is missing')
+        require(item['phase'] not in ['quarantined', 'purging'] or 'quarantined' in item,
+                'Moved original identity is missing')
+        require('rawAbsenceObserved' not in item or item['rawAbsenceObserved'] is True,
+                'Invalid absence evidence')
+        if item['phase'] == 'complete':
+            require(('after' in item) if plan['operation'] == 'materialize' else item.get('rawAbsenceObserved') is True,
+                    'Completed lifecycle observation is missing')
+    return value
+
+
+def lifecycle_one(request):
+    plan, identity, index = request['plan'], request['planDigest'], request['index']
+    require(plan['formatVersion'] == 2 and plan.get('admission') and request['formatVersion'] == 3
+            and plan['operation'] in ['retire', 'materialize'] and 0 <= index < len(plan['items']),
+            'Lifecycle effects require a scoped version 2 plan')
+    row, maximum = plan['items'][index], request['maximumBytes']
+    require(row['guarantee'] in ['exact', 'meaning'] and
+            (plan['operation'] != 'materialize' or row['guarantee'] == 'exact'), 'Unsupported preservation effect')
+    target = Path(row['target'])
+    source = Path(row['source']) if row.get('source') else None
+    if source:
+        require(source != target and row['sourceId'] not in [item['targetId'] for item in plan['items']],
+                'Recovery source is also selected for removal')
+    require((row['guarantee'] == 'exact') == (source is not None), 'Exact recovery source is required')
+    journal_path = Path(request['journalPath'])
+    state = lifecycle_journal(decode(read_private(journal_path)), plan, identity) if journal_path.exists() else dict(formatVersion=2, planDigest=identity, items={})
+    key, stem = str(index), '.moment-lifecycle-' + identity[7:27] + '-' + str(index)
+    stage, quarantine = target.with_name(stem + '.restore'), target.with_name(stem + '.original')
+    item = state['items'].get(key)
+    if item and item['phase'] == 'complete':
+        return item  # Historical replay cannot touch a later replacement.
+    guarded_path(target, plan['roots'], plan['protectedPaths'], request['protectedComponents'])
+    if source:
+        guarded_path(source, plan['roots'], plan['protectedPaths'], request['protectedComponents'])
+    custody(request, plan, 'preflight', None)
+    if item is None:
+        require(absent(stage) and absent(quarantine), 'Unowned lifecycle staging exists')
+        if plan['operation'] == 'retire':
+            require(exact(snapshot(target, maximum), row['before']), 'Retirement input changed')
+        else:
+            require(absent(target), 'Materialization destination exists; preserve it')
+        open_guard(([target] if plan['operation'] == 'retire' else []) + ([source] if source else []))
+        item = dict(phase='preparing', stage=str(stage), quarantine=str(quarantine), proof=None)
+        state['items'][key] = item
+        save(journal_path, state)
+    if item['phase'] == 'preparing':
+        if source:
+            item['proof'] = restored_clone(source, stage, row['before'], row['source_before'], maximum,
+                                            request.get('reconcile') is True)
+        item['phase'] = 'prepared'
+        save(journal_path, state)
+    if plan['operation'] == 'materialize':
+        proof = item['proof']
+        if not absent(stage):
+            require(exact(snapshot(stage, maximum), proof['restored']), 'Prepared restoration changed')
+            custody(request, plan, 'prepared', proof)
+            require(exact(snapshot(source, maximum), row['source_before']), 'Retained source changed before materialization')
+            require(exact(snapshot(stage, maximum), proof['restored']), 'Restoration staging changed during admission')
+            open_guard([source, stage])
+            move_exclusive(stage, target)
+        after = snapshot(target, maximum)
+        require(after['ino'] == proof['restored']['ino'] and equivalent(after, proof['restored']),
+                'Materialization destination is not the admitted restoration')
+        custody(request, plan, 'materialized', proof)
+        item.update(phase='complete', after=after)
+        save(journal_path, state)
+        return item
+    if item['phase'] == 'prepared':
+        custody(request, plan, 'prepared', item['proof'])
+        if source:
+            require(exact(snapshot(source, maximum), row['source_before']) and
+                    equivalent(item['proof']['restored'], row['before']), 'Recovery proof no longer applies')
+            if not absent(stage):
+                remove_exact(stage, item['proof']['restored'], maximum)
+        if not absent(target):
+            require(exact(snapshot(target, maximum), row['before']), 'Retirement input changed before cutover')
+            custody(request, plan, 'prepared', item['proof'])
+            open_guard([target] + ([source] if source else []))
+            require(exact(snapshot(target, maximum), row['before']) and
+                    (source is None or exact(snapshot(source, maximum), row['source_before'])),
+                    'Retirement identities changed during admission')
+            move_exclusive(target, quarantine)
+        else:
+            require(request.get('reconcile') is True and not absent(quarantine),
+                    'Moved original is not established; preserve recovery state')
+        moved = snapshot(quarantine, maximum)
+        require(moved['ino'] == row['before']['ino'] and equivalent(moved, row['before']),
+                'Moved original differs; preserve it')
+        item.update(phase='quarantined', quarantined=moved)
+        save(journal_path, state)
+    require(absent(target), 'A newer destination exists; retain it and the original quarantine')
+    if item['phase'] == 'quarantined':
+        custody(request, plan, 'quarantined', item['proof'])
+        require(absent(target), 'A newer destination exists; retain it and the original quarantine')
+        require(exact(snapshot(quarantine, maximum), item['quarantined']), 'Original quarantine changed')
+        item['phase'] = 'purging'
+        save(journal_path, state)
+    if not absent(quarantine):
+        custody(request, plan, 'purging', item['proof'])
+        require(absent(target), 'A newer destination exists; retain it and the original quarantine')
+        if source:
+            require(exact(snapshot(source, maximum), row['source_before']), 'Recovery input changed before original removal')
+        remove_exact(quarantine, item['quarantined'], maximum)
+    require(absent(target) and absent(quarantine) and absent(stage), 'Lifecycle paths remain unsettled')
+    if source:
+        require(exact(snapshot(source, maximum), row['source_before']), 'Recovery input changed before final absence verification')
+    item.update(phase='complete', rawAbsenceObserved=True)
     save(journal_path, state)
     return item
 
@@ -405,6 +613,8 @@ def main():
         elif sys.argv[1] == 'apply-one':
             require((request['formatVersion'] == 3) == bool(request['plan'].get('admission')), 'Native admission protocol and selected plan disagree')
             result = apply_one(request)
+        elif sys.argv[1] == 'lifecycle-one':
+            result = lifecycle_one(request)
         else:
             raise RuntimeError('Unsupported capture adapter operation')
         print(json.dumps(dict(ok=True, value=result)))

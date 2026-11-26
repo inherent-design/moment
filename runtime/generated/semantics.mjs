@@ -3300,7 +3300,11 @@ function $captures_protected_availability(_kind_0, _availability_0) {
 }
 
 function $captures_observation(_kind_0, _present_0, _archive_0) {
-  return $Bool_pick(_present_0, $$Bool_pick($$String_eq(_kind_0, "intentionally-retired"), "unexpectedly-present", "present-unverified"), $$Bool_pick($$Bool_and($$String_eq(_kind_0, "packed"), _archive_0), "materialization-required", "absent"));
+  const _x_0 = $$String_eq(_kind_0, "intentionally-retired");
+  const _x_1 = $$String_eq(_kind_0, "referenced");
+  const _x_2 = $$String_eq(_kind_0, "packed");
+  const _x_3 = $$String_eq(_kind_0, "referenced");
+  return $Bool_pick(_present_0, $$Bool_pick((_x_0 || _x_1), "unexpectedly-present", "present-unverified"), $$Bool_pick($$Bool_and((_x_2 || _x_3), _archive_0), "materialization-required", "absent"));
 }
 
 function $captures_protected_payload(_kind_0, _pins_0, _parts_0, _allowed_0) {
@@ -3561,7 +3565,7 @@ function $captures_manifest_header(_generation_0, _previous_0) {
 }
 
 function $captures_declaration(_availability_0, _restoration_0, _evidence_0, _disposition_0, _same_path_0) {
-  return $Bool_pick($$String_eq(_availability_0, "packed"), $$Bool_and($$Bool_not($$accounting_equal(_restoration_0, $$accounting_zero())), $$Bool_and($$Bool_not($$accounting_equal(_evidence_0, $$accounting_zero())), $$Bool_not(_same_path_0))), $$Bool_pick($$String_eq(_availability_0, "intentionally-retired"), $$Bool_not($$accounting_equal(_disposition_0, $$accounting_zero())), true));
+  return $Bool_pick($$String_eq(_availability_0, "packed"), $$Bool_and($$Bool_not($$accounting_equal(_restoration_0, $$accounting_zero())), $$Bool_and($$Bool_not($$accounting_equal(_evidence_0, $$accounting_zero())), $$Bool_not(_same_path_0))), $$Bool_pick($$String_eq(_availability_0, "intentionally-retired"), $$Bool_not($$accounting_equal(_disposition_0, $$accounting_zero())), $$Bool_pick($$String_eq(_availability_0, "referenced"), $$Bool_and($$Bool_not($$accounting_equal(_evidence_0, $$accounting_zero())), $$Bool_not(_same_path_0)), true)));
 }
 
 function $captures_custody(_enabled_0, _confirmed_0, _owner_alive_0, _participants_0, _unknown_writers_0) {

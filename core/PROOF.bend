@@ -774,6 +774,12 @@ def Laws.capture_equal_archive_pair_is_useful():
 def Laws.capture_packed_representation_is_not_an_exact_local_target():
   {==}
 
+def Laws.capture_reference_needs_evidence():
+  {==}
+
+def Laws.capture_reference_presence_is_explicit():
+  {==}
+
 
 def Laws.capture_pinned_payload_is_not_a_replacement():
   {==}

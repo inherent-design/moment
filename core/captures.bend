@@ -23,8 +23,8 @@ def protected_availability(kind: String, availability: String) -> Bool:
   Bool.or(Bool.not(protected_kind(kind)), String.eq(availability, "present"))
 
 def observation(+kind: String, present: Bool, archive: Bool) -> String:
-  Bool.pick(String, present, Bool.pick(String, String.eq(kind, "intentionally-retired"), "unexpectedly-present", "present-unverified"),
-    Bool.pick(String, Bool.and(String.eq(kind, "packed"), archive), "materialization-required", "absent"))
+  Bool.pick(String, present, Bool.pick(String, Bool.or(String.eq(kind, "intentionally-retired"), String.eq(kind, "referenced")), "unexpectedly-present", "present-unverified"),
+    Bool.pick(String, Bool.and(Bool.or(String.eq(kind, "packed"), String.eq(kind, "referenced")), archive), "materialization-required", "absent"))
 
 type Payload is Data:
   CapturePayload{id: String, kind: String, availability: String, digest: String, bytes: Budget.Count, pins: Budget.Count, parts: +List<String>}
@@ -220,9 +220,10 @@ def receipt(+state: String, completed: Budget.Count, files: Budget.Count, +expec
 def manifest_header(+generation: Budget.Count, previous: Bool) -> Bool:
   Bool.and(Budget.le(Budget.one(), generation), Bool.not(Bool.xor(previous, Bool.not(Budget.equal(generation, Budget.one())))))
 
-def declaration(+availability: String, restoration: Budget.Count, evidence: Budget.Count, disposition: Budget.Count, same_path: Bool) -> Bool:
+def declaration(+availability: String, restoration: Budget.Count, +evidence: Budget.Count, disposition: Budget.Count, +same_path: Bool) -> Bool:
   Bool.pick(Bool, String.eq(availability, "packed"), Bool.and(Bool.not(Budget.equal(restoration, Budget.zero())), Bool.and(Bool.not(Budget.equal(evidence, Budget.zero())), Bool.not(same_path))),
-    Bool.pick(Bool, String.eq(availability, "intentionally-retired"), Bool.not(Budget.equal(disposition, Budget.zero())), True{}))
+    Bool.pick(Bool, String.eq(availability, "intentionally-retired"), Bool.not(Budget.equal(disposition, Budget.zero())),
+      Bool.pick(Bool, String.eq(availability, "referenced"), Bool.and(Bool.not(Budget.equal(evidence, Budget.zero())), Bool.not(same_path)), True{})))
 
 
 def custody(enabled: Bool, confirmed: Bool, owner_alive: Bool, participants: Budget.Count, unknown_writers: Budget.Count) -> Bool:
