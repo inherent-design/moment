@@ -52,6 +52,14 @@ test('scoped admission requires an epoch-aware reader and still binds the exact 
  await assert.rejects(applyCaptureMaintenance(f.root,plan,f.domain),{code:'REVISION_CONFLICT'});assert.equal(statSync(f.replacement,{bigint:true}).ino,before.ino);
 });
 
+test('a retained epoch cannot impersonate a running host that maintains scoped admission',nativeOptions,async t=>{
+ const f=await fixture(t),older=async(method,input)=>{const value=await f.domain(method,input);if(method==='system.describe'){const {captureAdmission,...legacy}=value;return legacy;}return value;};
+ assert.equal((await older('context.get',{contextId:f.contextId})).authorityRevision,0);
+ await assert.rejects(planCaptureMaintenance(f.root,{...f.request,admission:'scoped'},older),{code:'CAPABILITY_UNAVAILABLE'});
+ const plan=await planCaptureMaintenance(f.root,{...f.request,admission:'scoped'},f.domain),before=statSync(f.replacement,{bigint:true});
+ await assert.rejects(applyCaptureMaintenance(f.root,plan,older),{code:'CAPABILITY_UNAVAILABLE'});assert.equal(statSync(f.replacement,{bigint:true}).ino,before.ino);
+});
+
 test('the native boundary rechecks scoped authority after staging and preserves the original on revocation',nativeOptions,async t=>{
  const f=await fixture(t),plan=await planCaptureMaintenance(f.root,{...f.request,admission:'scoped'},f.domain),before=statSync(f.replacement,{bigint:true});let boundaries=0;
  const backend=(operation,input,options)=>nativeCapture(operation,input,{...options,authorize:async()=>{

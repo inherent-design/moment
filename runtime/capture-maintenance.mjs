@@ -25,6 +25,11 @@ const authorityEpoch=context=>{
   if(!Number.isSafeInteger(context.authorityRevision)||context.authorityRevision<0||context.authorityRevision>context.revision)fail('CAPABILITY_UNAVAILABLE','Scoped capture admission requires an epoch-aware context reader; preserve the whole-context fence on older hosts');
   return context.authorityRevision;
 };
+function scopedHost(description,target){
+  if(description.systemId!==target.systemId)fail('IDENTITY_CONFLICT','Capture admission host belongs to another system');
+  if(description.captureAdmission!=='scoped-v1')fail('CAPABILITY_UNAVAILABLE','Running host does not advertise scoped capture admission; a retained epoch field alone is insufficient');
+  if(typeof description.principalId!=='string'||!description.principalId)fail('CAPABILITY_UNAVAILABLE','Scoped capture admission requires an authenticated principal observation');
+}
 const nativePath=fileURLToPath(new URL('./capture-native.py',import.meta.url));
 
 /** A finite owned subprocess; never an inference worker or primary process. */
@@ -94,8 +99,7 @@ export async function planCaptureMaintenance(root,input,domain,backend=nativeCap
   const plan={formatVersion:1,id:input.id,operation:'exact-share',target:input.target,contextRevision:context.revision,manifestDigest:retained.head.digest,policyFile:resolve(input.policyFile),policyDigest,custodyFile:resolve(input.custodyFile),custodyDigest,roots,items,protectedPaths,deferred,retainedRunIds:selectCaptureRuns([manifest]),duplicateAllocatedUpperBound:core.captureSum(items.map(x=>x.before.allocated)),limitations:['Selected incident/frontier only; no claim of complete reverse-reference discovery.','Writer custody is cooperative and confirmed by the operator, not a security boundary.','Preserves paths, bytes and qualified metadata; inode/ctime change.','Allocated upper bounds and observed free-space changes do not measure exclusive APFS extents.','Exact byte sharing only; no raw retirement, orphan pruning or world/state effects.']};
   if(input.admission==='scoped'){
     const description=await domain('system.describe',{protocolVersion:'0.1'});
-    if(description.systemId!==input.target.systemId)fail('IDENTITY_CONFLICT','Capture admission host belongs to another system');
-    if(typeof description.principalId!=='string'||!description.principalId)fail('CAPABILITY_UNAVAILABLE','Scoped capture admission requires an authenticated principal observation');
+    scopedHost(description,input.target);
     plan.admission={kind:'scoped',authorityRevision:authorityEpoch(context),principalId:description.principalId,incidentRevision:incident.revision,incidentDigest:incident.digest,supportDigest:digest(retained.support)};
     plan.limitations.push('Scoped admission binds the current authority epoch, selected incident/support and private custody; unrelated graph updates may continue.');
   }
@@ -128,6 +132,7 @@ export async function applyCaptureMaintenance(root,plan,domain,{backend=nativeCa
     let authority=true,incident=true,support=true,principal=true;
     if(plan.admission){
       const selected=await domain('incident.get',{contextId:plan.target.contextId,incidentId:plan.target.incidentId}),description=await domain('system.describe',{protocolVersion:'0.1'});
+      scopedHost(description,plan.target);
       authority=authorityEpoch(context)===plan.admission.authorityRevision;
       incident=selected.revision===plan.admission.incidentRevision&&selected.digest===plan.admission.incidentDigest;
       support=digest(current.support)===plan.admission.supportDigest;

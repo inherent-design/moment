@@ -925,7 +925,7 @@ export type Result<T> = { ok: true; value: T } | { ok: false; error: Fault };
 export interface Methods {
   "system.describe": {
     input: { protocolVersion: "0.1" };
-    output: { systemId: Id; protocolVersion: "0.1"; methods: string[]; implementationVersion: string; catalog?: CatalogIdentity; instanceId?: Id; principalId?: Id; grants?: { [contextId: string]: Ref } };
+    output: { systemId: Id; protocolVersion: "0.1"; methods: string[]; implementationVersion: string; catalog?: CatalogIdentity; instanceId?: Id; principalId?: Id; grants?: { [contextId: string]: Ref }; captureAdmission?:'scoped-v1' };
   };
   "service.stop": { input: { expectedInstanceId: Id }; output: { accepted: true; instanceId: Id } };
   "memory.read": { input: MemoryRead; output: MemoryPacket };
