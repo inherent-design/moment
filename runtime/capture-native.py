@@ -198,6 +198,10 @@ def read_private(path, maximum=524288):
 
 def local_custody(request, plan):
     require(os.getppid() == request['controllerPid'], 'The owning controller has retired')
+    selected = plan['items'][request['index']]
+    for name in ['source', 'target']:
+        if selected.get(name):
+            guarded_path(selected[name], plan['roots'], plan['protectedPaths'], request['protectedComponents'])
     authority = request.get('recoveryAdmission', plan)
     if authority is not plan:
         require(plan['formatVersion'] == 2 and plan['operation'] in ['retire', 'materialize'] and request['formatVersion'] == 3 and
@@ -299,6 +303,9 @@ def apply_one(request):
     item = state['items'].get(key)
     if item and item.get('done') is True:
         return item  # Never inspect or replace a later restored path on exact replay.
+    require(row['source_before']['dev'] == row['before']['dev'] and
+            row['source_before']['ino'] != row['before']['ino'],
+            'An independent same-volume survivor is required')
     for path in [source, target]:
         guarded_path(path, plan['roots'], plan['protectedPaths'], request['protectedComponents'])
     stage = target.with_name('.moment-share-' + identity[7:27] + '-' + key)
@@ -514,6 +521,10 @@ def lifecycle_one(request):
     item = state['items'].get(key)
     if item and item['phase'] == 'complete':
         return item  # Historical replay cannot touch a later replacement.
+    if source and plan['operation'] == 'retire':
+        require(row['source_before']['dev'] == row['before']['dev'] and
+                row['source_before']['ino'] != row['before']['ino'],
+                'An independent same-volume recovery source is required')
     guarded_path(target, plan['roots'], plan['protectedPaths'], request['protectedComponents'])
     if source:
         guarded_path(source, plan['roots'], plan['protectedPaths'], request['protectedComponents'])

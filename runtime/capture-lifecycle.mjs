@@ -120,6 +120,7 @@ export async function planCaptureLifecycle(root,request,domain,backend=nativeCap
     await recoveryEvidence(domain,request.target,target);
    }
    const observations=await backend('inspect',{paths,roots,protectedPaths,maximumBytes:policy.maximumBytes}),before=request.operation==='materialize'?reference.before:observations[0],source_before=source?observations[request.operation==='materialize'?0:1]:undefined;
+   if(request.operation==='retire'&&source_before&&(source_before.dev!==before.dev||source_before.ino===before.ino))fail('IDENTITY_CONFLICT','An independent same-volume recovery source is required');
    if(core.captureObservedPair(source??target,target,source_before??before,before)!=='CapturePairReady')fail('IDENTITY_CONFLICT','Lifecycle bytes or qualified preservation metadata differ');
    items.push({target:targetPath,targetId:target.id,before,guarantee,...(source?{source:payloadPath(root,request.target,source.path),sourceId:source.id,source_before}:{})});bytes+=target.bytes;
   }catch(error){if(error.code==='OUTCOME_UNKNOWN')throw error;reject(error.message);}
@@ -162,7 +163,7 @@ function successor(retained,frontier,plan,evidenceRef,identities){
   if(plan.operation==='materialize')return {...payload,availability:{kind:'present'}};
   if(row.guarantee==='meaning')return {...payload,availability:{kind:'intentionally-retired',reason:'Operator-admitted meaning preservation; raw replay intentionally retired.',dispositionEvidence:[evidenceRef]}};
   const source=frontier.payloads.find(value=>value.id===row.sourceId);
-  return {...payload,dependencies:[...new Set([...payload.dependencies,row.sourceId])],availability:{kind:'referenced',sourceId:row.sourceId,path:source.path,operationDigest:digest(plan),verifiedEvidence:[evidenceRef],before:row.before}};
+  return {...payload,availability:{kind:'referenced',sourceId:row.sourceId,path:source.path,operationDigest:digest(plan),verifiedEvidence:[evidenceRef],before:row.before}};
  };
  const pages=[];
  manifest.payloads=manifest.payloads.map(payload=>{

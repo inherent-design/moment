@@ -930,6 +930,12 @@ law capture_reference_needs_evidence:
 law capture_reference_presence_is_explicit:
   {Core.capture_observation("referenced", True{}, False{}) == "unexpectedly-present" : String}
 
+law capture_excluded_child_does_not_pin_container:
+  {Core.capture_excluded(True{}, False{}, True{}) == False{} : Bool}
+
+law capture_excluded_ancestor_protects_member:
+  {Core.capture_excluded(False{}, True{}, False{}) == True{} : Bool}
+
 
 law capture_pinned_payload_is_not_a_replacement:
   {Core.capture_candidate(Caps.CapturePayload{"s", "archive", "present", "d", Budget.BudgetCount{0, 1}, Budget.BudgetCount{0, 0}, Nil{}}, Caps.CapturePayload{"t", "archive", "present", "d", Budget.BudgetCount{0, 1}, Budget.BudgetCount{0, 1}, Nil{}}, Con{"archive", Nil{}}, Budget.BudgetFinite{Budget.zero()}, Budget.BudgetCount{0, 1}) == Caps.CaptureCandidateProtected{} : Caps.Candidate}

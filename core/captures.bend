@@ -16,6 +16,11 @@ def protection(kind: String, pins: Budget.Count) -> Bool:
 def protected_path(parts: +List<String>) -> Bool:
   Bool.not(List.is_empty(&2, String, Text.intersection(parts, protected_parts())))
 
+# A metadata container is not a recursive deletion request. Its excluded child
+# remains protected without implicitly retaining every unrelated member.
+def excluded(container: Bool, under: Bool, contains: Bool) -> Bool:
+  Bool.or(under, Bool.and(Bool.not(container), contains))
+
 def local_representation(kind: String) -> Bool:
   Text.contains(Con{"present", Con{"exact-shared", Nil{}}}, kind)
 

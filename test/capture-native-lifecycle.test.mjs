@@ -61,7 +61,7 @@ test('native lifecycle reconciles process loss at preparation, move and unlink b
 
 test('native lifecycle reconciles the gaps between physical cutover and its next journal acknowledgment',native,async t=>{
  const original=readFileSync(new URL('../runtime/capture-native.py',import.meta.url),'utf8');
- for(const [name,anchor,indent]of [['move',"            move_exclusive(target, quarantine)",'            '],['unlink',"        remove_exact(quarantine, item['quarantined'], maximum)",'        ']]){
+ for(const [name,anchor,indent]of [['proof-stage',"                remove_exact(stage, item['proof']['restored'], maximum)",'                '],['move',"            move_exclusive(target, quarantine)",'            '],['unlink',"        remove_exact(quarantine, item['quarantined'], maximum)",'        ']]){
   const f=await fixture(t),adapter=join(f.root,'gap-'+name+'.py');assert.ok(original.includes(anchor));writeFileSync(adapter,original.replace(anchor,anchor+'\n'+indent+'os._exit(77)'));
   await assert.rejects(f.run(f.plan,{adapter}),{code:'OUTCOME_UNKNOWN'});const result=await f.run(f.plan,{reconcile:true});assert.equal(result.phase,'complete');assert.equal(existsSync(f.path),false);assert.deepEqual(readFileSync(f.source),f.bytes);assert.equal(existsSync(result.quarantine),false);
  }
@@ -71,4 +71,16 @@ test('a replacement during quarantined retirement is never overwritten or remove
  const f=await fixture(t);let changed=false;
  await assert.rejects(f.run(f.plan,{authorize:async message=>{if(message.phase==='quarantined'&&!changed){changed=true;writeFileSync(f.path,'Newer independent destination');}}}),/newer destination/);
  assert.equal(readFileSync(f.path,'utf8'),'Newer independent destination');await assert.rejects(f.run(f.plan,{reconcile:true}),/newer destination/);assert.equal(readFileSync(f.path,'utf8'),'Newer independent destination');
+});
+
+test('filesystem aliases cannot masquerade as an independent retained recovery source',native,async t=>{
+ const f=await fixture(t),alias=f.path.slice(0,-'duplicate.jar'.length)+'DUPLICATE.jar';
+ if(!existsSync(alias)||statSync(alias).ino!==statSync(f.path).ino){t.skip('This filesystem has no case alias for the owned fixture');return;}
+ const plan={...f.plan,items:[{...f.plan.items[0],source:alias,source_before:f.before}]};await assert.rejects(f.run(plan),/independent.*same.volume|same.volume.*independent/i);assert.deepEqual(readFileSync(f.path),f.bytes);
+});
+
+test('a new protected world boundary observed during admission prevents raw cutover',native,async t=>{
+ const f=await fixture(t);let protectedNow=false;
+ await assert.rejects(f.run(f.plan,{authorize:async message=>{if(message.phase==='prepared'&&!protectedNow){protectedNow=true;writeFileSync(join(f.dir,'level.dat'),'New owned world boundary');}}}),/Saved world boundary/);
+ assert.deepEqual(readFileSync(f.path),f.bytes);assert.deepEqual(readFileSync(f.source),f.bytes);
 });

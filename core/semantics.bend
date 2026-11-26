@@ -1250,6 +1250,9 @@ def capture_protected_availability(kind: String, availability: String) -> Bool:
 def capture_observation(+kind: String, present: Bool, archive: Bool) -> String:
   Caps.observation(kind, present, archive)
 
+def capture_excluded(container: Bool, under: Bool, contains: Bool) -> Bool:
+  Caps.excluded(container, under, contains)
+
 
 def capture_candidate(source: Caps.Payload, target: Caps.Payload, +allowed: +List<String>, used: Budget.Amount, maximum: Budget.Count) -> Caps.Candidate:
   Caps.candidate(source, target, allowed, used, maximum)

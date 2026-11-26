@@ -172,7 +172,7 @@ export async function captureFrontier(manifest,domain,suppliedPages=[]){
   if(suppliedPages.some(item=>!uuid.test(item.id)||!referenced.has(item.id)))fail('INVALID_ARGUMENT','Publication supplies an unreferenced membership page');
   const flat=[],basis=[],pages=[],ids=new Set(manifest.payloads.map(p=>p.id)),paths=new Set(manifest.payloads.map(p=>p.path));
   for(const payload of manifest.payloads){
-    if(payload.kind!=='tree'){flat.push(payload);continue;}
+    if(payload.kind!=='tree'){flat.push(payload.availability.kind==='referenced'?{...payload,dependencies:[...new Set([...payload.dependencies,payload.availability.sourceId])]}:payload);continue;}
     const members=[];
     for(const descriptor of payload.membership.pages){
       const observed=await membershipPage(manifest,payload,descriptor,domain,supplied),page=observed.page;
@@ -180,7 +180,7 @@ export async function captureFrontier(manifest,domain,suppliedPages=[]){
       if(observed.basis)basis.push(observed.basis);
       for(const member of page.members){
         if(ids.has(member.id)||paths.has(member.path))fail('IDENTITY_CONFLICT','Capture membership repeats an identity or path');
-        ids.add(member.id);paths.add(member.path);members.push({...member,parentTree:payload.id,dependencies:[...new Set([...member.dependencies,...payload.dependencies])],requiredBy:[...new Set([...member.requiredBy,...payload.requiredBy,...manifest.claims.filter(claim=>claim.payloadIds.includes(payload.id)).map(claim=>claim.id)])]});
+        ids.add(member.id);paths.add(member.path);members.push({...member,parentTree:payload.id,dependencies:[...new Set([...member.dependencies,...payload.dependencies,...(member.availability.kind==='referenced'?[member.availability.sourceId]:[])])],requiredBy:[...new Set([...member.requiredBy,...payload.requiredBy,...manifest.claims.filter(claim=>claim.payloadIds.includes(payload.id)).map(claim=>claim.id)])]});
       }
     }
     if(members.length!==payload.membership.files||core.captureSum(members.map(member=>member.bytes))!==payload.bytes)fail('IDENTITY_CONFLICT','Capture membership count or byte coverage differs');

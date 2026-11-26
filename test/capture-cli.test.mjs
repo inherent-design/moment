@@ -2,6 +2,7 @@ import {test} from 'node:test';import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,statSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {spawnSync} from 'node:child_process';import {randomUUID} from 'node:crypto';
 import {start,stop,cli} from './daemon-fixture.mjs';import {createClient} from '../runtime/client.mjs';import {issueCredential} from '../runtime/credentials.mjs';import {canonical,bytesDigest,digest} from '../runtime/json.mjs';import {limits,incident} from './helpers.mjs';
 import {captureTreeDigest} from '../runtime/captures.mjs';
+import {Client} from '@modelcontextprotocol/client';import {StdioClientTransport} from '@modelcontextprotocol/client/stdio';
 
 test('operator capture CLI publishes, discovers, previews and reconciles exact path sharing without owner fallback',{skip:process.platform!=='darwin'},async t=>{
  const root=mkdtempSync(join(tmpdir(),'moment-capture-cli-')),child=await start(root);t.after(async()=>{await stop(child);rmSync(root,{recursive:true,force:true});});
@@ -43,6 +44,13 @@ test('operator capture CLI publishes, discovers, previews and reconciles exact p
  const wrongAction=run(['apply','--file',recoveryPath,'--json'],ownerEnv);assert.equal(wrongAction.status,1);assert.equal(wrongAction.error.code,'INVALID_ARGUMENT');
  const retired=run(['reconcile','--file',recoveryPath,'--json'],ownerEnv);assert.equal(retired.status,0,JSON.stringify(retired));assert.equal(retired.value.state,'complete');assert.equal(retired.value.recoveryAdmissions.length,1);
  const availability=run(['read','--context',contextId,'--incident',incidentId,'--include-lifecycle','--maximum-bytes','65536','--json'],ownerEnv);assert.equal(availability.status,0);assert.equal(availability.value.payloads[1].observation,'materialization-required');assert.equal(Object.hasOwn(availability.value,'lifecycle'),false);
+ const bridge=new Client({name:'moment-capture-reader',version:'1'}),transport=new StdioClientTransport({command:process.execPath,args:[cli.pathname,'mcp'],env:{...process.env,MOMENT_HOME:root,...ownerEnv},stderr:'pipe',maxBufferSize:1048576});
+ try{
+  await bridge.connect(transport);const read=await bridge.callTool({name:'moment_captures_read',arguments:{target,includeLifecycle:true,maximumBytes:65536}}),packet=read.structuredContent;
+  assert.equal(packet.result.ok,true,JSON.stringify(packet));assert.equal(packet.result.value.manifest.formatVersion,2);assert.equal(packet.result.value.payloads[1].observation,'materialization-required');
+  const reference=packet.result.value.manifest.payloads[1].availability.verifiedEvidence[0],evidenceRead=await bridge.callTool({name:'moment_graph_query',arguments:{contextId,selector:{ids:[reference.id],assertionStatus:'asserted'},limit:1}}),proof=evidenceRead.structuredContent.result.value.items[0].record.value.value;
+  assert.equal(proof.planDigest,digest(planned.value));assert.equal(proof.effects[0].rawAbsenceObserved,true);assert.equal(proof.effects[0].proof.restored.sha256,bytesDigest(data).slice(7));
+ }finally{await bridge.close();}
  const restorePath=join(root,'restore-plan.json'),restore=run(['plan','--file',save('restore-request.json',{...lifecycleRequest,id:randomUUID(),operation:'materialize',manifestDigest:retired.value.publication.digest}),'--out',restorePath,'--json'],ownerEnv);assert.equal(restore.status,0,JSON.stringify(restore));assert.equal(restore.value.items.length,1,JSON.stringify(restore.value.deferred));
  const restored=run(['apply','--file',restorePath,'--json'],ownerEnv);assert.equal(restored.status,0,JSON.stringify(restored));assert.deepEqual(readFileSync(join(dir,paths[1])),data);
 });

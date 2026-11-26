@@ -780,6 +780,12 @@ def Laws.capture_reference_needs_evidence():
 def Laws.capture_reference_presence_is_explicit():
   {==}
 
+def Laws.capture_excluded_child_does_not_pin_container():
+  {==}
+
+def Laws.capture_excluded_ancestor_protects_member():
+  {==}
+
 
 def Laws.capture_pinned_payload_is_not_a_replacement():
   {==}

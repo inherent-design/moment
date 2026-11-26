@@ -645,6 +645,10 @@ export function captureRetention(facts) {
 export const captureProtectedKind=kind=>coreBoolean(Core.capture_protected_kind(codecText(kind)));
 export const captureProtectedPath=path=>coreBoolean(Core.capture_protected_path(codecTexts(path.split('/').map(part=>part.toLowerCase()))));
 export const captureProtectedAvailability=(kind,availability)=>coreBoolean(Core.capture_protected_availability(codecText(kind),codecText(availability)));
+export function captureExcluded(container,under,contains){
+ if([container,under,contains].some(value=>typeof value!=='boolean'))fail('INVALID_ARGUMENT','Capture exclusion observations must be boolean');
+ return coreBoolean(Core.capture_excluded(container,under,contains));
+}
 export const captureObservation=(kind,present,archive)=>codecText(Core.capture_observation(codecText(kind),!!present,!!archive));
 export const captureCandidate=(source,target,allowed,used,maximum)=>captureTag(Core.capture_candidate(capturePayload(source),capturePayload(target),codecTexts(allowed),amount(used),count(maximum)),['CaptureCandidateReady','CaptureCandidateProtected','CaptureCandidateAbsent','CaptureCandidateDifferent','CaptureCandidateBudget']);
 export const captureObservedPair=(source,target,a,b)=>captureTag(Core.capture_observed_pair(capturePayload(source),capturePayload(target),captureFile(a),captureFile(b)),['CapturePairReady','CapturePairBytes','CapturePairMetadata','CapturePairExecutable']);

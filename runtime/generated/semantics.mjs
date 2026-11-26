@@ -3289,6 +3289,11 @@ function $captures_protected_path(_parts_0) {
   return $Bool_not($$List_is_empty($$collections_intersection(_parts_0, $$captures_protected_parts())));
 }
 
+function $captures_excluded(_container_0, _under_0, _contains_0) {
+  const _x_0 = $$Bool_and($$Bool_not(_container_0), _contains_0);
+  return (_under_0 || _x_0);
+}
+
 function $captures_local_representation(_kind_0) {
   return $collections_contains({$: "Con", "head": "present", "tail": {$: "Con", "head": "exact-shared", "tail": {$: "Nil"}}}, _kind_0);
 }
@@ -5192,6 +5197,10 @@ function $capture_observation(_kind_0, _present_0, _archive_0) {
   return $captures_observation(_kind_0, _present_0, _archive_0);
 }
 
+function $capture_excluded(_container_0, _under_0, _contains_0) {
+  return $captures_excluded(_container_0, _under_0, _contains_0);
+}
+
 function $capture_candidate(_source_0, _target_0, _allowed_0, _used_0, _maximum_0) {
   return $captures_candidate(_source_0, _target_0, _allowed_0, _used_0, _maximum_0);
 }
@@ -6126,6 +6135,7 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "captures:protected_kind": run_lib((a0) => run_loop($captures_protected_kind(str_in(a0))), 1),
   "captures:protection": run_lib((a0,a1) => run_loop($captures_protection(str_in(a0),a1)), 2),
   "captures:protected_path": run_lib((a0) => run_loop($captures_protected_path(a0)), 1),
+  "captures:excluded": run_lib((a0,a1,a2) => run_loop($captures_excluded(a0,a1,a2)), 3),
   "captures:local_representation": run_lib((a0) => run_loop($captures_local_representation(str_in(a0))), 1),
   "captures:protected_availability": run_lib((a0,a1) => run_loop($captures_protected_availability(str_in(a0),str_in(a1))), 2),
   "captures:observation": run_lib((a0,a1,a2) => str_out(run_loop($captures_observation(str_in(a0),a1,a2))), 3),
@@ -6438,6 +6448,7 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "capture_protected_path": run_lib((a0) => run_loop($capture_protected_path(a0)), 1),
   "capture_protected_availability": run_lib((a0,a1) => run_loop($capture_protected_availability(str_in(a0),str_in(a1))), 2),
   "capture_observation": run_lib((a0,a1,a2) => str_out(run_loop($capture_observation(str_in(a0),a1,a2))), 3),
+  "capture_excluded": run_lib((a0,a1,a2) => run_loop($capture_excluded(a0,a1,a2)), 3),
   "capture_candidate": run_lib((a0,a1,a2,a3,a4) => run_loop($capture_candidate(a0,a1,a2,a3,a4)), 5),
   "capture_observed_pair": run_lib((a0,a1,a2,a3) => run_loop($capture_observed_pair(a0,a1,a2,a3)), 4),
   "capture_targets": run_lib((a0,a1,a2) => run_loop($capture_targets(a0,a1,a2)), 3),

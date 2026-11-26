@@ -105,6 +105,7 @@ export async function planCaptureMaintenance(root,input,domain,backend=nativeCap
     const paths=[payloadPath(root,input.target,source.path),payloadPath(root,input.target,target.path)];
     try{
       const [a,b]=await backend('inspect',{paths,roots,protectedPaths,maximumBytes:policy.maximumBytes});
+      if(a.dev!==b.dev||a.ino===b.ino){reject('An independent same-volume survivor is required');continue;}
       const observed=core.captureObservedPair(source,target,a,b);
       if(observed==='CapturePairBytes')fail('IDENTITY_CONFLICT','Current bytes differ from the retained payload identity');
       if(observed==='CapturePairMetadata'){reject('Preservation metadata differs');continue;}
