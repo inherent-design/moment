@@ -1389,6 +1389,15 @@ def storage_enrollment(actual_session: String, expected_session: String, actual_
 def capture_protection(kind: String, pins: Budget.Count) -> Bool:
   Caps.protection(kind, pins)
 
+def capture_retention(guarantee: String, protected: Bool, active: Bool, policy: Bool, dependencies: Bool, evidence: Bool, coverage: Bool, released: Bool, aware: Bool, recovery: Bool, loss: Bool) -> Caps.Retention:
+  Caps.retention(guarantee, protected, active, policy, dependencies, evidence, coverage, released, aware, recovery, loss)
+
+def capture_authority_change(method: String) -> Bool:
+  Caps.authority_change(method)
+
+def capture_admission(scoped: Bool, revision: Bool, authority: Bool, incident: Bool, support: Bool, principal: Bool, open: Bool) -> Bool:
+  Caps.admission(scoped, revision, authority, incident, support, principal, open)
+
 
 def storage_initialization(absent: Bool, present: Bool, version: Budget.Count, component: String, stage: String, actual_system: String, expected_system: String, actual_plan: String, expected_plan: String) -> Bool:
   Storage.initialization(absent, present, version, component, stage, actual_system, expected_system, actual_plan, expected_plan)

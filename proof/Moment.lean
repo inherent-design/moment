@@ -1674,7 +1674,72 @@ def capReceipt (state : String) (completed files expected : Nat) : String :=
   if state == "complete" then if completed == expected && files == expected then "CaptureReceiptReplay" else "CaptureReceiptConflict"
   else if state == "incomplete" then "CaptureReceiptUnknown" else if state == "refused" then "CaptureReceiptRefused" else "CaptureReceiptUnsupported"
 def capCustody (enabled confirmed alive : Bool) (participants unknownWriters : Nat) : Bool := enabled && confirmed && alive && participants > 0 && unknownWriters == 0
+-- These are qualified boundary premises, never inferred model authority.
+def capRetention (guarantee : String) (guarded active policy dependencies evidence coverage released aware recovery loss : Bool) : String :=
+  if guarded then "CaptureRetentionKeepProtected"
+  else if active then "CaptureRetentionKeepActive"
+  else if guarantee == "original" then "CaptureRetentionKeepOriginal"
+  else if !(["exact","rebuild","meaning"].contains guarantee) then "CaptureRetentionDeferUnsupported"
+  else if !policy then "CaptureRetentionDeferPolicy"
+  else if !dependencies then "CaptureRetentionDeferDependencies"
+  else if !evidence then "CaptureRetentionDeferEvidence"
+  else if !(coverage && released && aware) then "CaptureRetentionDeferConsumers"
+  else if guarantee == "exact" then
+    if recovery then "CaptureRetentionCandidateExact" else "CaptureRetentionDeferRecovery"
+  else if !loss then "CaptureRetentionDeferLoss"
+  else if guarantee == "rebuild" then "CaptureRetentionCandidateRebuild" else "CaptureRetentionCandidateMeaning"
+
+theorem cap_retention_protected_is_kept (guarantee : String) (policy : Bool) :
+    capRetention guarantee true false policy true true true true true true true = "CaptureRetentionKeepProtected" := by simp [capRetention]
+theorem cap_retention_active_is_kept (guarantee : String) (policy : Bool) :
+    capRetention guarantee false true policy true true true true true true true = "CaptureRetentionKeepActive" := by simp [capRetention]
+theorem cap_retention_original_is_kept (policy coverage : Bool) :
+    capRetention "original" false false policy true true coverage true true true true = "CaptureRetentionKeepOriginal" := by simp [capRetention]
+theorem cap_retention_unknown_mode_is_deferred :
+    capRetention "future" false false true true true true true true true true = "CaptureRetentionDeferUnsupported" := by decide
+theorem cap_retention_requires_policy :
+    capRetention "exact" false false false true true true true true true true = "CaptureRetentionDeferPolicy" := by decide
+theorem cap_retention_incomplete_consumers_are_deferred :
+    capRetention "exact" false false true true true false true true true true = "CaptureRetentionDeferConsumers" := by decide
+theorem cap_retention_exact_requires_recovery :
+    capRetention "exact" false false true true true true true true false true = "CaptureRetentionDeferRecovery" := by decide
+theorem cap_retention_meaning_requires_loss_acknowledgment :
+    capRetention "meaning" false false true true true true true true false false = "CaptureRetentionDeferLoss" := by decide
+theorem cap_retention_exact_candidate_is_useful :
+    capRetention "exact" false false true true true true true true true false = "CaptureRetentionCandidateExact" := by decide
+theorem cap_retention_rebuild_candidate_is_useful :
+    capRetention "rebuild" false false true true true true true true false true = "CaptureRetentionCandidateRebuild" := by decide
+theorem cap_retention_meaning_candidate_is_useful :
+    capRetention "meaning" false false true true true true true true false true = "CaptureRetentionCandidateMeaning" := by decide
+
+#print axioms cap_retention_protected_is_kept
+#print axioms cap_retention_active_is_kept
+#print axioms cap_retention_original_is_kept
+#print axioms cap_retention_unknown_mode_is_deferred
+#print axioms cap_retention_requires_policy
+#print axioms cap_retention_incomplete_consumers_are_deferred
+#print axioms cap_retention_exact_requires_recovery
+#print axioms cap_retention_meaning_requires_loss_acknowledgment
+#print axioms cap_retention_exact_candidate_is_useful
+#print axioms cap_retention_rebuild_candidate_is_useful
+#print axioms cap_retention_meaning_candidate_is_useful
+
 def capLock (actual expected actualScope expectedScope : String) (retired : Bool) : Bool := retired && expected != "" && actual == expected && actualScope == expectedScope
+
+def capAuthorityChange (method : String) : Bool := ["policy.activate", "grant.issue", "grant.revoke", "context.close", "context.limits"].contains method
+def capScopeAdmission (narrowed revision authority incident support principal opened : Bool) : Bool := opened && (if narrowed then authority && incident && support && principal else revision)
+theorem cap_scoped_admission_allows_unrelated_revision : capScopeAdmission true false true true true true true = true := by decide
+theorem cap_scoped_admission_refuses_revocation (revision : Bool) : capScopeAdmission true revision false true true true true = false := by simp [capScopeAdmission]
+theorem cap_legacy_admission_keeps_revision_fence : capScopeAdmission false false true true true true true = false := by decide
+theorem cap_closed_admission_refuses (narrowed : Bool) : capScopeAdmission narrowed true true true true true false = false := by simp [capScopeAdmission]
+theorem cap_policy_activation_advances_authority : capAuthorityChange "policy.activate" = true := by decide
+theorem cap_unrelated_graph_preserves_authority : capAuthorityChange "graph.transact" = false := by decide
+#print axioms cap_scoped_admission_allows_unrelated_revision
+#print axioms cap_scoped_admission_refuses_revocation
+#print axioms cap_legacy_admission_keeps_revision_fence
+#print axioms cap_closed_admission_refuses
+#print axioms cap_policy_activation_advances_authority
+#print axioms cap_unrelated_graph_preserves_authority
 
 def capTargets (ids : List String) (maximum : Nat) : Bool := !ids.isEmpty && ids.length ≤ maximum && ids.eraseDups.length == ids.length
 def capSurvivors (sources targets : List String) : Bool := !(sources.any targets.contains)
@@ -3117,6 +3182,15 @@ def storageInitializationCases : IO Unit := do
       for stage in ["prepared","backed-up","converted","verified","complete","other"] do
         IO.println s!"case|stInitialization|{mask}|{version}|{stage}|{Moment.stInitialization (capFlag mask 0) (capFlag mask 1) version (if capFlag mask 2 then "memory" else "other") stage (if capFlag mask 3 then "system" else "other") "system" (if capFlag mask 4 then "plan" else "other") "plan"}"
 
+def captureRetentionCases : IO Unit := do
+  for mask in List.range 128 do
+    IO.println s!"case|capScopeAdmission|{mask}|{Moment.capScopeAdmission (capFlag mask 0) (capFlag mask 1) (capFlag mask 2) (capFlag mask 3) (capFlag mask 4) (capFlag mask 5) (capFlag mask 6)}"
+  for method in ["policy.activate", "grant.issue", "grant.revoke", "context.close", "context.limits", "graph.transact", "incident.update", "messages.send", "policy.publish", "future"] do
+    IO.println s!"case|capAuthorityChange|{method}|{Moment.capAuthorityChange method}"
+  for (guarantee,gi) in ["original","exact","rebuild","meaning","future"].zipIdx do
+    for mask in List.range 1024 do
+      IO.println s!"case|capRetention|{gi}|{mask}|{Moment.capRetention guarantee (capFlag mask 0) (capFlag mask 1) (capFlag mask 2) (capFlag mask 3) (capFlag mask 4) (capFlag mask 5) (capFlag mask 6) (capFlag mask 7) (capFlag mask 8) (capFlag mask 9)}"
+
 def main : IO Unit := do
   foundationalCases
   memoryAdapterCases
@@ -3124,5 +3198,6 @@ def main : IO Unit := do
   captureAdmissionCases
   captureSelectionCases
   captureRecoveryCases
+  captureRetentionCases
   storageRecoveryCases
   storageInitializationCases

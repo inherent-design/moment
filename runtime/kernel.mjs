@@ -151,7 +151,7 @@ export class Kernel {
           control('executions',execution.id,this.stored(input.contextId,prepared.execution,revision,principalId,execution.id));
           control('executionOrigins',execution.id,prepared.origin);batch.outbox.push(execution);batch.response=prepared.execution;break;
         }
-        case 'context.get': return ok(snapshot.context);
+        case 'context.get': return ok({...snapshot.context,authorityRevision:snapshot.context.authorityRevision??0});
         case 'context.limits': {
           const totals=this.executions.totals(current);
           if (!core.sameText(input.limits.currency,current.context.limits.currency)) fail('FORBIDDEN','A resource revision cannot redenominate retained accounting');
@@ -377,6 +377,7 @@ export class Kernel {
         default: fail('INVALID_ARGUMENT', 'Method is not implemented');
       }
       if (scheduled) scheduled.complete(batch,current);
+      if(core.captureAuthorityChange(method))control('contextMetadata','authorityRevision',revision);
       batch.events.unshift(...mutationEvents(this,method,input,current,batch,commitEventId,scheduled?.causeIds ?? []));
       if (batch.commitId) for (const change of batch.controlChanges) if (change.namespace==='transitions' && change.value.value.commit?.transitionId===batch.commitId) {
         change.value.value.commit.eventIds=batch.events.map(event=>event.id);change.value.digest=digest(change.value.value);
@@ -454,7 +455,7 @@ export class Kernel {
     const policy = { id: policyId, authorityIssuers:[principalId], rules: [{ id: 'owner-local', effect: 'permit', actions: bootstrapActions.filter(method => method !== 'context.create'), when: { kind: 'equal', left: { kind: 'binding', name: 'principalId' }, right: { kind: 'literal', value: principalId } } }], limits: input.limits, evidence: { sources: [], method: 'installed-owner-local-profile', artifactDigests: [] } };
     const schemas=Object.fromEntries(builtinSchemas.map(item=>[canonical([item.schema.name,item.schema.version]),this.stored(input.id,{ schema:item.schema,document:item.document },1,principalId,randomUUID())]));
     const controlState = { schemas,owners: { principalId }, policies: { [policyId]: this.stored(input.id, policy, 1, principalId) } };
-    const context = { id: input.id, label: input.label, policy: this.ref(input.id, policyId), limits: input.limits, imports: [] };
+    const context = { id: input.id, label: input.label, policy: this.ref(input.id, policyId), limits: input.limits, imports: [], authorityRevision:0 };
     return this.store.create(context, principalId, input.idempotencyKey, digest(input), controlState);
   }
   compiled(schema) {

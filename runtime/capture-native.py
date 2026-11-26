@@ -205,6 +205,16 @@ def custody(request, plan):
     require(lock['pid'] == request['controllerPid'] and lock['operationDigest'] == request['planDigest'],
             'Cooperative capture scope custody changed')
     require(lock['target'] == plan['target'], 'Scope identity changed')
+    if plan.get('admission'):
+        require(request['formatVersion'] == 3, 'Scoped custody requires the owning admission channel')
+        message = json.dumps(dict(planDigest=request['planDigest'], index=request['index'])).encode() + b'\n'
+        require(os.write(3, message) == len(message), 'Admission request was not fully delivered')
+        reply = b''
+        while not reply.endswith(b'\n') and len(reply) <= 128:
+            part = os.read(3, 129 - len(reply))
+            require(part, 'Owning admission channel closed')
+            reply += part
+        require(len(reply) <= 128 and decode(reply) == dict(ok=True), 'Current capture admission refused; preserve the exact journal')
 
 
 def open_guard(paths):
@@ -376,7 +386,7 @@ def main():
         raw = sys.stdin.buffer.read(524289)
         require(len(raw) <= 524288, 'Native capture request exceeds512KiB')
         request = decode(raw)
-        require(type(request['formatVersion']) is int and request['formatVersion'] == 2, 'Unsupported native capture protocol')
+        require(type(request['formatVersion']) is int and request['formatVersion'] in [2, 3], 'Unsupported native capture protocol')
         components = request.get('protectedComponents')
         require(isinstance(components, list) and 1 <= len(components) <= 64 and
                 all(isinstance(part, str) and 0 < len(part) <= 128 and part == part.lower() and
@@ -388,6 +398,7 @@ def main():
                 guarded_path(path, request['roots'], request['protectedPaths'], components)
                 result.append(snapshot(path, request['maximumBytes']))
         elif sys.argv[1] == 'apply-one':
+            require((request['formatVersion'] == 3) == bool(request['plan'].get('admission')), 'Native admission protocol and selected plan disagree')
             result = apply_one(request)
         else:
             raise RuntimeError('Unsupported capture adapter operation')

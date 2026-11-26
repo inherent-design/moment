@@ -120,6 +120,8 @@ export interface Context {
   systemId: Id;
   label: string;
   revision: Revision;
+  /** Present on context.get from an epoch-aware host; absent is not epoch zero. */
+  authorityRevision?:Revision;
   state: "open" | "closed";
   policy: Ref;
   limits: Limits;

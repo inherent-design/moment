@@ -615,6 +615,16 @@ const capturePayload=value=>({$:'CapturePayload',id:codecText(value.id),kind:cod
 const captureWord=value=>{if(!Number.isInteger(value)||value<0||value>0xffffffff)fail('INVALID_ARGUMENT','Capture file words must be unsigned32-bit observations');return value;};
 const captureFile=value=>({$:'CaptureFile',digest:'sha256:'+codecText(value.sha256),bytes:count(value.size),mode:captureWord(value.mode),uid:count(value.uid),gid:count(value.gid),flags:captureWord(value.flags),attrs:canonical(value.attrs)});
 export const captureProtectedParts=()=>textValues(Core.capture_protected_parts(),64);
+export const captureAuthorityChange=method=>coreBoolean(Core.capture_authority_change(codecText(method)));
+export function captureAdmission(...observations){
+ if(observations.length!==7||observations.some(value=>typeof value!=='boolean'))fail('INVALID_ARGUMENT','Capture admission requires seven explicit boundary observations');
+ return coreBoolean(Core.capture_admission(...observations));
+}
+export function captureRetention(facts) {
+ const fields=['protected','active','policy','dependencies','evidence','coverage','released','aware','recovery','loss'];
+ if(!facts||typeof facts!=='object'||Array.isArray(facts)||typeof facts.guarantee!=='string'||Object.keys(facts).length!==fields.length+1||Object.keys(facts).some(key=>key!=='guarantee'&&!fields.includes(key))||fields.some(key=>typeof facts[key]!=='boolean'))fail('INVALID_ARGUMENT','Capture retention requires explicit typed boundary observations');
+ return captureTag(Core.capture_retention(codecText(facts.guarantee),...fields.map(key=>facts[key])),['CaptureRetentionKeepProtected','CaptureRetentionKeepActive','CaptureRetentionKeepOriginal','CaptureRetentionDeferUnsupported','CaptureRetentionDeferPolicy','CaptureRetentionDeferDependencies','CaptureRetentionDeferEvidence','CaptureRetentionDeferConsumers','CaptureRetentionDeferRecovery','CaptureRetentionDeferLoss','CaptureRetentionCandidateExact','CaptureRetentionCandidateRebuild','CaptureRetentionCandidateMeaning']);
+}
 export const captureProtectedKind=kind=>coreBoolean(Core.capture_protected_kind(codecText(kind)));
 export const captureProtectedPath=path=>coreBoolean(Core.capture_protected_path(codecTexts(path.split('/').map(part=>part.toLowerCase()))));
 export const captureProtectedAvailability=(kind,availability)=>coreBoolean(Core.capture_protected_availability(codecText(kind),codecText(availability)));
@@ -638,11 +648,17 @@ export function captureRuns(manifests){
   const sorted=group.toSorted(captureRunCompare),encoded=list(sorted.map(run=>({$:'CaptureRun',id:codecText(run.id),state:codecText(run.state),current:!!run.current,pins:count(run.pins.length)})));
   selected.push(...textValues(Core.capture_select_group(encoded),group.length));
  }
- let state=Core.capture_dependency_start(codecTexts(selected),count(manifests.length));
+ return captureDependencies(selected,manifests.map(manifest=>({id:manifest.run.id,dependencies:manifest.run.dependencies})));
+}
+/** Execute the existing bounded dependency machine over an immutable finite frontier. */
+export function captureDependencies(selected,nodes){
+ const byId=new Map(nodes.map(node=>[codecText(node.id),node]));
+ if(byId.size!==nodes.length)fail('INVALID_ARGUMENT','Duplicate capture dependency identity');
+ let state=Core.capture_dependency_start(codecTexts(selected),count(nodes.length));
  for(;;){const request=Core.capture_dependency_demand(state);captureTag(request,['CaptureDepsReady','CaptureDepsRequest','CaptureDepsFailure']);
-  if(request.$==='CaptureDepsReady')return textValues(request.ids,manifests.length).toSorted(captureIdCompare);
-  if(request.$==='CaptureDepsFailure')fail('NOT_FOUND','Required run dependency is outside the complete selected frontier: '+codecText(request.id));
-  const manifest=byId.get(codecText(request.id));state=Core.capture_dependency_observe(request,!!manifest,codecTexts(manifest?.run.dependencies??[]));
+  if(request.$==='CaptureDepsReady')return textValues(request.ids,nodes.length).toSorted(captureIdCompare);
+  if(request.$==='CaptureDepsFailure')fail('NOT_FOUND','Required capture dependency is outside the complete selected frontier: '+codecText(request.id));
+  const node=byId.get(codecText(request.id));state=Core.capture_dependency_observe(request,!!node,codecTexts(node?.dependencies??[]));
  }
 }
 export const captureGeneration=(manifest,head)=>captureTag(Core.capture_generation(count(manifest.generation),manifest.previousDigest!==undefined,codecText(manifest.previousDigest??''),!!head,count(head?.generation??0),codecText(head?.digest??'')),['CaptureGenerationReady','CaptureGenerationStale','CaptureGenerationExhausted']);

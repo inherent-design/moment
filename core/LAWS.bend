@@ -1163,3 +1163,62 @@ law storage_initialization_requires_its_own_plan:
 
 law storage_initialization_waits_for_verified_conversion:
   {Core.storage_initialization(True{}, True{}, Budget.one(), "memory", "converted", "system", "system", "plan", "plan") == False{} : Bool}
+
+law capture_retention_protected_is_kept:
+  for guarantee: String
+  for policy: Bool
+  {Core.capture_retention(guarantee, True{}, False{}, policy, True{}, True{}, True{}, True{}, True{}, True{}, True{}) == Caps.CaptureRetentionKeepProtected{} : Caps.Retention}
+
+law capture_retention_active_is_kept:
+  for guarantee: String
+  for policy: Bool
+  {Core.capture_retention(guarantee, False{}, True{}, policy, True{}, True{}, True{}, True{}, True{}, True{}, True{}) == Caps.CaptureRetentionKeepActive{} : Caps.Retention}
+
+law capture_retention_original_is_kept:
+  for policy: Bool
+  for coverage: Bool
+  {Core.capture_retention("original", False{}, False{}, policy, True{}, True{}, coverage, True{}, True{}, True{}, True{}) == Caps.CaptureRetentionKeepOriginal{} : Caps.Retention}
+
+law capture_retention_unknown_mode_is_deferred:
+  {Core.capture_retention("future", False{}, False{}, True{}, True{}, True{}, True{}, True{}, True{}, True{}, True{}) == Caps.CaptureRetentionDeferUnsupported{} : Caps.Retention}
+
+law capture_retention_requires_policy:
+  {Core.capture_retention("exact", False{}, False{}, False{}, True{}, True{}, True{}, True{}, True{}, True{}, True{}) == Caps.CaptureRetentionDeferPolicy{} : Caps.Retention}
+
+law capture_retention_incomplete_consumers_are_deferred:
+  {Core.capture_retention("exact", False{}, False{}, True{}, True{}, True{}, False{}, True{}, True{}, True{}, True{}) == Caps.CaptureRetentionDeferConsumers{} : Caps.Retention}
+
+law capture_retention_exact_requires_recovery:
+  {Core.capture_retention("exact", False{}, False{}, True{}, True{}, True{}, True{}, True{}, True{}, False{}, True{}) == Caps.CaptureRetentionDeferRecovery{} : Caps.Retention}
+
+law capture_retention_meaning_requires_loss_acknowledgment:
+  {Core.capture_retention("meaning", False{}, False{}, True{}, True{}, True{}, True{}, True{}, True{}, False{}, False{}) == Caps.CaptureRetentionDeferLoss{} : Caps.Retention}
+
+law capture_retention_exact_candidate_is_useful:
+  {Core.capture_retention("exact", False{}, False{}, True{}, True{}, True{}, True{}, True{}, True{}, True{}, False{}) == Caps.CaptureRetentionCandidateExact{} : Caps.Retention}
+
+law capture_retention_rebuild_candidate_is_useful:
+  {Core.capture_retention("rebuild", False{}, False{}, True{}, True{}, True{}, True{}, True{}, True{}, False{}, True{}) == Caps.CaptureRetentionCandidateRebuild{} : Caps.Retention}
+
+law capture_retention_meaning_candidate_is_useful:
+  {Core.capture_retention("meaning", False{}, False{}, True{}, True{}, True{}, True{}, True{}, True{}, False{}, True{}) == Caps.CaptureRetentionCandidateMeaning{} : Caps.Retention}
+
+law capture_scoped_admission_allows_unrelated_revision:
+  {Core.capture_admission(True{}, False{}, True{}, True{}, True{}, True{}, True{}) == True{} : Bool}
+
+law capture_scoped_admission_refuses_revocation:
+  for revision: Bool
+  {Core.capture_admission(True{}, revision, False{}, True{}, True{}, True{}, True{}) == False{} : Bool}
+
+law capture_legacy_admission_keeps_revision_fence:
+  {Core.capture_admission(False{}, False{}, True{}, True{}, True{}, True{}, True{}) == False{} : Bool}
+
+law capture_closed_admission_refuses:
+  for scoped: Bool
+  {Core.capture_admission(scoped, True{}, True{}, True{}, True{}, True{}, False{}) == False{} : Bool}
+
+law capture_policy_activation_advances_authority:
+  {Core.capture_authority_change("policy.activate") == True{} : Bool}
+
+law capture_unrelated_graph_preserves_authority:
+  {Core.capture_authority_change("graph.transact") == False{} : Bool}

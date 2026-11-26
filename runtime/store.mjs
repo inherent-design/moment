@@ -186,7 +186,7 @@ export class Store {
         this.db.prepare('INSERT INTO outbox VALUES (?, ?, ?)').run(m.contextId, intent.id, canonical(intent));
       }
       for (const [key, value] of Object.entries(snapshot.controlState.contextMetadata ?? {})) {
-        if (!['policy', 'state','limits'].includes(key)) fail('INVALID_ARGUMENT', 'Unsupported context metadata change');
+        if (!['policy', 'state','limits','authorityRevision'].includes(key)) fail('INVALID_ARGUMENT', 'Unsupported context metadata change');
         snapshot.context[key] = value;
       }
       snapshot.context.revision = revision;

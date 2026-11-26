@@ -10,13 +10,14 @@ import {readPrivateJson,publishPrivate} from './private-files.mjs';
 import {canonical,DomainError,fail} from './json.mjs';
 import {publishCapture} from './captures.mjs';
 import {planCaptureMaintenance,applyCaptureMaintenance} from './capture-maintenance.mjs';
+import {reviewCaptureRetention} from './capture-retention.mjs';
 
-const help='moment captures read --context ID --incident ID [--payloads JSON] [--maximum-bytes N] [--json]\nmoment captures record --file PUBLICATION [--json]\nmoment captures plan --file REQUEST [--out PLAN] [--json]\nmoment captures apply|reconcile --file PLAN [--json]\nOwner-local maintenance preserves exact paths/bytes only; requires enabled scoped policy and coordinated custody. No generic orphan prune.';
+const help='moment captures read --context ID --incident ID [--payloads JSON] [--maximum-bytes N] [--json]\nmoment captures record --file PUBLICATION [--json]\nmoment captures review --file REVIEW [--json]\nmoment captures plan --file REQUEST [--out PLAN] [--json]\nmoment captures apply|reconcile --file PLAN [--json]\nReview reports semantic candidates without admitting effects. Owner-local maintenance preserves exact paths/bytes only; requires enabled scoped policy and coordinated custody. No generic orphan prune.';
 export async function runCaptureCommand(args){
   try{
     if(!args.length||args[0]==='--help'){console.log(help);return true;}
     const [operation,...rest]=args,{options,positionals}=argumentsFor(rest,['--file','--out','--context','--incident','--payloads','--maximum-bytes'],['--json']);
-    const allowed={read:['--context','--incident','--payloads','--maximum-bytes','--json'],record:['--file','--json'],plan:['--file','--out','--json'],apply:['--file','--json'],reconcile:['--file','--json']};
+    const allowed={read:['--context','--incident','--payloads','--maximum-bytes','--json'],record:['--file','--json'],review:['--file','--json'],plan:['--file','--out','--json'],apply:['--file','--json'],reconcile:['--file','--json']};
     if(positionals.length||!allowed[operation]||Object.keys(options).some(k=>!allowed[operation].includes(k)))fail('INVALID_ARGUMENT',help);
     const home=inspectHome();if(!home.registry)fail('NOT_FOUND','Select the initialized existing Moment home');
     if(operation==='read'){
@@ -33,6 +34,7 @@ export async function runCaptureCommand(args){
     if(target?.systemId!==home.registry.systemId)fail('IDENTITY_CONFLICT','Capture input belongs to another Moment system');
     let value;
     if(operation==='record')value=await publishCapture(home.root,input,domain);
+    else if(operation==='review')value=await reviewCaptureRetention(home.root,input,domain);
     else if(operation==='plan'){
       value=await planCaptureMaintenance(home.root,input,domain);
       if(options['--out']){const path=resolve(options['--out']);if(existsSync(path)){if(canonical(readPrivateJson(path,524288))!==canonical(value))fail('IDEMPOTENCY_CONFLICT','Output plan already names different observations');}else publishPrivate(path,canonical(value)+'\n');}

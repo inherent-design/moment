@@ -228,6 +228,14 @@ def declaration(+availability: String, restoration: Budget.Count, evidence: Budg
 def custody(enabled: Bool, confirmed: Bool, owner_alive: Bool, participants: Budget.Count, unknown_writers: Budget.Count) -> Bool:
   Bool.and(enabled, Bool.and(confirmed, Bool.and(owner_alive, Bool.and(Bool.not(Budget.equal(participants, Budget.zero())), Budget.equal(unknown_writers, Budget.zero())))))
 
+# Relevant authority changes retain an epoch even when a policy is reactivated.
+# Unrelated graph/incident writes do not acquire authority by changing revision.
+def authority_change(method: String) -> Bool:
+  Text.contains(Con{"policy.activate", Con{"grant.issue", Con{"grant.revoke", Con{"context.close", Con{"context.limits", Nil{}}}}}}, method)
+
+def admission(scoped: Bool, revision: Bool, authority: Bool, incident: Bool, support: Bool, principal: Bool, open: Bool) -> Bool:
+  Bool.and(open, Bool.pick(Bool, scoped, Bool.and(authority, Bool.and(incident, Bool.and(support, principal))), revision))
+
 
 def lock_reclaim(actual_operation: String, +expected_operation: String, actual_scope: String, expected_scope: String, retired: Bool) -> Bool:
   Bool.and(retired, Bool.and(Bool.not(String.eq(expected_operation, "")), Bool.and(String.eq(actual_operation, expected_operation), String.eq(actual_scope, expected_scope))))
@@ -242,3 +250,36 @@ def sum_fold(values: +List<Budget.Count>, total: Budget.Amount) -> Budget.Amount
 
 def sum(values: +List<Budget.Count>) -> Budget.Amount:
   sum_fold(values, Budget.BudgetFinite{Budget.zero()})
+
+# Eligibility for a representation reduction, not authority for an effect.
+# Original support and active/protected bytes remain before all loss decisions.
+type Retention is Data:
+  CaptureRetentionKeepProtected{}
+  CaptureRetentionKeepActive{}
+  CaptureRetentionKeepOriginal{}
+  CaptureRetentionDeferUnsupported{}
+  CaptureRetentionDeferPolicy{}
+  CaptureRetentionDeferDependencies{}
+  CaptureRetentionDeferEvidence{}
+  CaptureRetentionDeferConsumers{}
+  CaptureRetentionDeferRecovery{}
+  CaptureRetentionDeferLoss{}
+  CaptureRetentionCandidateExact{}
+  CaptureRetentionCandidateRebuild{}
+  CaptureRetentionCandidateMeaning{}
+
+def retention_admission(+guarantee: String, policy: Bool, dependencies: Bool, evidence: Bool, coverage: Bool, released: Bool, aware: Bool, recovery: Bool, loss: Bool) -> Retention:
+  Bool.pick(Retention, policy,
+    Bool.pick(Retention, dependencies,
+      Bool.pick(Retention, evidence,
+        Bool.pick(Retention, Bool.and(coverage, Bool.and(released, aware)),
+          Bool.pick(Retention, String.eq(guarantee, "exact"), Bool.pick(Retention, recovery, CaptureRetentionCandidateExact{}, CaptureRetentionDeferRecovery{}),
+            Bool.pick(Retention, loss, Bool.pick(Retention, String.eq(guarantee, "rebuild"), CaptureRetentionCandidateRebuild{}, CaptureRetentionCandidateMeaning{}), CaptureRetentionDeferLoss{})),
+          CaptureRetentionDeferConsumers{}), CaptureRetentionDeferEvidence{}), CaptureRetentionDeferDependencies{}), CaptureRetentionDeferPolicy{})
+
+def retention(+guarantee: String, protected: Bool, active: Bool, policy: Bool, dependencies: Bool, evidence: Bool, coverage: Bool, released: Bool, aware: Bool, recovery: Bool, loss: Bool) -> Retention:
+  Bool.pick(Retention, protected, CaptureRetentionKeepProtected{},
+    Bool.pick(Retention, active, CaptureRetentionKeepActive{},
+      Bool.pick(Retention, String.eq(guarantee, "original"), CaptureRetentionKeepOriginal{},
+        Bool.pick(Retention, Text.contains(Con{"exact", Con{"rebuild", Con{"meaning", Nil{}}}}, guarantee),
+          retention_admission(guarantee, policy, dependencies, evidence, coverage, released, aware, recovery, loss), CaptureRetentionDeferUnsupported{}))))

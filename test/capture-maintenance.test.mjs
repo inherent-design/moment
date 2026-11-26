@@ -13,7 +13,8 @@ import {canonical,digest,bytesDigest,DomainError} from '../runtime/json.mjs';
 async function fixture(t){
   const f=setup(t),root=realpathSync(f.directory),created=f.write('incident.create',{id:randomUUID(),incident}),target={systemId:f.systemId,contextId:f.contextId,incidentId:created.value.ref.id},dir=join(root,'incidents',target.incidentId,'captures');mkdirSync(dir,{recursive:true,mode:0o700});
   const bytes=Buffer.alloc(32768,65),source=join(dir,'survivor.jar'),replacement=join(dir,'duplicate.jar'),world=join(dir,'world-save/level.dat');mkdirSync(join(dir,'world-save'));writeFileSync(world,'KEEP_WORLD');writeFileSync(source,bytes);writeFileSync(replacement,bytes);
-  const domain=async(m,a)=>{const r=f.call(m,a);if(!r.ok)throw new DomainError(r.error.code,r.error.message,r.error.retry);return r.value;};
+  // Model the real transport's authenticated system.describe augmentation.
+  const domain=async(m,a)=>{const r=f.call(m,a);if(!r.ok)throw new DomainError(r.error.code,r.error.message,r.error.retry);return m==='system.describe'?{...r.value,principalId:f.ownerId}:r.value;};
   const payload=(id,path,kind='archive')=>({id,path:'captures/'+path,bytes:bytes.length,digest:bytesDigest(bytes),kind,availability:{kind:'present'},pins:[],dependencies:[],requiredBy:[]});
   const manifest={formatVersion:1,id:randomUUID(),target,generation:1,run:{id:'owned-run',category:'release-archives',state:'completed',current:false,order:1,pins:[],dependencies:[]},provenance:{dirtyInputDigests:[],tools:[],commands:['owned fixture'],environment:[],outcomes:[],limitations:[]},claims:[],payloads:[payload('survivor','survivor.jar'),payload('duplicate','duplicate.jar'),{...payload('world','world-save/level.dat','world'),bytes:10,digest:bytesDigest('KEEP_WORLD')}],continuation:{summary:'Owned test',unresolved:[]},evidence:{sources:[],method:'Owned fixture',artifactDigests:[]}};
   await publishCapture(root,{contextId:f.contextId,expectedRevision:f.store.read(f.contextId).context.revision,idempotencyKey:randomUUID(),manifest},domain);
@@ -24,6 +25,50 @@ async function fixture(t){
   return {...f,root,target,dir,source,replacement,world,manifest,domain,request,policy,custody,policyFile,custodyFile};
 }
 const nativeOptions={skip:process.platform!=='darwin'};
+
+test('scoped admission permits an independent same-context writer while preserving its accepted incident',nativeOptions,async t=>{
+ const f=await fixture(t),plan=await planCaptureMaintenance(f.root,{...f.request,admission:'scoped'},f.domain),other=randomUUID(),storeModule=new URL('../runtime/store.mjs',import.meta.url).href,kernelModule=new URL('../runtime/kernel.mjs',import.meta.url).href;
+ const source=`import {Store} from ${JSON.stringify(storeModule)};import {Kernel} from ${JSON.stringify(kernelModule)};const store=new Store(${JSON.stringify(join(f.root,'store.sqlite'))},${JSON.stringify(f.systemId)});const kernel=new Kernel(store,{ownerId:${JSON.stringify(f.ownerId)},cursorKey:'test-only-secret-key-at-least-32-bytes'});const result=kernel.call('incident.create',{contextId:${JSON.stringify(f.contextId)},expectedRevision:store.read(${JSON.stringify(f.contextId)}).context.revision,idempotencyKey:${JSON.stringify(randomUUID())},id:${JSON.stringify(other)},incident:${JSON.stringify(incident)}},${JSON.stringify(f.ownerId)});store.close();console.log(JSON.stringify(result));`;
+ const writer=spawnSync(process.execPath,['--input-type=module','-e',source],{encoding:'utf8',timeout:15000});assert.equal(writer.status,0,writer.stderr);assert.equal(JSON.parse(writer.stdout).ok,true);
+ const revision=f.store.read(f.contextId).context.revision;assert.ok(revision>plan.contextRevision);
+ const receipt=await applyCaptureMaintenance(f.root,plan,f.domain);assert.equal(receipt.state,'complete');assert.equal(f.store.read(f.contextId).context.revision,revision);assert.equal((await f.domain('incident.get',{contextId:f.contextId,incidentId:other})).value.purpose,incident.purpose);
+});
+
+test('scoped admission detects same-value incident edits, support changes and policy reactivation epochs',nativeOptions,async t=>{
+ for(const kind of ['incident','support','authority']){
+  const f=await fixture(t),plan=await planCaptureMaintenance(f.root,{...f.request,admission:'scoped'},f.domain),before=statSync(f.replacement,{bigint:true});let changed;
+  if(kind==='incident')changed=f.write('incident.update',{incidentId:f.target.incidentId,incident,evidence:{sources:[],method:'Same-value edit retains its new revision',artifactDigests:[]}});
+  if(kind==='support')changed=f.write('graph.transact',{changes:[{kind:'assertion.put',assertion:{id:randomUUID(),record:{systemId:f.systemId,contextId:f.contextId,id:f.manifest.id},evidence:{sources:[],method:'Independent new support',artifactDigests:[]}}}]});
+  if(kind==='authority')changed=f.write('policy.activate',{policy:(await f.domain('context.get',{contextId:f.contextId})).policy,evidence:{sources:[],method:'Reactivation is still an authority event',artifactDigests:[]}});
+  assert.equal(changed.ok,true,JSON.stringify(changed));await assert.rejects(applyCaptureMaintenance(f.root,plan,f.domain),{code:'REVISION_CONFLICT'});assert.equal(statSync(f.replacement,{bigint:true}).ino,before.ino);
+ }
+});
+
+test('scoped admission requires an epoch-aware reader and still binds the exact consumer/custody bytes',nativeOptions,async t=>{
+ const f=await fixture(t),older=async(method,input)=>{const value=await f.domain(method,input);if(method==='context.get'){const {authorityRevision,...legacy}=value;return legacy;}return value;};
+ await assert.rejects(planCaptureMaintenance(f.root,{...f.request,admission:'scoped'},older),{code:'CAPABILITY_UNAVAILABLE'});
+ const plan=await planCaptureMaintenance(f.root,{...f.request,admission:'scoped'},f.domain),before=statSync(f.replacement,{bigint:true});
+ writeFileSync(f.custodyFile,canonical({...f.custody,consumers:{complete:true,readers:[{id:'new-consumer',payloadIds:['duplicate'],representation:'raw',released:false,evidence:f.custody.evidence}]}})+'\n');
+ await assert.rejects(applyCaptureMaintenance(f.root,plan,f.domain),{code:'REVISION_CONFLICT'});assert.equal(statSync(f.replacement,{bigint:true}).ino,before.ino);
+});
+
+test('the native boundary rechecks scoped authority after staging and preserves the original on revocation',nativeOptions,async t=>{
+ const f=await fixture(t),plan=await planCaptureMaintenance(f.root,{...f.request,admission:'scoped'},f.domain),before=statSync(f.replacement,{bigint:true});let boundaries=0;
+ const backend=(operation,input,options)=>nativeCapture(operation,input,{...options,authorize:async()=>{
+  boundaries++;
+  if(boundaries===2){const context=await f.domain('context.get',{contextId:f.contextId});const result=f.write('policy.activate',{policy:context.policy,evidence:{sources:[],method:'Owned revocation timing at the actual native admission boundary',artifactDigests:[]}});assert.equal(result.ok,true);}
+  return options.authorize();
+ }});
+ await assert.rejects(applyCaptureMaintenance(f.root,plan,f.domain,{backend}),{code:'REVISION_CONFLICT'});assert.equal(boundaries,2);assert.equal(statSync(f.replacement,{bigint:true}).ino,before.ino);assert.deepEqual(readFileSync(f.source),readFileSync(f.replacement));
+ const journal=JSON.parse(readFileSync(join(captureDirectory(f.root,f.target),'maintenance-'+digest(plan).slice(7)+'.journal.json')));assert.equal(journal.items['0'].phase,'prepared');assert.equal(existsSync(journal.items['0'].stage),true);
+ await assert.rejects(applyCaptureMaintenance(f.root,plan,f.domain,{reconcile:true}),{code:'REVISION_CONFLICT'});
+});
+
+test('a scoped native operation cannot silently fall back to a controller without boundary admission',nativeOptions,async t=>{
+ const f=await fixture(t),plan=await planCaptureMaintenance(f.root,{...f.request,admission:'scoped'},f.domain);
+ await assert.rejects(applyCaptureMaintenance(f.root,plan,f.domain,{backend:(operation,input)=>nativeCapture(operation,input)}),{code:'CAPABILITY_UNAVAILABLE'});
+ assert.deepEqual(readFileSync(f.source),readFileSync(f.replacement));
+});
 
 test('native preview/apply preserves byte paths and metadata; completion replay does not touch later replacement',nativeOptions,async t=>{
   const f=await fixture(t),plan=await planCaptureMaintenance(f.root,f.request,f.domain),before=statSync(f.replacement,{bigint:true});assert.equal(plan.items.length,1);assert.deepEqual(plan.deferred,[]);assert.equal(typeof plan.items[0].before.mtime_ns,'string');assert.equal(BigInt(plan.items[0].before.mtime_ns),before.mtimeNs);

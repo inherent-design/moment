@@ -130,7 +130,7 @@ export async function retainedCapture(root,target,domain){
   if(digest(manifest)!==head.digest||manifest.generation!==head.generation||canonical(manifest.target)!==canonical(target))fail('IDENTITY_CONFLICT','Capture pointer and admitted immutable manifest differ');
   const snapshot=readPrivateJson(join(captureDirectory(root,target),head.generation+'-'+head.digest.slice(7)+'.json'),maximumManifestBytes+4096);
   if(canonical(snapshot)!==canonical({manifest,digest:head.digest,record:head.record}))fail('IDENTITY_CONFLICT','Retained capture representation differs');
-  return {head,manifest};
+  return {head,manifest,support:item.support,recordDigest:item.record.digest};
 }
 export async function captureRead(root,input,domain){
   const {target}=input;captureTarget(target);integer(input.maximumBytes??16384,'read budget',1024);if((input.maximumBytes??16384)>65536)fail('LIMIT_EXCEEDED','Capture read budget exceeds65536bytes');await domain('incident.get',{contextId:target.contextId,incidentId:target.incidentId});

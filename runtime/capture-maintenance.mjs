@@ -21,24 +21,44 @@ function currentFiles(policyFile,custodyFile){
   return {policy,custody,policyDigest,custodyDigest};
 }
 function included(scope,target){return core.textContains(scope.map(canonical),canonical(target));}
+const authorityEpoch=context=>{
+  if(!Number.isSafeInteger(context.authorityRevision)||context.authorityRevision<0||context.authorityRevision>context.revision)fail('CAPABILITY_UNAVAILABLE','Scoped capture admission requires an epoch-aware context reader; preserve the whole-context fence on older hosts');
+  return context.authorityRevision;
+};
 const nativePath=fileURLToPath(new URL('./capture-native.py',import.meta.url));
 
 /** A finite owned subprocess; never an inference worker or primary process. */
-export function nativeCapture(operation,input,{python='/usr/bin/python3',adapter=nativePath,onSpawn=()=>{},timeoutMillis=30000}={}){
+export function nativeCapture(operation,input,{python='/usr/bin/python3',adapter=nativePath,onSpawn=()=>{},timeoutMillis=30000,authorize}={}){
   if(process.platform!=='darwin')return Promise.reject(new DomainError('CAPABILITY_UNAVAILABLE','Native exact-sharing adapter requires qualified Darwin APIs'));
-  const frame={...input,formatVersion:2,protectedComponents:core.captureProtectedParts()};
+  const scoped=!!input.plan?.admission;
+  if(scoped&&typeof authorize!=='function')return Promise.reject(new DomainError('CAPABILITY_UNAVAILABLE','Scoped native capture requires the owning controller admission channel'));
+  const frame={...input,formatVersion:scoped?3:2,protectedComponents:core.captureProtectedParts()};
   if(!core.resourceLessOrEqual(Buffer.byteLength(canonical(frame)),520000))return Promise.reject(new DomainError('LIMIT_EXCEEDED','Native capture input exceeds its bounded frame'));
   return new Promise((resolve,reject)=>{
-    const child=spawn(python,['-I',adapter,operation],{env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin',LANG:'C.UTF-8'},stdio:['pipe','pipe','pipe']});
-    let output='',diagnostic='',finished=false,expired=false;
+    const child=spawn(python,['-I',adapter,operation],{env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin',LANG:'C.UTF-8'},stdio:['pipe','pipe','pipe',...(scoped?['pipe']:[])]});
+    let output='',diagnostic='',finished=false,expired=false,boundaryError;
     const timer=setTimeout(()=>{expired=true;child.kill('SIGKILL');},timeoutMillis);
     child.stdout.on('data',b=>{output+=b;if(Buffer.byteLength(output)>524288){expired=true;child.kill('SIGKILL');}});
     child.stderr.on('data',b=>{if(diagnostic.length<8192)diagnostic+=b.toString().slice(0,8192-diagnostic.length);});
+    if(scoped){
+      const channel=child.stdio[3];let pending='',checking=false,checks=0;
+      channel.on('error',()=>{});
+      channel.on('data',async bytes=>{
+        try{
+          pending+=bytes.toString('utf8');
+          if(checking||Buffer.byteLength(pending)>1024)throw new DomainError('OUTCOME_UNKNOWN','Native capture admission channel exceeded its bound','reconcile');
+          const newline=pending.indexOf('\n');if(newline<0)return;
+          const message=parseJson(pending.slice(0,newline));pending=pending.slice(newline+1);
+          if(pending||++checks>8||canonical(message)!==canonical({planDigest:input.planDigest,index:input.index}))throw new DomainError('OUTCOME_UNKNOWN','Native capture admission request differs from its owned operation','reconcile');
+          checking=true;await authorize();checking=false;channel.write('{"ok":true}\n');
+        }catch(error){boundaryError=error;checking=false;channel.end('{"ok":false}\n');}
+      });
+    }
     const done=(error,value)=>{if(finished)return;finished=true;clearTimeout(timer);error?reject(error):resolve(value);};
     child.once('error',()=>done(new DomainError('CAPABILITY_UNAVAILABLE','Selected native capture adapter could not start')));
     child.once('close',()=>{
       if(expired)return done(new DomainError('OUTCOME_UNKNOWN','Owned capture adapter stopped without a complete observation; retain the exact plan/journal','reconcile'));
-      try{const result=parseJson(output);if(!result.ok)return done(new DomainError(result.error.code,result.error.message,result.error.retry));done(null,result.value);}
+      try{const result=parseJson(output);if(!result.ok)return done(boundaryError??new DomainError(result.error.code,result.error.message,result.error.retry));if(boundaryError)return done(new DomainError('OUTCOME_UNKNOWN','Native capture reported success after refused boundary admission; preserve its exact journal','reconcile'));done(null,result.value);}
       catch{return done(new DomainError('OUTCOME_UNKNOWN','Capture adapter output is unavailable; preserve its exact journal','reconcile'));}
     });
     child.stdin.on('error',()=>{});onSpawn(child);child.stdin.end(canonical(frame));
@@ -50,7 +70,7 @@ export async function planCaptureMaintenance(root,input,domain,backend=nativeCap
   const {policy,custody,policyDigest,custodyDigest}=currentFiles(input.policyFile,input.custodyFile);
   if(!included(policy.scope,input.target)||!included(custody.scope,input.target))fail('FORBIDDEN','Capture target is outside the coordinated policy scope');
   if(!core.captureTargets(input.pairs.map(x=>x.targetId),policy.maximumFiles))fail('LIMIT_EXCEEDED','Select bounded distinct target payloads');
-  const context=await domain('context.get',{contextId:input.target.contextId});await domain('incident.get',{contextId:input.target.contextId,incidentId:input.target.incidentId});
+  const context=await domain('context.get',{contextId:input.target.contextId}),incident=await domain('incident.get',{contextId:input.target.contextId,incidentId:input.target.incidentId});
   const retained=await retainedCapture(root,input.target,domain);if(!retained||retained.head.digest!==input.manifestDigest)fail('REVISION_CONFLICT','Selected capture disposition changed or is unavailable','refresh');
   const manifest=retained.manifest,roots=[join(root,'incidents',input.target.incidentId,'captures')],protectedPaths=[...manifest.payloads.filter(x=>core.captureProtection(x)).map(x=>payloadPath(root,input.target,x.path)),...custody.exclusions.map(x=>payloadPath(root,input.target,x))],items=[],deferred=[];
   if(!core.captureSurvivors(input.pairs.map(x=>x.sourceId),input.pairs.map(x=>x.targetId)))fail('INVALID_ARGUMENT','A retained survivor cannot also be replaced in the same plan');
@@ -72,6 +92,13 @@ export async function planCaptureMaintenance(root,input,domain,backend=nativeCap
     }catch(e){if(e.code==='OUTCOME_UNKNOWN')throw e;reject(e.message);}
   }
   const plan={formatVersion:1,id:input.id,operation:'exact-share',target:input.target,contextRevision:context.revision,manifestDigest:retained.head.digest,policyFile:resolve(input.policyFile),policyDigest,custodyFile:resolve(input.custodyFile),custodyDigest,roots,items,protectedPaths,deferred,retainedRunIds:selectCaptureRuns([manifest]),duplicateAllocatedUpperBound:core.captureSum(items.map(x=>x.before.allocated)),limitations:['Selected incident/frontier only; no claim of complete reverse-reference discovery.','Writer custody is cooperative and confirmed by the operator, not a security boundary.','Preserves paths, bytes and qualified metadata; inode/ctime change.','Allocated upper bounds and observed free-space changes do not measure exclusive APFS extents.','Exact byte sharing only; no raw retirement, orphan pruning or world/state effects.']};
+  if(input.admission==='scoped'){
+    const description=await domain('system.describe',{protocolVersion:'0.1'});
+    if(description.systemId!==input.target.systemId)fail('IDENTITY_CONFLICT','Capture admission host belongs to another system');
+    if(typeof description.principalId!=='string'||!description.principalId)fail('CAPABILITY_UNAVAILABLE','Scoped capture admission requires an authenticated principal observation');
+    plan.admission={kind:'scoped',authorityRevision:authorityEpoch(context),principalId:description.principalId,incidentRevision:incident.revision,incidentDigest:incident.digest,supportDigest:digest(retained.support)};
+    plan.limitations.push('Scoped admission binds the current authority epoch, selected incident/support and private custody; unrelated graph updates may continue.');
+  }
   validateSurface('CaptureMaintenancePlan',plan);return plan;
 }
 
@@ -96,8 +123,17 @@ export async function applyCaptureMaintenance(root,plan,domain,{backend=nativeCa
   const check=async()=>{
     const {policy,custody,policyDigest,custodyDigest}=currentFiles(plan.policyFile,plan.custodyFile);
     if(policyDigest!==plan.policyDigest||custodyDigest!==plan.custodyDigest||!included(policy.scope,plan.target)||!included(custody.scope,plan.target))fail('REVISION_CONFLICT','Capture policy/custody changed since preview','refresh');
-    const context=await domain('context.get',{contextId:plan.target.contextId});if(context.revision!==plan.contextRevision)fail('REVISION_CONFLICT','Capture authority/context changed since preview','refresh');
+    const context=await domain('context.get',{contextId:plan.target.contextId});
     const current=await retainedCapture(root,plan.target,domain);if(!current||current.head.digest!==plan.manifestDigest)fail('REVISION_CONFLICT','Capture disposition changed since preview','refresh');
+    let authority=true,incident=true,support=true,principal=true;
+    if(plan.admission){
+      const selected=await domain('incident.get',{contextId:plan.target.contextId,incidentId:plan.target.incidentId}),description=await domain('system.describe',{protocolVersion:'0.1'});
+      authority=authorityEpoch(context)===plan.admission.authorityRevision;
+      incident=selected.revision===plan.admission.incidentRevision&&selected.digest===plan.admission.incidentDigest;
+      support=digest(current.support)===plan.admission.supportDigest;
+      principal=description.systemId===plan.target.systemId&&description.principalId===plan.admission.principalId;
+    }
+    if(!core.captureAdmission(!!plan.admission,context.revision===plan.contextRevision,authority,incident,support,principal,context.state==='open'))fail('REVISION_CONFLICT','Capture admission basis changed since preview','refresh');
     if(!core.captureCapacity(plan.items.length,policy.maximumFiles,core.captureSum(plan.items.map(x=>x.before.size)),policy.maximumBytes))fail('LIMIT_EXCEEDED','Frozen plan exceeds current operation bounds');
     const expectedProtected=[...current.manifest.payloads.filter(x=>core.captureProtection(x)).map(x=>payloadPath(root,plan.target,x.path)),...custody.exclusions.map(x=>payloadPath(root,plan.target,x))];if(canonical(expectedProtected)!==canonical(plan.protectedPaths))fail('FORBIDDEN','Protected capture frontier differs');
     if(!core.captureTargets(plan.items.map(x=>x.targetId),policy.maximumFiles)||!core.captureSurvivors(plan.items.map(x=>x.sourceId),plan.items.map(x=>x.targetId)))fail('INVALID_ARGUMENT','Select distinct replacements and unchanged survivors');
@@ -113,7 +149,7 @@ export async function applyCaptureMaintenance(root,plan,domain,{backend=nativeCa
   try{
     let completed=0;
     for(let index=0;index<plan.items.length;index++){
-      const policy=await check();await backend('apply-one',{plan,planDigest:identity,index,journalPath,scopeLock:join(dir,'scope.lock'),controllerPid:process.pid,maximumBytes:policy.maximumBytes,reconcile});completed++;
+      const policy=await check();await backend('apply-one',{plan,planDigest:identity,index,journalPath,scopeLock:join(dir,'scope.lock'),controllerPid:process.pid,maximumBytes:policy.maximumBytes,reconcile},{authorize:check});completed++;
     }
     const receipt={formatVersion:1,planDigest:identity,target:plan.target,state:'complete',completedItems:completed,files:plan.items.length,logicalPathsRemoved:0,logicalBytesRemoved:0,observedFreeBytesBefore:before,observedFreeBytesAfter:free(),finishedAt:new Date().toISOString(),limitations:plan.limitations,journalPath};
     validateSurface('CaptureMaintenanceReceipt',receipt);publishPrivate(receiptPath,canonical(receipt)+'\n');return receipt;

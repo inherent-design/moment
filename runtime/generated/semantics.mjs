@@ -3568,6 +3568,14 @@ function $captures_custody(_enabled_0, _confirmed_0, _owner_alive_0, _participan
   return $Bool_and(_enabled_0, $$Bool_and(_confirmed_0, $$Bool_and(_owner_alive_0, $$Bool_and($$Bool_not($$accounting_equal(_participants_0, $$accounting_zero())), $$accounting_equal(_unknown_writers_0, $$accounting_zero())))));
 }
 
+function $captures_authority_change(_method_0) {
+  return $collections_contains({$: "Con", "head": "policy.activate", "tail": {$: "Con", "head": "grant.issue", "tail": {$: "Con", "head": "grant.revoke", "tail": {$: "Con", "head": "context.close", "tail": {$: "Con", "head": "context.limits", "tail": {$: "Nil"}}}}}}, _method_0);
+}
+
+function $captures_admission(_scoped_0, _revision_0, _authority_0, _incident_0, _support_0, _principal_0, _open_0) {
+  return $Bool_and(_open_0, $$Bool_pick(_scoped_0, $$Bool_and(_authority_0, $$Bool_and(_incident_0, $$Bool_and(_support_0, _principal_0))), _revision_0));
+}
+
 function $captures_lock_reclaim(_actual_operation_0, _expected_operation_0, _actual_scope_0, _expected_scope_0, _retired_0) {
   return $Bool_and(_retired_0, $$Bool_and($$Bool_not($$String_eq(_expected_operation_0, "")), $$Bool_and($$String_eq(_actual_operation_0, _expected_operation_0), $$String_eq(_actual_scope_0, _expected_scope_0))));
 }
@@ -3592,6 +3600,14 @@ function $captures_sum_fold($0, $1) {
 
 function $captures_sum(_values_0) {
   return $captures_sum_fold(_values_0, {$: "BudgetFinite", "count": $$accounting_zero()});
+}
+
+function $captures_retention_admission(_guarantee_0, _policy_0, _dependencies_0, _evidence_0, _coverage_0, _released_0, _aware_0, _recovery_0, _loss_0) {
+  return $Bool_pick(_policy_0, $$Bool_pick(_dependencies_0, $$Bool_pick(_evidence_0, $$Bool_pick($$Bool_and(_coverage_0, $$Bool_and(_released_0, _aware_0)), $$Bool_pick($$String_eq(_guarantee_0, "exact"), $$Bool_pick(_recovery_0, {$: "CaptureRetentionCandidateExact"}, {$: "CaptureRetentionDeferRecovery"}), $$Bool_pick(_loss_0, $$Bool_pick($$String_eq(_guarantee_0, "rebuild"), {$: "CaptureRetentionCandidateRebuild"}, {$: "CaptureRetentionCandidateMeaning"}), {$: "CaptureRetentionDeferLoss"})), {$: "CaptureRetentionDeferConsumers"}), {$: "CaptureRetentionDeferEvidence"}), {$: "CaptureRetentionDeferDependencies"}), {$: "CaptureRetentionDeferPolicy"});
+}
+
+function $captures_retention(_guarantee_0, _protected_0, _active_0, _policy_0, _dependencies_0, _evidence_0, _coverage_0, _released_0, _aware_0, _recovery_0, _loss_0) {
+  return $Bool_pick(_protected_0, {$: "CaptureRetentionKeepProtected"}, $$Bool_pick(_active_0, {$: "CaptureRetentionKeepActive"}, $$Bool_pick($$String_eq(_guarantee_0, "original"), {$: "CaptureRetentionKeepOriginal"}, $$Bool_pick($$collections_contains({$: "Con", "head": "exact", "tail": {$: "Con", "head": "rebuild", "tail": {$: "Con", "head": "meaning", "tail": {$: "Nil"}}}}, _guarantee_0), $$captures_retention_admission(_guarantee_0, _policy_0, _dependencies_0, _evidence_0, _coverage_0, _released_0, _aware_0, _recovery_0, _loss_0), {$: "CaptureRetentionDeferUnsupported"}))));
 }
 
 function $storage_format(_component_0, _version_0) {
@@ -5231,6 +5247,18 @@ function $capture_protection(_kind_0, _pins_0) {
   return $captures_protection(_kind_0, _pins_0);
 }
 
+function $capture_retention(_guarantee_0, _protected_0, _active_0, _policy_0, _dependencies_0, _evidence_0, _coverage_0, _released_0, _aware_0, _recovery_0, _loss_0) {
+  return $captures_retention(_guarantee_0, _protected_0, _active_0, _policy_0, _dependencies_0, _evidence_0, _coverage_0, _released_0, _aware_0, _recovery_0, _loss_0);
+}
+
+function $capture_authority_change(_method_0) {
+  return $captures_authority_change(_method_0);
+}
+
+function $capture_admission(_scoped_0, _revision_0, _authority_0, _incident_0, _support_0, _principal_0, _open_0) {
+  return $captures_admission(_scoped_0, _revision_0, _authority_0, _incident_0, _support_0, _principal_0, _open_0);
+}
+
 function $storage_initialization_1(_absent_0, _present_0, _version_0, _component_0, _stage_0, _actual_system_0, _expected_system_0, _actual_plan_0, _expected_plan_0) {
   return $storage_initialization(_absent_0, _present_0, _version_0, _component_0, _stage_0, _actual_system_0, _expected_system_0, _actual_plan_0, _expected_plan_0);
 }
@@ -5636,6 +5664,7 @@ const $$captures_distinct_fold = $captures_distinct_fold;
 const $$captures_active = $captures_active;
 const $$captures_active_fold = $captures_active_fold;
 const $$captures_dependency_advance = $captures_dependency_advance;
+const $$captures_retention_admission = $captures_retention_admission;
 const $$storage_version_one = $storage_version_one;
 const $$truth_all = $truth_all;
 const $$truth_any = $truth_any;
@@ -6027,9 +6056,13 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "captures:manifest_header": run_lib((a0,a1) => run_loop($captures_manifest_header(a0,a1)), 2),
   "captures:declaration": run_lib((a0,a1,a2,a3,a4) => run_loop($captures_declaration(str_in(a0),a1,a2,a3,a4)), 5),
   "captures:custody": run_lib((a0,a1,a2,a3,a4) => run_loop($captures_custody(a0,a1,a2,a3,a4)), 5),
+  "captures:authority_change": run_lib((a0) => run_loop($captures_authority_change(str_in(a0))), 1),
+  "captures:admission": run_lib((a0,a1,a2,a3,a4,a5,a6) => run_loop($captures_admission(a0,a1,a2,a3,a4,a5,a6)), 7),
   "captures:lock_reclaim": run_lib((a0,a1,a2,a3,a4) => run_loop($captures_lock_reclaim(str_in(a0),str_in(a1),str_in(a2),str_in(a3),a4)), 5),
   "captures:sum_fold": run_lib((a0,a1) => run_loop($captures_sum_fold(a0,a1)), 2),
   "captures:sum": run_lib((a0) => run_loop($captures_sum(a0)), 1),
+  "captures:retention_admission": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8) => run_loop($captures_retention_admission(str_in(a0),a1,a2,a3,a4,a5,a6,a7,a8)), 9),
+  "captures:retention": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10) => run_loop($captures_retention(str_in(a0),a1,a2,a3,a4,a5,a6,a7,a8,a9,a10)), 11),
   "storage:format": run_lib((a0,a1) => run_loop($storage_format(str_in(a0),a1)), 2),
   "storage:version_one": run_lib((a0) => run_loop($storage_version_one(a0)), 1),
   "storage:ready": run_lib((a0,a1,a2) => run_loop($storage_ready(a0,a1,str_in(a2))), 3),
@@ -6335,5 +6368,8 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "capture_sum": run_lib((a0) => run_loop($capture_sum(a0)), 1),
   "storage_enrollment": run_lib((a0,a1,a2,a3,a4) => run_loop($storage_enrollment_1(str_in(a0),str_in(a1),str_in(a2),str_in(a3),a4)), 5),
   "capture_protection": run_lib((a0,a1) => run_loop($capture_protection(str_in(a0),a1)), 2),
+  "capture_retention": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10) => run_loop($capture_retention(str_in(a0),a1,a2,a3,a4,a5,a6,a7,a8,a9,a10)), 11),
+  "capture_authority_change": run_lib((a0) => run_loop($capture_authority_change(str_in(a0))), 1),
+  "capture_admission": run_lib((a0,a1,a2,a3,a4,a5,a6) => run_loop($capture_admission(a0,a1,a2,a3,a4,a5,a6)), 7),
   "storage_initialization": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8) => run_loop($storage_initialization_1(a0,a1,a2,str_in(a3),str_in(a4),str_in(a5),str_in(a6),str_in(a7),str_in(a8))), 9),
 };

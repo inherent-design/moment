@@ -2,6 +2,21 @@ import type {Id,Revision,Digest,Instant,Ref,Evidence,Json} from './index.js';
 
 /** Legacy capture custody; a manifest is evidence and never grants host authority. */
 export interface CaptureTarget { systemId:Id; contextId:Id; incidentId:Id; }
+/** The preservation obligation is separate from current physical availability. */
+export type CapturePreservationKind = 'original'|'exact'|'rebuild'|'meaning';
+/** Qualified boundary observations; neither an assessment nor a permit to mutate. */
+export interface CaptureRetentionFacts {
+  guarantee:CapturePreservationKind;
+  protected:boolean; active:boolean; policy:boolean;
+  dependencies:boolean; evidence:boolean;
+  coverage:boolean; released:boolean; aware:boolean;
+  recovery:boolean; loss:boolean;
+}
+export type CaptureRetentionDecision =
+  | 'CaptureRetentionKeepProtected'|'CaptureRetentionKeepActive'|'CaptureRetentionKeepOriginal'
+  | 'CaptureRetentionDeferUnsupported'|'CaptureRetentionDeferPolicy'|'CaptureRetentionDeferDependencies'
+  | 'CaptureRetentionDeferEvidence'|'CaptureRetentionDeferConsumers'|'CaptureRetentionDeferRecovery'|'CaptureRetentionDeferLoss'
+  | 'CaptureRetentionCandidateExact'|'CaptureRetentionCandidateRebuild'|'CaptureRetentionCandidateMeaning';
 export type CaptureAvailability =
   | {kind:'present'}
   | {kind:'exact-shared'; operationDigest:Digest}
@@ -40,16 +55,42 @@ export interface CaptureMaintenancePolicy {
   formatVersion:1; id:Id; revision:Revision; enabled:boolean;
   scope:CaptureTarget[]; kinds:('binary'|'archive'|'cache')[]; maximumFiles:number; maximumBytes:number;
   authority:Evidence;
+  /** Optional operator-authored preservation rules, bound to one exact disposition. */
+  retention?:CaptureRetentionRule[];
+}
+export interface CaptureRetentionRule {
+  target:CaptureTarget; manifestDigest:Digest;
+  payloads:{id:string; guarantee:CapturePreservationKind; lossAcknowledged:boolean; limitations:string[]; evidence:Evidence}[];
+  /** Unlisted claims continue to require their original payload support. */
+  claims:{id:string; support:'original'|'historical'; limitations:string[]; evidence:Evidence}[];
 }
 export interface CaptureCustody {
   formatVersion:1; id:Id; revision:Revision; policyDigest:Digest; scope:CaptureTarget[];
   ownerPid:number; participants:string[]; confirmed:boolean; unknownWriters:string[];
   exclusions:string[]; evidence:Evidence;
+  /** Cooperative reader frontier; this declaration is not OS isolation. */
+  consumers?:{complete:boolean; readers:{id:string; payloadIds:string[]; representation:'raw'|'disposition'; released:boolean; evidence:Evidence}[]};
+}
+export interface CaptureRetentionReviewInput {
+  target:CaptureTarget; manifestDigest:Digest; policyFile:string; custodyFile:string;
+  payloadIds?:string[]; maximumBytes?:number;
+}
+export interface CaptureRetentionReview {
+  target:CaptureTarget; contextRevision:Revision; generation:Revision; manifestDigest:Digest;
+  policyDigest:Digest; custodyDigest:Digest;
+  basis:{ref:Ref; digest:Digest}[];
+  items:{id:string; path:string; bytes:number; guarantee:CapturePreservationKind; decision:CaptureRetentionDecision; dependencies:string[]; requiredBy:string[]; limitations:string[]}[];
+  omittedPayloadIds:string[]; omittedFields:string[]; limitations:string[];
 }
 export interface CaptureMaintenanceRequest {
   formatVersion:1; id:Id; policyFile:string; custodyFile:string;
   target:CaptureTarget; manifestDigest:Digest;
   pairs:{sourceId:string; targetId:string}[];
+  admission?:'scoped';
+}
+export interface CaptureAdmission {
+  kind:'scoped'; authorityRevision:Revision; principalId:Id;
+  incidentRevision:Revision; incidentDigest:Digest; supportDigest:Digest;
 }
 export interface CaptureFileIdentity {
   dev:string; ino:string; size:number; sha256:string; mode:number; uid:number; gid:number; flags:number;
@@ -57,6 +98,7 @@ export interface CaptureFileIdentity {
 }
 export interface CaptureMaintenancePlan {
   formatVersion:1; id:Id; operation:'exact-share'; target:CaptureTarget; contextRevision:Revision;
+  admission?:CaptureAdmission;
   manifestDigest:Digest; policyFile:string; policyDigest:Digest; custodyFile:string; custodyDigest:Digest;
   roots:string[]; items:{source:string; target:string; sourceId:string; targetId:string; source_before:CaptureFileIdentity; before:CaptureFileIdentity}[];
   protectedPaths:string[]; deferred:{id:string; reason:string}[]; retainedRunIds:string[];

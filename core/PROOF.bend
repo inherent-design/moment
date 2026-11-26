@@ -989,3 +989,54 @@ def Laws.storage_initialization_requires_its_own_plan():
 
 def Laws.storage_initialization_waits_for_verified_conversion():
   {==}
+
+def Laws.capture_retention_protected_is_kept(guarantee, policy):
+  {==}
+
+def Laws.capture_retention_active_is_kept(guarantee, policy):
+  {==}
+
+def Laws.capture_retention_original_is_kept(policy, coverage):
+  {==}
+
+def Laws.capture_retention_unknown_mode_is_deferred():
+  {==}
+
+def Laws.capture_retention_requires_policy():
+  {==}
+
+def Laws.capture_retention_incomplete_consumers_are_deferred():
+  {==}
+
+def Laws.capture_retention_exact_requires_recovery():
+  {==}
+
+def Laws.capture_retention_meaning_requires_loss_acknowledgment():
+  {==}
+
+def Laws.capture_retention_exact_candidate_is_useful():
+  {==}
+
+def Laws.capture_retention_rebuild_candidate_is_useful():
+  {==}
+
+def Laws.capture_retention_meaning_candidate_is_useful():
+  {==}
+
+def Laws.capture_scoped_admission_allows_unrelated_revision():
+  {==}
+
+def Laws.capture_scoped_admission_refuses_revocation(revision):
+  {==}
+
+def Laws.capture_legacy_admission_keeps_revision_fence():
+  {==}
+
+def Laws.capture_closed_admission_refuses(scoped):
+  {==}
+
+def Laws.capture_policy_activation_advances_authority():
+  {==}
+
+def Laws.capture_unrelated_graph_preserves_authority():
+  {==}

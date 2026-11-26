@@ -4,6 +4,8 @@
 
 ## Requests and results
 
+An epoch-aware host includes `authorityRevision` in `context.get`. It advances on admitted policy activation, grant changes, context closure, and resource-ceiling changes, independently of unrelated graph/incident revisions. An explicit zero is the host's initial observed epoch; an absent field means that capability is unavailable. Scoped capture plans require the field and still revalidate current access, selected incident/support, and private custody. This observation does not relax ordinary mutation `expectedRevision` checks.
+
 `MomentClient.call(method, input)` resolves to `Result<Output<typeof method>>`. On the wire, successful JSON-RPC calls return that `Result` as `result`, including domain failures with `ok: false`. JSON-RPC parse, invalid-request, unknown-method, and invalid-params failures use standard JSON-RPC error responses. Every request requires a string ID of 1 to 128 UTF-8 bytes; batches and notifications are unsupported in `0.1`. The client maps disconnected or indeterminate writes to `OUTCOME_UNKNOWN` and retains the exact request for reconciliation.
 
 Use newline-delimited UTF-8 JSON frames, with a maximum of 1 MiB per frame before parsing. Duplicate object keys, non-finite numbers, unknown fields at declared boundary objects, and invalid UTF-8 are invalid input. `Json` payloads may carry additional data only within their registered schema. A parser that cannot reject duplicate keys is not sufficient for the admitted runtime boundary. Connections authenticate the operating-system peer or an explicitly configured principal credential; possession of a caller-supplied `principalId` is never authentication.
