@@ -1253,6 +1253,9 @@ def capture_observation(+kind: String, present: Bool, archive: Bool) -> String:
 def capture_excluded(container: Bool, under: Bool, contains: Bool) -> Bool:
   Caps.excluded(container, under, contains)
 
+def capture_assessment(enabled: Bool, changed: Bool, budget: Bool) -> Bool:
+  Caps.assessment(enabled, changed, budget)
+
 
 def capture_candidate(source: Caps.Payload, target: Caps.Payload, +allowed: +List<String>, used: Budget.Amount, maximum: Budget.Count) -> Caps.Candidate:
   Caps.candidate(source, target, allowed, used, maximum)

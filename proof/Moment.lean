@@ -1664,6 +1664,11 @@ def capObservation (kind : String) (present archive : Bool) : String :=
   else if (kind == "packed" || kind == "referenced") && archive then "materialization-required" else "absent"
 def capExcluded (container under contains : Bool) : Bool :=
   if under then true else !container && contains
+def capAssessment (enabled changed budget : Bool) : Bool := enabled && changed && budget
+theorem cap_assessment_unchanged_holds_rest (budget : Bool) : capAssessment true false budget = false := by cases budget <;> decide
+theorem cap_assessment_budget_required (changed : Bool) : capAssessment true changed false = false := by cases changed <;> decide
+#print axioms cap_assessment_unchanged_holds_rest
+#print axioms cap_assessment_budget_required
 def capDeclaration (kind : String) (restoration evidence disposition : Nat) (samePath : Bool) : Bool :=
   if kind == "packed" then restoration > 0 && evidence > 0 && !samePath else if kind == "intentionally-retired" then disposition > 0 else if kind == "referenced" then evidence > 0 && !samePath else true
 
@@ -3103,6 +3108,10 @@ def captureAdmissionCases : IO Unit := do
     for under in [false,true] do
       for contains in [false,true] do
         IO.println s!"case|capExcluded|{container}|{under}|{contains}|{Moment.capExcluded container under contains}"
+  for enabled in [false,true] do
+    for changed in [false,true] do
+      for budget in [false,true] do
+        IO.println s!"case|capAssessment|{enabled}|{changed}|{budget}|{Moment.capAssessment enabled changed budget}"
   for kind in ["present","exact-shared","packed","rebuild-only","intentionally-retired","referenced"] do
     for present in [false,true] do
       for archive in [false,true] do

@@ -2,6 +2,10 @@ import Base
 import ./accounting.bend as Budget
 import ./collections.bend as Text
 
+# Assessment is read-only. Unchanged holds and exhausted budgets rest.
+def assessment(enabled: Bool, changed: Bool, budget: Bool) -> Bool:
+  Bool.and(enabled, Bool.and(changed, budget))
+
 # Domain policy. Native path codecs supply normalized components; both native
 # controller and physical adapter consume this one component projection.
 def protected_parts() -> +List<String>:

@@ -783,6 +783,16 @@ def Laws.capture_reference_presence_is_explicit():
 def Laws.capture_excluded_child_does_not_pin_container():
   {==}
 
+def Laws.capture_assessment_unchanged_holds_rest(budget):
+  {==}
+
+def Laws.capture_assessment_budget_is_required(changed):
+  match changed:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
 def Laws.capture_excluded_ancestor_protects_member():
   {==}
 

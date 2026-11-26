@@ -633,6 +633,10 @@ export function captureRetentionDependencies(decision,required){
  return captureTag(Core.capture_retention_dependencies({$:decision},required),captureRetentionTags);
 }
 export const captureAuthorityChange=method=>coreBoolean(Core.capture_authority_change(codecText(method)));
+export function captureAssessment(enabled,changed,budget){
+ if([enabled,changed,budget].some(value=>typeof value!=='boolean'))fail('INVALID_ARGUMENT','Capture assessment requires explicit boolean observations');
+ return coreBoolean(Core.capture_assessment(enabled,changed,budget));
+}
 export function captureAdmission(...observations){
  if(observations.length!==7||observations.some(value=>typeof value!=='boolean'))fail('INVALID_ARGUMENT','Capture admission requires seven explicit boundary observations');
  return coreBoolean(Core.capture_admission(...observations));

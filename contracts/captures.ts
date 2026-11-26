@@ -104,6 +104,18 @@ export interface CaptureRetentionReviewInput {
   target:CaptureTarget; manifestDigest:Digest; policyFile:string; custodyFile:string;
   payloadIds?:string[]; maximumBytes?:number;
 }
+/** Local operator opt-in. The daemon assesses only these exact selections. */
+export interface CaptureAssessmentConfiguration {
+  formatVersion:1; enabled:boolean; maximumAssessmentsPerHour:number;
+  selections:{target:CaptureTarget; policyFile:string; custodyFile:string; payloadIds:string[]; maximumBytes:number}[];
+}
+/** Mutable latest observation, not immutable evidence or effect authority. */
+export interface CaptureAssessmentReport {
+  formatVersion:1; target:CaptureTarget; inputDigest:Digest; observedAt:Instant;
+  state:'pending'|'assessed'|'held'|'unavailable'|'budget';
+  review?:CaptureRetentionReview; error?:{code:string; message:string};
+  limitations:string[];
+}
 export interface CaptureRetentionReview {
   target:CaptureTarget; contextRevision:Revision; generation:Revision; manifestDigest:Digest;
   policyDigest:Digest; custodyDigest:Digest;

@@ -65,6 +65,8 @@ Storage tests cover independently decoded pooled values, exact historical identi
 
 Lifecycle checks exercise actual Darwin restoration, classified raw retirement, no-overwrite materialization and additive availability through kernel, CLI and managed readers. Separate cases cover deferred dependents, selected versus unrelated consumers, lost evidence/publication acknowledgments, retained scope ownership, concurrent controller refusal and fresh-authority recovery of an unchanged quarantine. Native interruption tests instrument owned adapter copies; production exposes no fault switch. These are isolated fixtures, not evidence of installed enrollment, a live closed-capture canary or background maintenance.
 
+Capture assessment tests exercise coalesced notifications, current support withdrawal, unchanged holds across restart, persistent hourly budgets, atomic custody-file replacement, and opt-out during both observation and failure. The owned daemon case observes work closure and a recorded consumer release without a payload effect. The corresponding Bend/Lean gate requires enabled, changed inputs and available budget; native observation, filesystem notifications and actual current authority remain explicit obligations. These fixtures establish neither production enrollment nor a real external-reader release.
+
 ## Session-memory candidate
 
 Memory tests separate enrollment, observation, coverage, focus, active retention, assessment and native goal state. They cover source/profile/raw-result reconstruction, rejected-original recovery, old retries, purpose switching, late dormant-set results, current work/guidance access, UTF-8 limits and recoverable omissions. Scripted providers test transport/state boundaries rather than retention quality.

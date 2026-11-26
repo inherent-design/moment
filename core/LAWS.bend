@@ -933,6 +933,14 @@ law capture_reference_presence_is_explicit:
 law capture_excluded_child_does_not_pin_container:
   {Core.capture_excluded(True{}, False{}, True{}) == False{} : Bool}
 
+law capture_assessment_unchanged_holds_rest:
+  for budget: Bool
+  {Core.capture_assessment(True{}, False{}, budget) == False{} : Bool}
+
+law capture_assessment_budget_is_required:
+  for changed: Bool
+  {Core.capture_assessment(True{}, changed, False{}) == False{} : Bool}
+
 law capture_excluded_ancestor_protects_member:
   {Core.capture_excluded(False{}, True{}, False{}) == True{} : Bool}
 

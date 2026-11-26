@@ -58,7 +58,7 @@ Touched repositories need no `.moment` directory, `.git/goals`, marker, hook, or
 
 ## Legacy run payloads
 
-The implemented [capture protocol](captures.md) separates compact historical meaning and evidence from bulky legacy payload representation. Its current-authority reader and owner-local exact-sharing helper preserve explicit disposition, custody and recovery. They are separate from the database migration and component retention below; public generic artifact/orphan-pruning APIs remain proposed.
+The implemented [capture protocol](captures.md) separates compact historical meaning and evidence from bulky legacy payload representation. Its current-authority reader, preservation review and owner-local sharing/retirement/materialization helpers preserve explicit disposition, custody and recovery. The separately opted-in daemon assessment worker retains bounded latest reports and a durable assessment budget under `runtime/capture-assessments/`; `runtime/capture-assessment.json` owns its selected private inputs. Reports are observations, not effect authority. This is separate from database migration and component retention below; public generic artifact/orphan-pruning APIs remain proposed.
 
 ## Runtime persistence and retention
 

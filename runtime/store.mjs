@@ -154,7 +154,7 @@ export class Store {
       const commit = { transitionId: randomUUID(), contextId: context.id, previousRevision: 0, revision: 1, eventIds: [event.id] };
       this.db.prepare('INSERT INTO receipts VALUES (?, ?, ?, ?, ?, ?, ?)').run(principalId, this.systemId, 'context.create', key, requestDigest, canonical(value), canonical(commit));
       this.db.exec('COMMIT');
-      this.notify(context.id,'context.create');
+      this.notify(context.id,'context.create',[event]);
       return { ok: true, value };
     } catch (error) { try { this.db.exec('ROLLBACK'); } catch {} return resultError(error); }
   }
@@ -194,7 +194,7 @@ export class Store {
       const commit = { transitionId: batch.commitId ?? randomUUID(), contextId: m.contextId, previousRevision: m.expectedRevision, revision, eventIds: events.map(event => event.id) };
       this.db.prepare('INSERT INTO receipts VALUES (?, ?, ?, ?, ?, ?, ?)').run(principalId, m.contextId, method, m.idempotencyKey, batch.requestDigest, canonical(batch.response), canonical(commit));
       this.db.exec('COMMIT');
-      this.notify(m.contextId,method);
+      this.notify(m.contextId,method,events);
       return { ok: true, value: commit };
     } catch (error) { try { this.db.exec('ROLLBACK'); } catch {} return resultError(error); }
   }
@@ -209,8 +209,8 @@ export class Store {
   sequence(contextId,activityOnly=false) {
     return this.db.prepare("SELECT COALESCE(MAX(sequence),0) AS sequence FROM events WHERE context_id=?"+(activityOnly?" AND json_extract(value,'$.type') NOT LIKE 'runtime.schedule.%' AND json_extract(value,'$.type') NOT LIKE 'runtime.provider.%'":'')).get(contextId).sequence;
   }
-  notify(contextId,method) {
-    try { this.notifications.emit('commit',{ contextId,method }); }
+  notify(contextId,method,events=[]) {
+    try { this.notifications.emit('commit',{ contextId,method,subjectRefs:events.flatMap(event=>event.subjectRefs) }); }
     catch { process.stderr.write('Moment commit notification failed; durable events remain available.\n'); }
   }
   outbox(contextId) {

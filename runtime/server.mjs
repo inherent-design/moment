@@ -22,6 +22,7 @@ import {NativeLabor} from './native-labor.mjs';
 import {publishEnrollment} from './memory-enrollment.mjs';
 import {assertMigrationReady} from './migration-state.mjs';
 import { DomainError, resultError } from './json.mjs';
+import {CaptureAssessmentRuntime} from './capture-assessment.mjs';
 
 export function credentials(root) {
   const filename=join(root,'runtime','owner.json');
@@ -48,7 +49,7 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
   assertMigrationReady(root);
   const socketPath=runtimeSocket(root),auth=credentials(root),directory=join(root,'runtime');
   const store=new Store(join(directory,'store.sqlite'),systemId);
-  let claim,memory,memoryWorker,guidanceWorker,nativeLabor,enrollmentIssue;
+  let claim,memory,memoryWorker,guidanceWorker,nativeLabor,enrollmentIssue,captureAssessment;
   try {
     claim=store.claimWriter();
     try {
@@ -66,6 +67,9 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
     try{selectedGuidance={...configureGuidance(root),...guidanceOptions};}
     catch{selectedGuidance={fileRoots:[],provider:{unavailableReason:'Guidance component custody is unavailable; other store operations remain usable'}};}
     const kernel=new Kernel(store,{ ownerId:auth.principalId,cursorKey:auth.cursorKey,catalog:catalogIdentity,instanceId:claim.nonce,guidance:selectedGuidance });
+    captureAssessment=new CaptureAssessmentRuntime(root,async(method,input)=>{
+      const result=kernel.call(method,input,auth.principalId);if(!result.ok)throw new DomainError(result.error.code,result.error.message,result.error.retry);return result.value;
+    });
     let selectedMemoryProvider=memoryProvider??configuredMemoryProvider(root);
     try {memory=new SessionMemory(join(directory,'session-memory.sqlite'),systemId,{...configuredMemoryLimits(root),...memoryLimits},{bindings:createMemoryBindings({root,kernel,principalId:auth.principalId})});}
     catch {
@@ -103,7 +107,7 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
       pumping=false;if (failed) { maintenanceFailure();return; }armMaintenance();queuePump();
     };
     const verifier=new VerifierRuntime(kernel,root,{ onChange:queuePump });
-    const onCommit=({contextId,method})=>{ if (!method.startsWith('$runtime.schedule.') && !method.startsWith('$runtime.provider.')) queuePump(contextId); };
+    const onCommit=event=>{const {contextId,method}=event;captureAssessment.committed(event);if (!method.startsWith('$runtime.schedule.') && !method.startsWith('$runtime.provider.')) queuePump(contextId);};
     store.notifications.on('commit',onCommit);
     const maintenanceFailure=()=>{
       clearTimeout(maintenanceTimer);
@@ -221,11 +225,12 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
     closeService=async()=>{
       if (closed) return;closed=true;clearTimeout(maintenanceTimer);clearImmediate(pumpHandle);store.notifications.off('commit',onCommit);
       for (const socket of sockets) socket.destroy();
-      nativeLabor.close();await verifier.close();await guidanceWorker.close();await memoryWorker.close();memory.close();
+      nativeLabor.close();await captureAssessment.close();await verifier.close();await guidanceWorker.close();await memoryWorker.close();memory.close();
       await new Promise(resolve=>server.close(resolve));store.releaseWriter(claim);store.close();
     };
     return { socketPath,close:closeService };
   } catch(error) {
+    if(captureAssessment)await captureAssessment.close();
     nativeLabor?.close();if(guidanceWorker)await guidanceWorker.close();if(memoryWorker) await memoryWorker.close();if(memory) memory.close();
     if (claim) store.releaseWriter(claim);
     store.close();

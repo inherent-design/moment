@@ -3271,6 +3271,10 @@ function $memory_retention_classify(_kind_0) {
   return $Bool_pick($$memory_retention_known_kind(_kind_0), {$: "RetentionValueClass", "category": $$memory_retention_category(_kind_0)}, {$: "RetentionValueUnknown"});
 }
 
+function $captures_assessment(_enabled_0, _changed_0, _budget_0) {
+  return $Bool_and(_enabled_0, $$Bool_and(_changed_0, _budget_0));
+}
+
 function $captures_protected_parts() {
   return {$: "Con", "head": "state", "tail": {$: "Con", "head": "recipient-state", "tail": {$: "Con", "head": "recovery", "tail": {$: "Con", "head": "runtime", "tail": {$: "Con", "head": "retention", "tail": {$: "Con", "head": "storage-minimization", "tail": {$: "Con", "head": "world", "tail": {$: "Con", "head": "worlds", "tail": {$: "Con", "head": "saves", "tail": {$: "Con", "head": "backups", "tail": {$: "Con", "head": "lods", "tail": {$: "Nil"}}}}}}}}}}}};
 }
@@ -5201,6 +5205,10 @@ function $capture_excluded(_container_0, _under_0, _contains_0) {
   return $captures_excluded(_container_0, _under_0, _contains_0);
 }
 
+function $capture_assessment(_enabled_0, _changed_0, _budget_0) {
+  return $captures_assessment(_enabled_0, _changed_0, _budget_0);
+}
+
 function $capture_candidate(_source_0, _target_0, _allowed_0, _used_0, _maximum_0) {
   return $captures_candidate(_source_0, _target_0, _allowed_0, _used_0, _maximum_0);
 }
@@ -6131,6 +6139,7 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "memory-retention:known_basis": run_lib((a0) => run_loop($memory_retention_known_basis(str_in(a0))), 1),
   "memory-retention:availability": run_lib((a0,a1,a2,a3,a4) => run_loop($memory_retention_availability(a0,str_in(a1),a2,str_in(a3),str_in(a4))), 5),
   "memory-retention:classify": run_lib((a0) => run_loop($memory_retention_classify(str_in(a0))), 1),
+  "captures:assessment": run_lib((a0,a1,a2) => run_loop($captures_assessment(a0,a1,a2)), 3),
   "captures:protected_parts": run_lib(() => run_loop($captures_protected_parts()), 0),
   "captures:protected_kind": run_lib((a0) => run_loop($captures_protected_kind(str_in(a0))), 1),
   "captures:protection": run_lib((a0,a1) => run_loop($captures_protection(str_in(a0),a1)), 2),
@@ -6449,6 +6458,7 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "capture_protected_availability": run_lib((a0,a1) => run_loop($capture_protected_availability(str_in(a0),str_in(a1))), 2),
   "capture_observation": run_lib((a0,a1,a2) => str_out(run_loop($capture_observation(str_in(a0),a1,a2))), 3),
   "capture_excluded": run_lib((a0,a1,a2) => run_loop($capture_excluded(a0,a1,a2)), 3),
+  "capture_assessment": run_lib((a0,a1,a2) => run_loop($capture_assessment(a0,a1,a2)), 3),
   "capture_candidate": run_lib((a0,a1,a2,a3,a4) => run_loop($capture_candidate(a0,a1,a2,a3,a4)), 5),
   "capture_observed_pair": run_lib((a0,a1,a2,a3) => run_loop($capture_observed_pair(a0,a1,a2,a3)), 4),
   "capture_targets": run_lib((a0,a1,a2) => run_loop($capture_targets(a0,a1,a2)), 3),
