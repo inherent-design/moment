@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import net from 'node:net';
+import {renameSync,chmodSync} from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { createService } from '../runtime/service.mjs';
 import { createClient } from '../runtime/client.mjs';
@@ -58,6 +60,47 @@ test('simultaneous clients converge on one authenticated instance and exact owne
   await retired(f.service);
   assert.equal(statSync(join(f.root,'runtime/service.log')).mode&0o077,0);
   assert.ok(statSync(join(f.root,'runtime/service.log')).size<=65536);
+});
+
+test('concurrent readiness tolerates a delayed authenticated live owner without probe amplification or replacement',async t=>{
+  const f=fixture(t),ready=await f.service.ensure();assert.equal(ready.ok,true);
+  const socket=join(f.root,'runtime/moment.sock'),backend=join(f.root,'runtime/delayed.sock');
+  renameSync(socket,backend);
+  const connections=new Set(),timers=new Set();let probes=0;
+  const proxy=net.createServer(front=>{
+    const back=net.createConnection(backend);connections.add(front);connections.add(back);probes++;
+    front.pipe(back);back.on('data',bytes=>{
+      const timer=setTimeout(()=>{timers.delete(timer);if(!front.destroyed)front.write(bytes);},750);timers.add(timer);
+    });
+    front.on('error',()=>{});back.on('error',()=>{});
+    front.on('close',()=>{connections.delete(front);back.destroy();});
+    back.on('close',()=>connections.delete(back));
+  });
+  await new Promise((resolve,reject)=>{proxy.once('error',reject);proxy.listen(socket,resolve);});
+  chmodSync(socket,0o600);
+  try {
+    const service=createService({root:f.root,startupMillis:2000,onSpawn:()=>assert.fail('A live owner must not be replaced')});
+    const started=performance.now(),results=await Promise.all(Array.from({length:4},()=>service.ensure()));
+    for(const result of results){assert.equal(result.ok,true,JSON.stringify(result));assert.equal(result.value.instanceId,ready.value.instanceId);}
+    assert.ok(performance.now()-started<4000,'Readiness has a finite measured bound');
+    assert.equal(probes,1,'Concurrent callers share only the pending authenticated readiness operation');
+    assert.equal(f.children.length,1);
+    assert.equal((await service.ensure()).ok,true);
+    assert.equal(probes,2,'A completed authenticated result is never cached');
+    const credential=join(f.root,'runtime/owner.json'),original=readFileSync(credential);
+    const pending=service.ensure();await wait(100);
+    writeFileSync(credential,JSON.stringify({...JSON.parse(original),token:'0'.repeat(64)}),{mode:0o600});
+    try {
+      const changed=service.ensure(),results=await Promise.all([pending,changed]);
+      assert.equal(results[0].ok,false,'Credential rotation invalidates the earlier readiness observation');
+      assert.equal(results[1].ok,false,'A different selected credential cannot borrow a pending authenticated success');
+      assert.equal(results[1].error.code,'CAPABILITY_UNAVAILABLE');
+    } finally {writeFileSync(credential,original,{mode:0o600});}
+    assert.equal((await service.ensure()).ok,true,'Restored selected custody is checked by a fresh request');
+  } finally {
+    for(const timer of timers)clearTimeout(timer);for(const connection of connections)connection.destroy();
+    await new Promise(resolve=>proxy.close(resolve));renameSync(backend,socket);
+  }
 });
 
 test('owned abrupt restart retains identity, exact receipts, incidents and credentials',async t=>{

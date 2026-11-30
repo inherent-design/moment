@@ -1,6 +1,6 @@
 import {mkdirSync,lstatSync,readdirSync,openSync,closeSync,readSync,fstatSync,constants,realpathSync,statSync} from 'node:fs';
 import {join,isAbsolute,resolve,sep,parse} from 'node:path';
-import {canonical,digest,bytesDigest,fail,DomainError} from './json.mjs';
+import {canonical,digest,bytesDigest,fail,failReadBudget,DomainError} from './json.mjs';
 import {publishPrivate} from './private-files.mjs';
 import {sealCursor,openCursor} from './cursors.mjs';
 import {select,tokens} from './pointers.mjs';
@@ -217,7 +217,7 @@ export class Guidance {
       const omission={ref:this.k.ref(snapshot.context.id,id),reason:'capture_budget',recovery:'guidance.read with selected captureIds and a larger maximumBytes'};
       omitted.set(id,omission);packet.omitted.push(omission);
     }
-    if(size()>maximumBytes)fail('LIMIT_EXCEEDED','Selected response metadata exceeds its budget; select fewer IDs or raise maximumBytes');
+    if(size()>maximumBytes)failReadBudget('Selected response metadata exceeds its budget; select fewer IDs or raise maximumBytes',{operation:'guidance.read',maximumBytes,requiredBytes:size(),maximumAllowedBytes:262144,recovery:{operation:'guidance.read',contextId:input.contextId,select:'Select the required sourceIds or captureIds separately; use an advertised body range for a large source.'}});
     for(const id of ids.slice(0,32)) {
       const omission=omitted.get(id);if(!omission)continue;
       const stored=this.capture(snapshot,id,access),source=snapshot.controlState.guidanceSources[stored.value.source.id];

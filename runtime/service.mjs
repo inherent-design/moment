@@ -9,6 +9,7 @@ import { catalogIdentity } from './bindings.mjs';
 import { Store, startupStatus } from './store.mjs';
 import {storageVersion} from './snapshot-values.mjs';
 import {assertMigrationReady} from './migration-state.mjs';
+import {readCredential} from './credentials.mjs';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const optionalStat = path => { try { return lstatSync(path); } catch (error) { if (error.code==='ENOENT') return;throw error; } };
@@ -48,10 +49,10 @@ const minimumEnvironment = root => Object.fromEntries(Object.entries({ PATH:proc
 export function createService({ root, credentialFile=process.env.MOMENT_CREDENTIAL_FILE, startupMillis=10000, expectedCatalog=catalogIdentity, onSpawn=()=>{} }={}) {
   if (!Number.isInteger(startupMillis) || startupMillis<100 || startupMillis>120000) throw new Error('Startup deadline must be 100–120000 ms');
   const homeOptions=root===undefined?{}:{override:root};
-  let observedStartup;
-  async function inspect() {
+  const pendingReadiness=new Map();
+  async function inspectWithin(timeoutMillis,selection=homeOptions) {
     let home;
-    try { home=inspectHome(homeOptions); }
+    try { home=inspectHome(selection); }
     catch { return {state:'incompatible',reason:'Moment home is invalid; inspect the selected registry without resetting it',home:root??''}; }
     const health=(state,reason,extra={})=>({state,reason,home:home.root,...extra});
     try {runtimeSocket(home.root);} catch(error) {return health('incompatible',error.message);}
@@ -61,16 +62,19 @@ export function createService({ root, credentialFile=process.env.MOMENT_CREDENTI
       if(optionalStat(join(home.root,'runtime/store.sqlite'))?.size>0 && !optionalStat(join(home.root,'runtime/owner.json'))) return health('unavailable','Original owner credential is missing for retained state; restore its custody without resetting identity');
       const socket=optionalStat(join(home.root,'runtime/moment.sock'));
       if (socket && (!socket.isSocket() || socket.uid!==process.getuid() || socket.mode&0o077)) return health('incompatible','Socket path is not a private owned socket; inspect it explicitly');
-      const claim=claimAt(home.root);observedStartup=claim?.startup;
+      const claim=claimAt(home.root);
       if (socket) {
         try {
-          const reply=await request(home.root,'system.describe',{protocolVersion:'0.1'},{credentialFile,timeoutMillis:500});
+          const selectedFile=credentialFile??join(home.root,'runtime/owner.json'),credential=readCredential(selectedFile);
+          const reply=await request(home.root,'system.describe',{protocolVersion:'0.1'},{token:credential.token,timeoutMillis});
           const value=reply.result?.ok?reply.result.value:undefined;
-          if (!value || value.protocolVersion!=='0.1' || value.systemId!==home.registry.systemId || !value.instanceId || value.catalog?.digest!==expectedCatalog.digest || !claim?.live || claim.nonce!==value.instanceId) return health('incompatible','Service identity, protocol or catalog differs; inspect it with the raw operator interface',{...(value?.instanceId?{instanceId:value.instanceId}:{}),...(value?.catalog?{catalog:value.catalog}:{})});
+          if(readCredential(selectedFile).token!==credential.token)return health('unavailable','Selected credential changed during readiness; inspect using its current identity');
+          const currentClaim=claimAt(home.root);
+          if (!value || value.protocolVersion!=='0.1' || value.systemId!==home.registry.systemId || !value.instanceId || value.catalog?.digest!==expectedCatalog.digest || !currentClaim?.live || currentClaim.nonce!==value.instanceId) return health('incompatible','Service identity, protocol or catalog differs; inspect it with the raw operator interface',{...(value?.instanceId?{instanceId:value.instanceId}:{}),...(value?.catalog?{catalog:value.catalog}:{})});
           return health('ready','Authenticated service is ready',{instanceId:value.instanceId,catalog:value.catalog});
         } catch(error) {
           if (!['OUTCOME_UNKNOWN','ENOENT'].includes(error.code)) return health('unavailable','Selected credentials are unavailable; repair that credential without falling back to the owner');
-          if (claim?.live) return health('starting','A live owner holds the store; wait for authenticated readiness');
+          if (claim?.live) return health('unavailable','A live owner did not answer authenticated readiness within the read deadline; preserve its custody and inspect service status');
           // A refused stale socket is safe for serve() to recheck. A live socket
           // without a claim cannot be adopted based on failed authentication.
           const { default:net }=await import('node:net');
@@ -87,7 +91,8 @@ export function createService({ root, credentialFile=process.env.MOMENT_CREDENTI
       return health('incompatible',`Cannot establish database ownership or compatibility (${error.code??'invalid state'}); preserve state and inspect it`);
     }
   }
-  async function ensure() {
+  const inspect=()=>inspectWithin(Math.min(startupMillis,2500));
+  async function ensureOnce(selection=homeOptions) {
     let releaseStartup,startedChild;
     const until=performance.now()+startupMillis;
     // Qualify an explicitly selected delegate before provisioning anything.
@@ -95,12 +100,13 @@ export function createService({ root, credentialFile=process.env.MOMENT_CREDENTI
       try { const {readCredential}=await import('./credentials.mjs');readCredential(credentialFile); }
       catch { return {ok:false,error:{code:'UNAUTHENTICATED',message:'Selected credential is unavailable; no owner fallback',retry:'never',details:null}}; }
     }
-    let state=await inspect();
+    let state;
+    const inspectRemaining=()=>inspectWithin(Math.max(1,Math.ceil(until-performance.now())),selection);
     const attemptStart=async()=>{
       try {
-        const home=openHome(homeOptions);credentials(home.root);
+        const home=openHome(selection);credentials(home.root);
         // Recheck after provisioning: a concurrent starter may already own it.
-        state=await inspect();
+        state=await inspectRemaining();
         if(state.state==='stopped' && (releaseStartup=startClaim(home.root,home.registry.systemId))) {
           const logPath=join(home.root,'runtime/service.log');
           const logStat=optionalStat(logPath);
@@ -123,11 +129,11 @@ export function createService({ root, credentialFile=process.env.MOMENT_CREDENTI
       }
     };
     do {
-      state=await inspect();
+      state=await inspectRemaining();
       if(state.state==='ready') {
         // A claimed launch resolves before another managed launcher is admitted.
         if(releaseStartup && startedChild?.exitCode===null && startedChild?.signalCode===null && claimAt(state.home)?.pid!==startedChild.pid) {await delay(20);continue;}
-        try {releaseStartup?.();if(observedStartup) {const home=inspectHome(homeOptions);withStore(state.home,home.registry.systemId,store=>store.retireManagedStartup(state.instanceId));}} catch(error) {
+        try {releaseStartup?.();if(claimAt(state.home)?.startup) {const home=inspectHome({override:state.home});withStore(state.home,home.registry.systemId,store=>store.retireManagedStartup(state.instanceId));}} catch(error) {
           if([5,6].includes(error.errcode&255) && performance.now()<until) {await delay(20);continue;}
           return {ok:false,error:{code:'CAPABILITY_UNAVAILABLE',message:'Service is ready but startup custody needs inspection',retry:'reconcile',details:state}};
         }
@@ -138,6 +144,23 @@ export function createService({ root, credentialFile=process.env.MOMENT_CREDENTI
       await delay(Math.min(50,Math.max(1,until-performance.now())));
     } while(performance.now()<until);
     return {ok:false,error:{code:state.state==='incompatible'?'UNSUPPORTED_VERSION':'CAPABILITY_UNAVAILABLE',message:state.reason+(state.state==='starting'||state.state==='stopped'?'; readiness deadline expired without proof of retirement':''),retry:'reconcile',details:state}};
+  }
+  async function ensure() {
+    // Share only a pending operation with the same selected home and credential.
+    // Every later operation probes again; domain calls still authorize at use.
+    let selection,selectedHome=homeOptions;
+    try {
+      const home=inspectHome(homeOptions);let token;
+      selectedHome={override:home.root};
+      try{token=readCredential(credentialFile??join(home.root,'runtime/owner.json')).token;}
+      catch(error){if(credentialFile!==undefined)throw error;token=null;}
+      selection=JSON.stringify([home.root,home.registry?.systemId??null,token,expectedCatalog.digest]);
+    }catch{/* Preserve original admission errors in ensureOnce; never fall back. */}
+    if(selection!==undefined&&pendingReadiness.has(selection))return pendingReadiness.get(selection);
+    const operation=ensureOnce(selectedHome);
+    if(selection!==undefined)pendingReadiness.set(selection,operation);
+    try{return await operation;}
+    finally{if(selection!==undefined&&pendingReadiness.get(selection)===operation)pendingReadiness.delete(selection);}
   }
   async function stop(expectedInstanceId) {
     const state=await inspect();

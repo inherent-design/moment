@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {memoryMap} from '../runtime/memory-presentation.mjs';
+import {memoryMap,memoryStatus} from '../runtime/memory-presentation.mjs';
 import {bytesDigest} from '../runtime/json.mjs';
 
 function packet(count=5){
@@ -13,6 +13,16 @@ function packet(count=5){
     lastAssessment:assessment,activeAssessment:assessment,presentation:{maximumBytes:4096},worker:{state:'unknown',reason:'A retained dispatch is unresolved.'}};
 }
 const decode=text=>JSON.parse(text.slice(text.indexOf('\n')+1));
+
+test('memory status derives enrollment, coverage, current work, unknown freshness and capacity from one packet',()=>{
+  const input={...packet(1),subscription:{enabled:true,revision:7},automation:{state:'input-observed',reason:'Observed for this enrollment.'},limits:{workingSets:{retained:8,maximum:8},selectedEntries:{retained:1,maximum:5}},bindings:{work:{target:{systemId:'system',contextId:'context',incidentId:'work'},contextState:'open',incidentStatus:'resting',continuation:{incidentRevision:12,incidentDigest:'digest',selectedRefs:[{systemId:'system',contextId:'context',id:'current'}],omittedRefCount:2,freshness:'unknown'}},guidance:[{freshness:'historical'}],omitted:[]}};
+  const before=structuredClone(input),text=memoryStatus(input).join('\n');
+  for(const value of ['Automatic memory on','3 pending','12 gaps','8/8','checkpoint comparison','freshness unknown','system/context/current','historical 1'])assert.ok(text.toLowerCase().includes(value.toLowerCase()),value);
+  assert.ok(text.includes('trust, and loaded state are not established'));assert.deepEqual(input,before);
+  input.subscription.enabled=false;delete input.bindings;assert.ok(memoryStatus(input).some(line=>line.includes('Automatic memory off')));assert.ok(memoryStatus(input).some(line=>line.includes('No durable work')));
+  input.omittedFields=['/bindings'];assert.ok(memoryStatus(input).some(line=>line.includes('Work binding omitted')));
+  input.omittedFields=[];input.bindings={guidance:[],omitted:[{kind:'work',reason:'unavailable'}]};assert.ok(memoryStatus(input).some(line=>line.includes('unavailable under current')));
+});
 
 test('automatic map bounds UTF-8 and omits whole components without changing source identity',()=>{
   const input=packet(10);

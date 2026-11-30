@@ -45,7 +45,7 @@ export function createMemoryBindings({root,kernel,principalId}) {
       if(!core.memoryProject(home.registry,target,associatedProjectIds(home,target.contextId)))fail('NOT_FOUND','Project and work association is unavailable');
     }
     const incident=target.incidentId?domain('incident.get',{contextId:target.contextId,incidentId:target.incidentId}):undefined;
-    return {target,contextState:context.state,...(incident?{incidentStatus:incident.value.status}:{})};
+    return {target,contextState:context.state,...(incident?{incidentStatus:incident.value.status,continuation:{incidentRevision:incident.revision,incidentDigest:incident.digest,selectedRefs:incident.value.continuation.slice(0,8),omittedRefCount:Math.max(0,incident.value.continuation.length-8),freshness:'unknown'}}:{})};
   };
   const guidance=binding=>{
     if(!core.sameText(binding.capture.systemId,kernel.store.systemId))fail('NOT_FOUND','Guidance binding is unavailable in this system');

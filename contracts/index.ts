@@ -497,6 +497,9 @@ export interface ContextPacket {
   context: Context;
   incident?: StoredIncident;
   records: { record: Stored<SemanticRecord>; support: AssertionState[] }[];
+  /** Independently typed bodies; incidents and controls are never graph atoms. */
+  referencedIncidents?: StoredIncident[];
+  controls?: Output<"control.get">[];
   messages: Stored<Message>[];
   omittedRefs: Ref[];
   instructions: { text: string; directives: DirectiveBinding[] };
@@ -683,7 +686,9 @@ export interface MemoryGuidanceBinding {
 }
 /** Current read qualification. No source body is cached in a working-set binding. */
 export interface MemoryBindingsRead {
-  work?: { target: AttachmentTarget; contextState: Context["state"]; incidentStatus?: Incident["status"] };
+  work?: { target: AttachmentTarget; contextState: Context["state"]; incidentStatus?: Incident["status"];
+    /** Current authorized selection, not proof of canonical checkpoint freshness. */
+    continuation?: { incidentRevision: Revision; incidentDigest: Digest; selectedRefs: Ref[]; omittedRefCount: number; freshness: "unknown" } };
   guidance: { index: number; binding: MemoryGuidanceBinding; freshness: "current-observation" | "historical" }[];
   omitted: { kind: "work" | "guidance"; index?: number; reason: "unavailable" | "integrity" | "component-unavailable" }[];
 }
@@ -821,6 +826,7 @@ export interface MemoryPacket {
   workingSet?: MemoryWorkingSet;
   workingSets?: (MemoryWorkingSetSummary & { active: boolean })[];
   bindings?: MemoryBindingsRead;
+  limits?: { workingSets: { retained: number; maximum: number }; selectedEntries: { retained: number; maximum: number } };
   /** Automatic presentation preference, separate from explicit read ceilings or model capacity. */
   presentation?: { maximumBytes: number };
   worker?: MemoryWorkerStatus;

@@ -10,7 +10,7 @@ import {createClient} from '../runtime/client.mjs';
 import {createManaged} from '../runtime/managed.mjs';
 import {SessionMemory} from '../runtime/session-memory.mjs';
 import {bytesDigest} from '../runtime/json.mjs';
-import {memoryMap} from '../runtime/memory-presentation.mjs';
+import {memoryMap,memoryStatus} from '../runtime/memory-presentation.mjs';
 const limits={concurrentExecutions:1,cpuMillis:10000,memoryBytes:10000,outputBytes:10000,modelTokens:0,apiSpendMicrounits:0,currency:'USD'};
 const evidence={sources:[],artifactDigests:[],method:'Private binding qualification; no model invocation or agent inspection claim.'};
 
@@ -50,6 +50,22 @@ test('source bindings survive restart, retain selected identity and expose neede
     assert.throws(()=>retained.focus({session:f.session,expectedFocusRevision:before.focus.revision,idempotencyKey:'unconfigured-port',action:{kind:'select',purposeKey:'owned-task',guidance:[f.binding]}},'owned-fixture'),{code:'CAPABILITY_UNAVAILABLE'});
   }finally{retained.close();}
   await f.restart();assert.deepEqual((await f.call('memory.read',{session:f.session})).bindings,before.bindings);
+});
+
+test('work status observes current continuation without claiming freshness or changing memory selection',async t=>{
+  const f=await fixture(t);assert.equal((await f.focus({work:f.work,guidance:[f.binding]})).ok,true);
+  const before=await f.call('memory.read',{session:f.session});assert.equal(before.bindings.work.continuation.freshness,'unknown');assert.deepEqual(before.bindings.work.continuation.selectedRefs,[]);
+  const incident=await f.call('incident.get',{contextId:f.contextId,incidentId:f.incidentId});
+  const saved=await f.write('incident.update',{incidentId:f.incidentId,incident:{...incident.value,continuation:[f.binding.capture]},evidence});
+  const after=await f.call('memory.read',{session:f.session});assert.deepEqual(after.focus,before.focus);assert.equal(after.cacheRevision,before.cacheRevision);
+  assert.equal(after.bindings.work.continuation.incidentDigest,saved.digest);assert.equal(after.bindings.work.continuation.incidentRevision,saved.revision);assert.deepEqual(after.bindings.work.continuation.selectedRefs,[f.binding.capture]);assert.equal(after.bindings.work.continuation.freshness,'unknown');
+  assert.equal(after.limits.workingSets.retained,2);assert.equal(after.limits.workingSets.maximum,8);assert.equal(after.subscription.enabled,false);
+  const tiny=await f.client.call('memory.read',{session:f.session,maximumBytes:1});assert.equal(tiny.error.code,'LIMIT_EXCEEDED');assert.equal(tiny.error.details.operation,'memory.read');assert.ok(tiny.error.details.requiredBytes>1);assert.equal(tiny.error.details.maximumAllowedBytes,262144);
+  const recovered=await f.call('memory.read',{session:f.session,maximumBytes:262144});assert.deepEqual(recovered.bindings,after.bindings);
+  const captures=[f.binding.capture.id];
+  for(let i=0;i<4;i++){writeFileSync(f.path,'Header\nNew scoped source '+i+'\nOther\n');const updated=await f.write('guidance.refresh',{sourceId:f.sourceId});captures.push(updated.value.latest.capture.id);}
+  const smallGuidance=await f.client.call('guidance.read',{contextId:f.contextId,captureIds:captures,maximumBytes:1024});assert.equal(smallGuidance.error.code,'LIMIT_EXCEEDED');assert.equal(smallGuidance.error.details.operation,'guidance.read');assert.ok(smallGuidance.error.details.requiredBytes>1024);
+  const staleKnown=await f.call('memory.read',{session:f.session});assert.equal(staleKnown.bindings.guidance[0].freshness,'historical');assert.ok(memoryStatus(staleKnown).some(line=>line.includes('historical 1')));
 });
 
 test('current policy denial hides external guidance references without hiding personal conversation memory',async t=>{

@@ -8,7 +8,7 @@ import { createService } from './service.mjs';
 import { catalog, catalogIdentity, bindingMap, discoverBindings, exposedOperations, validateBoundary } from './bindings.mjs';
 import { validateInput } from './validation.mjs';
 import { managedMethods } from './operations.mjs';
-import { canonical, fail, DomainError, resultError } from './json.mjs';
+import { canonical, fail, failReadBudget, DomainError, resultError } from './json.mjs';
 
 const notFound=()=>fail('NOT_FOUND','Selected work is not accessible');
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -98,22 +98,35 @@ export function createManaged({root,credentialFile=process.env.MOMENT_CREDENTIAL
     if(target.incidentId){try{const retained=await retainedCapture(home.root,{systemId:target.systemId,contextId:target.contextId,incidentId:target.incidentId},domain);if(retained)packet.captureDisposition={availability:'registered',generation:retained.head.generation,manifestDigest:retained.head.digest,record:retained.head.record};}catch(error){if(!(error instanceof DomainError))throw error;packet.captureDisposition={availability:'unavailable',reason:error.code};}}
     const maximumBytes=input.maximumBytes??16384,limit=input.limit??20;
     const size=()=>Buffer.byteLength(canonical(packet));
-    if(size()>maximumBytes) fail('LIMIT_EXCEEDED','Required context exceeds the byte budget; request a larger maximumBytes');
+    const budgetFailure=message=>{
+      failReadBudget(message,{operation:'workspace.read',maximumBytes,requiredBytes:size(),maximumAllowedBytes:65536,recovery:{operation:'workspace.read',target,contextOnlyTarget:{systemId:target.systemId,contextId:target.contextId,...(target.projectId?{projectId:target.projectId}:{})},select:'Use detailRefs for the required reference. If incident metadata itself exceeds the ceiling, use contextOnlyTarget with known detailRefs, or the authorized native incident.get/graph.query/control.get reader. These routes retain their own authority and transport bounds.'}});
+    };
     const local=ref=>{if(ref.systemId!==target.systemId || ref.contextId!==target.contextId) notFound();};
     const query=async refs=>{
       refs.forEach(local);
       return domain('graph.query',{contextId:target.contextId,selector:{ids:refs.map(ref=>ref.id),assertionStatus:'any'},limit:100});
     };
-    const checked=new Set();let dependencyChecks=0;
-    async function readable(ref) {
+    const checked=new Map();let dependencyChecks=0;
+    async function resolveReference(ref) {
       local(ref);
-      if(checked.has(ref.id)) return;
+      if(checked.has(ref.id)) {const previous=checked.get(ref.id);if(previous.error)throw previous.error;return previous;}
       if(++dependencyChecks>256) fail('LIMIT_EXCEEDED','Dependency admission exceeds the bounded context packet; request fewer records');
-      if((await query([ref])).items.some(item=>item.record.ref.id===ref.id)) {checked.add(ref.id);return;}
-      try { await domain('control.get',{contextId:target.contextId,ref}); }
-      catch(error) {if(['FORBIDDEN','NOT_FOUND'].includes(error.code)) notFound();throw error;}
-      checked.add(ref.id);
+      let found;
+      const item=(await query([ref])).items.find(item=>item.record.ref.id===ref.id);
+      if(item)found={field:'records',item};
+      else {
+        // NOT_FOUND permits trying another namespace, never another credential.
+        try{found={field:'controls',item:await domain('control.get',{contextId:target.contextId,ref})};}
+        catch(error){if(!['NOT_FOUND','FORBIDDEN'].includes(error.code))throw error;}
+        if(!found)try{found={field:'referencedIncidents',item:await domain('incident.get',{contextId:target.contextId,incidentId:ref.id})};}
+        catch(error){if(['FORBIDDEN','NOT_FOUND'].includes(error.code))notFound();throw error;}
+      }
+      checked.set(ref.id,found);
+      try{if(found.field==='records')await dependencies(found.item);}
+      catch(error){checked.set(ref.id,{error});throw error;}
+      return found;
     }
+    const readable=ref=>resolveReference(ref);
     async function dependencies(item) {
       if(item.record.value.kind==='relation') for(const ref of Object.values(item.record.value.roles).flat()) await readable(ref);
       for(const support of item.support) for(const ref of support.assertion.value.evidence.sources) await readable(ref);
@@ -123,39 +136,43 @@ export function createManaged({root,credentialFile=process.env.MOMENT_CREDENTIAL
     // beyond the selected page. Never silently turn denied detail into omission.
     const details=[];
     for(const ref of explicit) {
-      await readable(ref);
-      const item=(await query([ref])).items.find(item=>item.record.ref.id===ref.id);
-      if(item) await dependencies(item);
-      details.push({ref,item});
+      const resolved=await resolveReference(ref);
+      if(resolved.field==='records') await dependencies(resolved.item);
+      details.push({ref,...resolved});
     }
     const continuation=(incident?.value.continuation??[]).filter(ref=>!explicit.some(item=>item.id===ref.id));
     const page=continuation.length?await query(continuation.slice(0,100)):explicit.length?{items:[]}:await domain('graph.query',{contextId:target.contextId,selector:{assertionStatus:'any'},limit});
     const byId=new Map(page.items.map(item=>[item.record.ref.id,item])),seen=new Set();
-    const automatic=continuation.length?continuation.map(ref=>({ref,item:byId.get(ref.id)})):page.items.map(item=>({ref:item.record.ref,item}));
+    const automatic=continuation.length?continuation.map(ref=>({ref,field:'records',item:byId.get(ref.id)})):page.items.map(item=>({ref:item.record.ref,field:'records',item}));
     const candidates=[...details,...automatic].filter(({ref})=>{if(seen.has(ref.id))return false;seen.add(ref.id);return true;});
     const messages=input.includeMessages?(await domain('messages.read',{contextId:target.contextId,limit,includeAcknowledged:false})).items.filter(message=>!target.incidentId || message.value.incidentId===target.incidentId):[];
     // Reserve every visible omission before selecting bodies. Returning an item
     // replaces its reference; later omissions cannot invalidate an earlier fit.
     const omissionRefs=[...candidates.map(item=>item.ref),...messages.map(message=>message.ref)],included=new Set();
     packet.omittedRefs=omissionRefs;
-    if(size()>maximumBytes) fail('LIMIT_EXCEEDED','Selected context and omission references exceed the byte budget; reduce detail or request a larger maximumBytes');
+    if(size()>maximumBytes) budgetFailure('Selected context and omission references exceed the byte budget; reduce detail or request a larger maximumBytes');
     const include=(field,item,index)=>{
       const previous=packet.omittedRefs;
       packet.omittedRefs=omissionRefs.filter((_,i)=>!included.has(i) && i!==index);
-      packet[field].push(item);
-      if(size()>maximumBytes) {packet[field].pop();packet.omittedRefs=previous;}
+      const existing=Object.hasOwn(packet,field);packet[field]??=[];packet[field].push(item);
+      if(size()>maximumBytes) {packet[field].pop();if(!existing)delete packet[field];packet.omittedRefs=previous;}
       else included.add(index);
     };
-    for(const [index,{ref,item}] of candidates.entries()) {
-      if(!item) continue;
+    let includedRecords=0;
+    for(const [index,candidate] of candidates.entries()) {
+      const {ref}=candidate;let {item,field}=candidate;
       if(!explicit.some(x=>x.id===ref.id)) {
-        try { await dependencies(item); } catch(error) { if(error.code==='NOT_FOUND') continue;throw error; }
+        if(includedRecords>=limit)continue;
+        try {
+          if(!item)({item,field}=await resolveReference(ref));
+          if(field==='records')await dependencies(item);
+        } catch(error) { if(error.code==='NOT_FOUND') continue;throw error; }
       }
-      if(packet.records.length<limit) include('records',item,index);
+      if(includedRecords<limit){const before=included.size;include(field,item,index);if(included.size>before)includedRecords++;}
     }
     for(const [index,message] of messages.entries()) include('messages',message,candidates.length+index);
     // Keep the final bound explicit if the packet gains fields in the future.
-    if(size()>maximumBytes) fail('LIMIT_EXCEEDED','Selected context and omission references exceed the byte budget; reduce detail or request a larger maximumBytes');
+    if(size()>maximumBytes) budgetFailure('Selected context and omission references exceed the byte budget; reduce detail or request a larger maximumBytes');
     return packet;
   }
   async function call(operation,input) {

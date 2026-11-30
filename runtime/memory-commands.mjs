@@ -14,7 +14,7 @@ import {inspectHome} from './home.mjs';
 import {enrollmentHint} from './memory-enrollment.mjs';
 import {argumentsFor} from './commands.mjs';
 import {canonical,DomainError,fail} from './json.mjs';
-import {memoryMap} from './memory-presentation.mjs';
+import {memoryMap,memoryStatus} from './memory-presentation.mjs';
 
 const safe=value=>String(value).replace(/[\x00-\x08\x0b-\x1f\x7f]/g,'');
 const quote=value=>"'"+String(value).replaceAll("'","'\\''")+"'";
@@ -149,18 +149,11 @@ async function memoryCommand(args) {
   } else value=await call(client,'memory.'+(operation==='status'?'read':operation==='assessments'?'assessments.read':operation),input);
   if(options['--json']) console.log(JSON.stringify({ok:true,value}));
   else if(['read','status'].includes(operation)) {
-    console.log(safe(`Automatic memory ${value.subscription.enabled?'on':'off'} (configuration ${value.subscription.revision}; ${value.automation.state}). ${value.automation.reason}`));
-    console.log(safe(`Session memory revision ${value.cacheRevision}; processed ${value.processedThrough} of ${value.observedThrough} observed inputs; ${value.pending.length} pending; ${value.gapCount} gaps. ${value.worker?.reason??''}`));
-    if(value.focus)console.log(safe(`Active working set ${value.focus.workingSetId}; focus revision ${value.focus.revision}. Selected ${value.workingSet.id}; set revision ${value.workingSet.revision}: ${value.workingSet.label}.`));
-    if(value.bindings?.work)console.log(safe(`Referenced work: context ${value.bindings.work.target.contextId}${value.bindings.work.target.incidentId?'; incident '+value.bindings.work.target.incidentId:''} (${value.bindings.work.contextState}).`));
-    if(value.bindings)console.log(safe(`Guidance bindings: ${value.bindings.guidance.length}; unavailable work/guidance references: ${value.bindings.omitted.length}. Current observation and historical qualifications remain in --json detail.`));
+    for(const line of memoryStatus(value))console.log(safe(line));
     if(operation==='read') for(const entry of value.entries) {
       console.log(safe(`Source ${entry.sourceId}; retention ${entry.weight}${entry.generality===undefined?'':'; generality '+entry.generality}${entry.note?'; '+entry.note:''}`));
       const source=value.sources.find(item=>item.id===entry.sourceId);if(source) console.log(safe(source.text));
     }
-    if(value.omittedSourceIds.length) console.log(safe('Recover selected original sources with --sources and --maximum-bytes: '+value.omittedSourceIds.join(', ')));
-    if(value.omittedFields?.length)console.log(safe('Optional memory metadata omitted ('+value.omittedFields.length+' fields); use --maximum-bytes for more detail.'));
-    if(value.omittedWorkingSetIds?.length)console.log(safe('Working sets omitted; use --sets and --maximum-bytes: '+value.omittedWorkingSetIds.join(', ')));
   } else if(['on','off'].includes(operation))console.log(safe(`Automatic memory ${value.subscription.enabled?'on':'off'} for ${runtimeId}/${sessionId}; configuration ${value.subscription.revision}. ${value.subscription.enabled?'Future eligible inputs require the shared host hooks to be trusted and loaded; check memory status after an ordinary message.':'History and already-dispatched outcomes remain retained.'}`));
   else console.log(JSON.stringify({ok:true,value}));
   return true;

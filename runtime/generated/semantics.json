@@ -84,7 +84,7 @@
     },
     {
       "path": "runtime/json.mjs",
-      "digest": "sha256:44260cb73b7af7a309cb4021c904ef87368bd237f0cb78e76847c8faf2bd9009"
+      "digest": "sha256:a9a7a65a6015df43afb98f5c77a54792aed992f27fc7f88ae098382541733423"
     },
     {
       "path": "runtime/pointers.mjs",

@@ -33,7 +33,11 @@ export class DomainError extends Error {
   }
 }
 export const fail = (code, message, retry) => { throw new DomainError(code, message, retry); };
+/** Measured response metadata, after access admission; never a model-context estimate. */
+export function failReadBudget(message,details) {
+  const error=new DomainError('LIMIT_EXCEEDED',message);error.details=details;throw error;
+}
 export function resultError(error) {
   if (!(error instanceof DomainError)) throw error;
-  return { ok: false, error: { code: error.code, message: error.message, retry: error.retry, details: null } };
+  return { ok: false, error: { code: error.code, message: error.message, retry: error.retry, details: error.details??null } };
 }

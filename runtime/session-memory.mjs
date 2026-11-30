@@ -4,7 +4,7 @@ import { mkdirSync, openSync, closeSync, lstatSync, constants } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import Ajv from 'ajv/dist/2020.js';
-import { canonical, digest, bytesDigest, fail, DomainError } from './json.mjs';
+import { canonical, digest, bytesDigest, fail, failReadBudget, DomainError } from './json.mjs';
 import {MemoryContinuity,createMemoryContinuityTables,memorySchemaColumns} from './memory-continuity.mjs';
 import {validateMemoryBindings} from './memory-bindings.mjs';
 import * as core from './semantic-core.mjs';
@@ -646,7 +646,9 @@ export class SessionMemory {
     const lastAssessment=this.assessmentDescriptor(state?.lastAssessment,key),activeAssessment=this.assessmentDescriptor(activeSet?.lastAssessment,key),selectedAssessment=this.assessmentDescriptor(target?.lastAssessment,key);
     const packet={session,subscription,automation,exists:!!state,historyCoverage:'selected-inputs',cacheRevision:state?.revision??0,processedThrough:state?.processedThrough??0,observedThrough:state?(state.nextSequence-1):0,entries,pending:inputs.filter(item=>core.memoryPending(item.status)).map(item=>({sequence:item.sequence,status:item.status,workingSetId:this.continuity.inputBinding(key,item.sequence).workingSetId,...(active?.key===key && active.sequence===item.sequence?{dispatchId:active.id}:{})})),gaps:gaps.slice(-100).map(item=>({sequence:item.sequence,status:item.status,workingSetId:this.continuity.inputBinding(key,item.sequence).workingSetId,...(item.error?{error:item.error}:{})})),gapCount:gaps.length,omittedGapCount:Math.max(0,gaps.length-100),sources:[],omittedSourceIds:[...selected],...(focus?{focus}:{}),...(target?{workingSet:this.workingSetDescriptor(target)}:{}),...(includeWorkingSets?{workingSets:this.continuity.workingSets(key).map(value=>({id:value.id,revision:value.revision,purposeKey:value.purposeKey,label:value.label,active:value.id===focus?.workingSetId}))}:{}),...(activeAssessment?{activeAssessment}:{}),...(selectedAssessment?{selectedAssessment}:{}),...(lastAssessment?{lastAssessment}:{}),...(worker?{worker}:{})};
     const size=()=>Buffer.byteLength(canonical(packet));
+    const budgetFailure=()=>failReadBudget('Memory metadata exceeds the requested response bound',{operation:'memory.read',maximumBytes,requiredBytes:size(),maximumAllowedBytes:262144,recovery:{operation:'memory.read',session,...(workingSetId?{workingSetId}:{}),select:'Select one working set or fewer sourceIds; request includeWorkingSets separately. Optional omitted metadata remains recoverable with a larger maximumBytes.'}});
     packet.presentation={maximumBytes:this.limits.maxAutomaticBytes};
+    packet.limits={workingSets:{retained:this.continuity.workingSets(key).length,maximum:this.limits.maxWorkingSets},selectedEntries:{retained:entries.length,maximum:this.limits.capacity}};
     const bindings=this.workingSetBindings(target);if(bindings)packet.bindings=bindings;
     if(size()>maximumBytes){
       const fields=[];packet.omittedFields=[];
@@ -663,7 +665,7 @@ export class SessionMemory {
       const sets=packet.workingSets;
       if(sets){packet.workingSets=[];packet.omittedWorkingSetIds=sets.map(x=>x.id);}
       const details=packet.gaps;packet.gaps=[];packet.omittedGapCount=packet.gapCount;
-      if(size()>maximumBytes)fail('LIMIT_EXCEEDED','Memory metadata exceeds the requested response bound');
+      if(size()>maximumBytes)budgetFailure();
       for(const field of fields){
         const index=packet.omittedFields.indexOf(field.path);packet.omittedFields.splice(index,1);field.object[field.key]=field.value;
         if(size()>maximumBytes){delete field.object[field.key];packet.omittedFields.splice(index,0,field.path);}
@@ -679,7 +681,7 @@ export class SessionMemory {
       if(!packet.omittedFields.length)delete packet.omittedFields;
       if(packet.omittedWorkingSetIds&&!packet.omittedWorkingSetIds.length)delete packet.omittedWorkingSetIds;
     }
-    if(size()>maximumBytes) fail('LIMIT_EXCEEDED','Memory metadata exceeds the requested response bound');
+    if(size()>maximumBytes) budgetFailure();
     for(const id of selected) {
       const source=this.source(id),index=packet.omittedSourceIds.indexOf(id);packet.omittedSourceIds.splice(index,1);packet.sources.push(source);
       if(size()>maximumBytes) {packet.sources.pop();packet.omittedSourceIds.splice(index,0,id);}

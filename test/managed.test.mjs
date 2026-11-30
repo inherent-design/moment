@@ -143,6 +143,66 @@ async function packetFixture(t,values) {
   return {...f,selected,records,refs,target,read:options=>f.managed.call('workspace.read',{target,maximumBytes:65536,...options})};
 }
 
+test('incident evidence and continuation references resolve as incidents under current authority',async t=>{
+  const f=await packetFixture(t,['Current handoff']),created=await f.createIncident({purpose:'Resting future work'});
+  const child=await f.write('incident.update',{incidentId:created.ref.id,incident:{...created.value,status:'resting'},evidence});
+  const assertionId=randomUUID();
+  await f.write('graph.transact',{changes:[{kind:'assertion.put',assertion:{id:assertionId,record:f.refs[0],evidence:{...evidence,sources:[child.ref]}}}]});
+  const explicit=await f.read({detailRefs:[f.refs[0]]});assert.equal(explicit.ok,true,JSON.stringify(explicit));assert.equal(explicit.value.records[0].record.ref.id,f.refs[0].id);
+  await f.write('incident.update',{incidentId:f.selected.ref.id,incident:{...f.selected.value,continuation:[child.ref,f.refs[0]]},evidence});
+  const automatic=await f.read();assert.equal(automatic.ok,true,JSON.stringify(automatic));
+  assert.equal(automatic.value.referencedIncidents[0].ref.id,child.ref.id);assert.equal(automatic.value.referencedIncidents[0].value.status,'resting');
+  const detail=await f.read({detailRefs:[child.ref]});assert.equal(detail.ok,true,JSON.stringify(detail));assert.equal(detail.value.referencedIncidents[0].digest,child.digest);
+  const denied=await f.delegate([f.selected.ref.id],f.refs);
+  const hidden=await denied.managed.call('workspace.read',{target:f.target,detailRefs:[f.refs[0]],maximumBytes:1});
+  assert.equal(hidden.error.code,'NOT_FOUND','Explicit dependency denial precedes byte omission');
+  const hiddenIncident=await denied.managed.call('workspace.read',{target:f.target,detailRefs:[child.ref]});assert.equal(hiddenIncident.error.code,'NOT_FOUND');
+});
+
+test('current-checkpoint publication retains75 historical references across partial publication, conflicts and exact replay',async t=>{
+  const f=await packetFixture(t,Array.from({length:75},(_,i)=>'Historical '+i+': '+'old qualification '.repeat(40)));
+  const resting=await f.write('incident.update',{incidentId:f.selected.ref.id,incident:{...f.selected.value,status:'resting',continuation:f.refs},evidence});
+  const current={kind:'atom',id:randomUUID(),schema:f.records[0].schema,value:'Current: qualification complete; next wait for the owner decision. Native goal stays paused.'};
+  const history={...current,id:randomUUID(),value:canonical({role:'historical selection, not current directions',refs:f.refs})};
+  const request={contextId:f.contextId,expectedRevision:(await f.domain('context.get',{contextId:f.contextId})).revision,idempotencyKey:randomUUID(),changes:[current,history].map(record=>({kind:'record.put',record}))};
+  const publication=await f.domain('graph.transact',request);
+  assert.deepEqual((await f.domain('incident.get',{contextId:f.contextId,incidentId:f.selected.ref.id})).value,resting.value,'Prepared graph records do not implicitly select themselves');
+  const currentRef={systemId:f.systemId,contextId:f.contextId,id:current.id},historyRef={...currentRef,id:history.id};
+  const pointer={contextId:f.contextId,expectedRevision:publication.revision,idempotencyKey:randomUUID(),incidentId:f.selected.ref.id,incident:{...resting.value,continuation:[currentRef,historyRef]},evidence};
+  await f.createIncident({purpose:'Unrelated concurrent work'});
+  assert.equal((await f.client.call('incident.update',pointer)).error.code,'REVISION_CONFLICT');
+  assert.equal((await f.domain('graph.query',{contextId:f.contextId,selector:{ids:[current.id,history.id],assertionStatus:'any'},limit:2})).items.length,2,'Conflict preserves both prepared records');
+  const unchanged=await f.domain('incident.get',{contextId:f.contextId,incidentId:f.selected.ref.id});assert.equal(unchanged.digest,resting.digest);
+  const refreshed={...pointer,idempotencyKey:randomUUID(),expectedRevision:(await f.domain('context.get',{contextId:f.contextId})).revision};
+  await f.domain('incident.update',refreshed); // Discard the acknowledgment, retaining the exact request.
+  const beforeReplay=(await f.domain('context.get',{contextId:f.contextId})).revision;
+  const replay=await f.domain('incident.update',refreshed);assert.equal(replay.value.status,'resting');
+  assert.equal((await f.domain('context.get',{contextId:f.contextId})).revision,beforeReplay,'Exact uncertain-request reconciliation creates no extra revision');
+  const packet=await f.read({maximumBytes:16384,limit:1});assert.equal(packet.ok,true,JSON.stringify(packet));assert.equal(packet.value.records[0].record.ref.id,current.id);assert.deepEqual(packet.value.omittedRefs,[historyRef]);
+  const recovered=await f.read({detailRefs:[historyRef],maximumBytes:32768});assert.equal(recovered.ok,true,JSON.stringify(recovered));
+  assert.deepEqual(JSON.parse(recovered.value.records[0].record.value.value).refs,f.refs);
+  const historical=await f.domain('graph.query',{contextId:f.contextId,selector:{ids:f.refs.map(r=>r.id),assertionStatus:'any'},limit:100});assert.equal(historical.items.length,75);
+  const competing=await f.write('incident.update',{incidentId:f.selected.ref.id,incident:{...replay.value,continuation:[historyRef,currentRef]},evidence});
+  assert.notEqual(competing.digest,replay.digest,'A changed incident basis requires a new writer decision, not blind retry');
+  const oldReceipt=await f.domain('incident.update',refreshed);assert.equal(oldReceipt.digest,replay.digest);
+  assert.equal((await f.domain('incident.get',{contextId:f.contextId,incidentId:f.selected.ref.id})).digest,competing.digest,'Historical receipt replay does not overwrite a later writer');
+});
+
+test('typed controls, cyclic relation dependencies and read-budget recovery stay bounded and authorized',async t=>{
+  const f=await packetFixture(t,['Current state']),context=await f.domain('context.get',{contextId:f.contextId});
+  const control=await f.read({detailRefs:[context.policy],limit:1});assert.equal(control.ok,true,JSON.stringify(control));assert.equal(control.value.controls[0].ref.id,context.policy.id);assert.deepEqual(control.value.records,[]);
+  const document={type:'object',additionalProperties:true},schema={name:'fixture.dependencies',version:'1',digest:digest(document)};await f.write('schema.publish',{schema,document});
+  const a=randomUUID(),b=randomUUID(),ref=id=>({systemId:f.systemId,contextId:f.contextId,id});
+  await f.write('graph.transact',{changes:[{kind:'record.put',record:{kind:'relation',id:a,schema,roles:{next:[ref(b)]}}},{kind:'record.put',record:{kind:'relation',id:b,schema,roles:{next:[ref(a)]}}}]});
+  const cycle=await f.read({detailRefs:[ref(a)]});assert.equal(cycle.ok,true,JSON.stringify(cycle));assert.equal(cycle.value.records[0].record.ref.id,a);
+  const tiny=await f.read({detailRefs:[f.refs[0]],maximumBytes:1});assert.equal(tiny.error.code,'LIMIT_EXCEEDED');assert.ok(tiny.error.details.requiredBytes>1);assert.equal(tiny.error.details.maximumAllowedBytes,65536);assert.deepEqual(tiny.error.details.recovery.target,f.target);
+  const recovered=await f.read({detailRefs:[f.refs[0]],maximumBytes:Math.min(65536,tiny.error.details.requiredBytes+4096)});assert.equal(recovered.ok,true,JSON.stringify(recovered));assert.equal(recovered.value.records[0].record.ref.id,f.refs[0].id);
+  const delegated=await f.delegate([f.selected.ref.id],[ref(a)]);assert.equal((await delegated.managed.call('workspace.read',{target:f.target,detailRefs:[ref(a)]})).error.code,'NOT_FOUND','A visible relation cannot bypass its hidden cyclic endpoint');
+  await f.write('incident.update',{incidentId:f.selected.ref.id,incident:{...f.selected.value,purpose:'p'.repeat(65000),continuation:f.refs},evidence});
+  const huge=await f.read({maximumBytes:65536});assert.equal(huge.error.code,'LIMIT_EXCEEDED');assert.ok(huge.error.details.requiredBytes>65536);
+  const selected=await f.managed.call('workspace.read',{target:huge.error.details.recovery.contextOnlyTarget,detailRefs:[f.refs[0]],maximumBytes:16384});assert.equal(selected.ok,true,JSON.stringify(selected));assert.equal(selected.value.records[0].record.ref.id,f.refs[0].id);
+});
+
 test('context packing honors explicit details then writer continuation order under record and UTF-8 byte limits',async t=>{
   const f=await packetFixture(t,['Older goal index. '.repeat(80),'🐟 Current resume state.\n'.repeat(500)]);
   await f.write('incident.update',{incidentId:f.selected.ref.id,incident:{...f.selected.value,continuation:[f.refs[1],f.refs[0]]},evidence});
