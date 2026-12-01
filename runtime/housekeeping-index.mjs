@@ -16,6 +16,8 @@ export const artifactKey=(target,id)=>canonical([targetKey(target),id]);
 export function buildHousekeepingIndex(frontier,{complete,excludedTargets=[]}={}){
  if(typeof complete!=='boolean'||!Array.isArray(frontier)||frontier.length>256)fail('LIMIT_EXCEEDED','Select at most256 experiment frontiers and explicit coverage');
  if(!Array.isArray(excludedTargets)||excludedTargets.length>256)fail('LIMIT_EXCEEDED','Select a bounded explicit exclusion frontier');
+ if(frontier.some(entry=>!Array.isArray(entry?.payloads)||entry.payloads.length>4224)||frontier.reduce((sum,entry)=>sum+entry.payloads.length,0)>8192)fail('LIMIT_EXCEEDED','Select at most8192 members total and4224 per experiment; partition larger frontiers with explicit coverage gaps');
+ if(Buffer.byteLength(canonical(frontier))>16777216)fail('LIMIT_EXCEEDED','Housekeeping index input exceeds16MiB');
  const excluded=new Set(excludedTargets.map(targetKey));
  const items=[],byKey=new Map(),packages=new Set(),gaps=[],mentions=[],edges=[];
  for(const entry of frontier){
@@ -31,11 +33,12 @@ export function buildHousekeepingIndex(frontier,{complete,excludedTargets=[]}={}
  const selected=new Set(core.captureRuns(manifests.map(m=>({...m,run:{...m.run,dependencies:m.run.dependencies.filter(id=>knownRuns.has(id))}}))));
  for(const entry of frontier){
   const {experiment,manifest,payloads}=entry;
-  if(!experiment||!manifest||targetKey(experiment.target)!==targetKey(manifest.target)||experiment.id!==manifest.run.id||!Array.isArray(payloads)||payloads.length>128||!Array.isArray(experiment.artifacts)||experiment.artifacts.length>128)fail('INVALID_ARGUMENT','Experiment roles must bind the actual bounded capture run');
+  if(!experiment||!manifest||targetKey(experiment.target)!==targetKey(manifest.target)||experiment.id!==manifest.run.id||!Array.isArray(experiment.artifacts)||experiment.artifacts.length>128)fail('INVALID_ARGUMENT','Experiment roles must bind the actual bounded capture run');
   const packageKey=targetKey(experiment.target);
   if(packages.has(packageKey))fail('IDENTITY_CONFLICT','Duplicate experiment target');packages.add(packageKey);
   const roles=new Map();
   for(const artifact of experiment.artifacts){if(roles.has(artifact.id))fail('IDENTITY_CONFLICT','Duplicate artifact role');roles.set(artifact.id,artifact.role);}
+  const roleOf=payload=>roles.get(payload.id)??(payload.parentTree?roles.get(payload.parentTree):undefined)??'unknown';
   const claims=new Set(manifest.claims.flatMap(claim=>claim.payloadIds));
   const requiredBy=new Set(payloads.flatMap(payload=>payload.requiredBy));
   const localIds=new Set(payloads.map(payload=>payload.id));
@@ -43,11 +46,11 @@ export function buildHousekeepingIndex(frontier,{complete,excludedTargets=[]}={}
   if([...roles.keys()].some(id=>!localIds.has(id)))fail('NOT_FOUND','An artifact role names an unavailable member');
   if(!experiment.resumption||!Array.isArray(experiment.resumption.dependencies))fail('INVALID_ARGUMENT','An experiment needs its explicit resumption dependencies');
   for(const payload of payloads){
-   const key=artifactKey(manifest.target,payload.id),role=roles.get(payload.id)??'unknown';
+   const key=artifactKey(manifest.target,payload.id),role=roleOf(payload);
    if(byKey.has(key))fail('IDENTITY_CONFLICT','Duplicate artifact identity');
    const protection=excluded.has(packageKey)||protectedRoots.some(path=>payload.path===path||payload.path.startsWith(path+'/'));
    const retained=selected.has(manifest.run.id),terminal=['completed','cancelled'].includes(manifest.run.state);
-   const root=protection||claims.has(payload.id)||payload.requiredBy.length>0||['result','witness','shared-input'].includes(role)||(retained&&role==='environment')||!terminal;
+   const root=core.housekeepingIndexRoot(role,retained,terminal,protection||claims.has(payload.id)||payload.requiredBy.length>0);
    const item={key,target:manifest.target,id:payload.id,role,path:payload.path,bytes:payload.bytes,selected:retained,terminal,sealed:entry.sealed===true,protected:protection,required:root,dependencies:payload.dependencies.map(id=>artifactKey(manifest.target,id)),requiredBy:[...payload.requiredBy]};
    items.push(item);byKey.set(key,item);
    for(const dependency of item.dependencies)edges.push({from:key,to:dependency,use:'runtime'});
@@ -65,6 +68,7 @@ export function buildHousekeepingIndex(frontier,{complete,excludedTargets=[]}={}
    if(!uses.includes(dependency.use))fail('INVALID_ARGUMENT','Unknown artifact dependency use');
    const edge={from:packageKey,to:artifactKey(dependency.target,dependency.payloadId),use:dependency.use};
    if(dependency.use==='mention')mentions.push(edge);
+   else if(core.housekeepingUseRoot(dependency.use))edges.push({...edge,original:true});
    else{
     // A package dependency is live only while a retained artifact from the
     // package is required; propagate that obligation in the closure below.
@@ -87,6 +91,6 @@ export function buildHousekeepingIndex(frontier,{complete,excludedTargets=[]}={}
   const item=byKey.get(key);if(!item)continue;item.required=true;
   for(const dependency of item.dependencies)if(byKey.has(dependency))pending.push(dependency);
  }
- const index={formatVersion:1,complete:complete&&gaps.length===0,frontier:frontier.map(({experiment})=>({target:experiment.target,manifestDigest:experiment.manifestDigest})),items,gaps,mentions,limitations:['Only the supplied authorized frontier; absence outside it proves no non-use.','Historical mentions do not keep bytes alive; original support, runnable dependencies, pins and actual readers have separate obligations.','No artifact classification or index grants effect authority or certifies unmodified external consumers.']};
- return {...index,inputDigest:digest(frontier),digest:digest(index)};
+ const index={formatVersion:1,complete:complete&&gaps.length===0,frontier:frontier.map(({experiment,payloads})=>({target:experiment.target,manifestDigest:experiment.manifestDigest,payloadIds:payloads.map(payload=>payload.id)})),items,gaps,mentions,limitations:['Only the supplied authorized frontier; absence outside it proves no non-use.','Historical mentions do not keep bytes alive; original support, runnable dependencies, pins and actual readers have separate obligations.','No artifact classification or index grants effect authority or certifies unmodified external consumers.']};
+ return {...index,inputDigest:digest({frontier,complete,excludedTargets}),digest:digest(index)};
 }

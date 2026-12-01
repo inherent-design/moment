@@ -2013,6 +2013,22 @@ def hkDecision (role : String) (guarded selected terminal sealed coverage requir
   else if readers then "HousekeepingDeferReaders"
   else if loss then "HousekeepingCandidate" else "HousekeepingDeferLoss"
 
+def hkIndexRoot (role : String) (selected terminal obligation : Bool) : Bool :=
+  obligation || !terminal || ["result","witness","shared-input"].contains role || (selected && role == "environment")
+
+def hkUseRoot (use : String) : Bool := use == "support" || use == "pin"
+
+theorem hk_original_obligation_is_a_root (role : String) (selected terminal : Bool) : hkIndexRoot role selected terminal true = true := by simp [hkIndexRoot]
+theorem hk_staging_not_an_implicit_root (selected : Bool) : hkIndexRoot "staging" selected true false = false := by simp [hkIndexRoot]
+theorem hk_support_root : hkUseRoot "support" = true := rfl
+theorem hk_pin_root : hkUseRoot "pin" = true := rfl
+theorem hk_mention_not_root : hkUseRoot "mention" = false := rfl
+#print axioms hk_original_obligation_is_a_root
+#print axioms hk_staging_not_an_implicit_root
+#print axioms hk_support_root
+#print axioms hk_pin_root
+#print axioms hk_mention_not_root
+
 def hkAcquire (held writer retiring write : Bool) : Bool :=
   !retiring && !writer && !(write && held)
 
@@ -3300,6 +3316,11 @@ def captureRetentionCases : IO Unit := do
       IO.println s!"case|capRetention|{gi}|{mask}|{Moment.capRetention guarantee (capFlag mask 0) (capFlag mask 1) (capFlag mask 2) (capFlag mask 3) (capFlag mask 4) (capFlag mask 5) (capFlag mask 6) (capFlag mask 7) (capFlag mask 8) (capFlag mask 9)}"
 
 def housekeepingCases : IO Unit := do
+  for role in ["shared-input","environment","staging","intermediate","result","witness","source","world","state","recovery","private","release","unknown","future"] do
+    for mask in List.range 8 do
+      IO.println s!"case|hkIndexRoot|{role}|{mask}|{Moment.hkIndexRoot role (capFlag mask 0) (capFlag mask 1) (capFlag mask 2)}"
+  for use in ["mention","support","runtime","pin","future",""] do
+    IO.println s!"case|hkUseRoot|{use}|{Moment.hkUseRoot use}"
   for role in ["environment","staging","world","unknown"] do
     for mask in List.range 1024 do
       IO.println s!"case|hkDecision|{role}|{mask}|{Moment.hkDecision role (capFlag mask 0) (capFlag mask 1) (capFlag mask 2) (capFlag mask 3) (capFlag mask 4) (capFlag mask 5) (capFlag mask 6) (capFlag mask 7) (capFlag mask 8) (capFlag mask 9)}"

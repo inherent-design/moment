@@ -53,7 +53,7 @@ export class HousekeepingLedger{
    if(canonical(keys)!==canonical(['fence','revision','systemId']))fail('UNSUPPORTED_VERSION','Unsupported housekeeping metadata; preserve its state');
    if(this.meta('systemId')!==systemId)fail('IDENTITY_CONFLICT','Housekeeping ledger belongs to another system');
    this.revision();this.fence();
-   this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
+   this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA wal_autocheckpoint=64; PRAGMA journal_size_limit=1048576;');
   }catch(error){this.db.close();throw error;}
  }
  close(){this.db.close();}
@@ -181,6 +181,30 @@ export class HousekeepingLedger{
    const row=this.db.prepare('SELECT token FROM reservations WHERE id=?').get(input.reservation?.id);
    if(!row||row.token!==input.reservation.token)fail('LEASE_STALE','Capacity reservation identity changed; inspect current work');
    this.db.prepare('DELETE FROM reservations WHERE id=?').run(input.reservation.id);return {released:true};
+  });
+ }
+ /** Collect only explicitly observed settled coordination. Native receipts and
+  * governed history remain outside this rebuildable ledger. No holder, unknown
+  * outcome, reservation, or retry fence is expired by age or missing heartbeat.
+  */
+ collect(input){
+  if(!Array.isArray(input.operations)||!Array.isArray(input.groups)||input.operations.length+input.groups.length<1||input.operations.length>64||input.groups.length>64||new Set(input.operations.map(row=>row.operationDigest)).size!==input.operations.length||new Set(input.groups.map(row=>row.group)).size!==input.groups.length)fail('INVALID_ARGUMENT','Select1–64 distinct settled operations and groups per class');
+  return this.change('collect',input,()=>{
+   for(const selected of input.operations){
+    text(selected.operationDigest,'Operation');
+    const row=this.db.prepare('SELECT * FROM operations WHERE id=?').get(selected.operationDigest);
+    if(!row||!['complete','refused','cancelled'].includes(row.phase)||row.phase!==selected.phase||row.receipt!==(selected.receiptDigest??null))fail('OUTCOME_UNKNOWN','Only the exact observed settled operation can be collected; retain its recovery custody','reconcile');
+    if(this.db.prepare('SELECT 1 FROM groups WHERE retiring=?').get(row.id))fail('OUTCOME_UNKNOWN','A settled operation still owns a retirement fence; preserve it','reconcile');
+    this.db.prepare('DELETE FROM operations WHERE id=?').run(row.id);
+   }
+   const references=new Set(this.db.prepare('SELECT basis FROM operations').all().flatMap(row=>JSON.parse(row.basis).map(group=>group.group)));
+   for(const selected of input.groups){
+    text(selected.group,'Group');const row=this.group(selected.group);
+    if(row.basis!==selected.basis||row.fence!==selected.fence)fail('REVISION_CONFLICT','Collection group generation changed; preserve current work','refresh');
+    if(row.retiring||references.has(row.id)||this.db.prepare('SELECT 1 FROM holders WHERE group_id=?').get(row.id))fail('CAPABILITY_UNAVAILABLE','Group is held or referenced; release only through its actual operation');
+    this.db.prepare('DELETE FROM groups WHERE id=?').run(row.id);
+   }
+   return {collectedOperations:input.operations.map(row=>row.operationDigest),collectedGroups:input.groups.map(row=>row.group)};
   });
  }
  status(){return {revision:this.revision(),groups:this.db.prepare('SELECT * FROM groups ORDER BY id').all(),holders:this.db.prepare('SELECT id,group_id,fence,mode,holder FROM holders ORDER BY id').all(),reservations:this.db.prepare('SELECT id,volume,bytes,holder FROM reservations ORDER BY id').all(),operations:this.db.prepare('SELECT id,phase,receipt FROM operations ORDER BY id').all(),receiptCount:this.db.prepare('SELECT count(*) AS n FROM receipts').get().n,logicalBytes:this.charges().reduce((a,b)=>a+b,0),maximumBytes:this.bounds.maximumBytes,cooperativeOnly:true};}

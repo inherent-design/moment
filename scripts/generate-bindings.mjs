@@ -13,6 +13,8 @@ export const outputPath = join(root, 'runtime/generated/bindings.json');
 export const lockCopyPath = join(root, 'runtime/generated/source-lock.yaml');
 const source = path => ({ path, digest: bytesDigest(readFileSync(join(root, path))) });
 const summaries = {
+  'housekeeping.record': 'Publish a compact role/resumption package for an existing capture run and preserve the previous continuation. Local operator only. Recording does not authorize retirement, prove useful resumption, enable background work or activate a goal. Preserve exact retry input after uncertainty.',
+  'housekeeping.read': 'Recover the current or explicit historical experiment package with bounded detail and separate capture freshness. Inspect selected witnesses and current captures before relying on paths. Missing detail retains recovery references; a served package is not evidence of comprehension or successful resumption.',
   'captures.read': 'Read current incident capture availability before relying on legacy paths. Select a membership page for bounded tree detail; follow needed evidence bodies rather than only forwarding references. includeLifecycle exposes pending effects and exact reconciliation paths. Declared sharing, recovery references and retirement differ from present bytes and hash verification. Reading neither mutates nor invokes a model. Owner-local publication, retirement, materialization and recovery require separate current policy/custody.',
   'system.describe': 'Inspect protocol, implemented methods and service identity.',
   'context.create': 'Create an owner-local governed context when work needs a new policy/resource boundary; preserve existing project conventions.',
@@ -86,11 +88,11 @@ export function generateBindings() {
     const implemented = registered.has(id), memoryWrite=id.startsWith('memory.') && !id.endsWith('.read'), mutation = schemas.input.required?.includes('expectedRevision');
     const mode = id === 'context.create' ? 'bootstrap' : id === 'service.stop' ? 'control' : mutation || memoryWrite ? 'write' : 'read';
     const owner=managedMethods.includes(id)?(id==='bindings.discover'?'runtime/bindings.mjs':'runtime/managed.mjs'):serviceMethods.includes(id)?'runtime/server.mjs':'runtime/kernel.mjs';
-    const domain={execution:'runtime/executions.mjs',capability:'runtime/executions.mjs',schedule:'runtime/scheduler.mjs',events:'runtime/events.mjs',messages:'runtime/awareness.mjs',prompt:'runtime/awareness.mjs',graph:'runtime/graph.mjs',captures:'runtime/captures.mjs',memory:'runtime/session-memory.mjs',guidance:'runtime/guidance.mjs'}[id.split('.')[0]];
+    const domain={execution:'runtime/executions.mjs',capability:'runtime/executions.mjs',schedule:'runtime/scheduler.mjs',events:'runtime/events.mjs',messages:'runtime/awareness.mjs',prompt:'runtime/awareness.mjs',graph:'runtime/graph.mjs',captures:'runtime/captures.mjs',housekeeping:'runtime/housekeeping-records.mjs',memory:'runtime/session-memory.mjs',guidance:'runtime/guidance.mjs'}[id.split('.')[0]];
     // Installed operations share the source-checked semantic boundary, even
     // when a selected handler only reads metadata from that installed build.
     const semanticSources=implemented?[...semanticBuild.sources.filter(s=>s.path.startsWith('core/')||['runtime/semantic-core.mjs','runtime/semantic-manifest.mjs','runtime/json.mjs'].includes(s.path)).map(s=>s.path),'runtime/generated/semantics.mjs','runtime/generated/semantics.json']:[];
-    const operationSources=[...new Set(['contracts/index.ts',...(id==='captures.read'?['contracts/captures.ts']:[]),'runtime/operations.mjs','runtime/input-schemas.mjs','runtime/validation.mjs','runtime/directives.mjs',owner,...(domain?[domain]:[]),...semanticSources])].sort().map(source);
+    const operationSources=[...new Set(['contracts/index.ts',...(id==='captures.read'?['contracts/captures.ts']:[]),...(id.startsWith('housekeeping.')?['contracts/housekeeping.ts','contracts/captures.ts','runtime/captures.mjs']:[]),'runtime/operations.mjs','runtime/input-schemas.mjs','runtime/validation.mjs','runtime/directives.mjs',owner,...(domain?[domain]:[]),...semanticSources])].sort().map(source);
     // The checked TS shape and the existing admitted refinements both apply.
     // Keep their local-reference namespaces separate in a self-contained document.
     const input = pruneSchema(implemented ? { ...schemas.input, type: 'object', allOf: [{ $ref: '#/$defs/admitted' }], $defs: { ...schemas.input.$defs, admitted: inputSchemas[id], ...defs } } : schemas.input);

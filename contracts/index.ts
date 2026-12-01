@@ -1,4 +1,5 @@
 import type {CaptureReadInput,CapturePacket} from './captures.js';
+import type {HousekeepingPublication,HousekeepingPublicationResult,HousekeepingReadInput,HousekeepingPacket} from './housekeeping.js';
 export type * from './captures.js';
 export type * from './housekeeping.js';
 /** Moment 0.1 draft. Shapes are normative; reference documents own semantics. */
@@ -509,6 +510,8 @@ export interface ContextPacket {
 }
 /** Adapter operations, distinct from kernel RPCs; transport identity is never an input. */
 export interface ManagedMethods {
+  "housekeeping.record": {input:HousekeepingPublication; output:HousekeepingPublicationResult};
+  "housekeeping.read": {input:HousekeepingReadInput; output:HousekeepingPacket};
   "captures.read": {input:CaptureReadInput; output:CapturePacket};
   "bindings.discover": { input: { operationId?: SurfaceOperation; cursor?: Cursor; limit?: number }; output: BindingPage };
   "workspace.attach": { input: WorkspaceSelection; output: AttachmentResult };

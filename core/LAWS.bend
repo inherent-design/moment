@@ -1326,3 +1326,22 @@ law housekeeping_retiring_blocks_new_reader:
 
 law housekeeping_independent_reader_is_useful:
   {Core.housekeeping_acquire(True{}, False{}, False{}, False{}) == True{} : Bool}
+
+law housekeeping_original_obligation_is_a_root:
+  for role: String
+  for selected: Bool
+  for terminal: Bool
+  {Core.housekeeping_index_root(role, selected, terminal, True{}) == True{} : Bool}
+
+law housekeeping_terminal_staging_is_not_an_implicit_root:
+  for selected: Bool
+  {Core.housekeeping_index_root("staging", selected, True{}, False{}) == False{} : Bool}
+
+law housekeeping_support_is_an_independent_root:
+  {Core.housekeeping_use_root("support") == True{} : Bool}
+
+law housekeeping_pin_is_an_independent_root:
+  {Core.housekeeping_use_root("pin") == True{} : Bool}
+
+law housekeeping_mention_is_not_a_root:
+  {Core.housekeeping_use_root("mention") == False{} : Bool}

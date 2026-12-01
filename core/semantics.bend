@@ -22,6 +22,12 @@ def housekeeping_decision(role: String, protected: Bool, selected: Bool, termina
 def housekeeping_protected_role(role: String) -> Bool:
   Housekeeping.protected_role(role)
 
+def housekeeping_index_root(role: String, selected: Bool, terminal: Bool, obligation: Bool) -> Bool:
+  Housekeeping.index_root(role, selected, terminal, obligation)
+
+def housekeeping_use_root(use: String) -> Bool:
+  Housekeeping.use_root(use)
+
 def housekeeping_capacity(available: Budget.Count, reservations: +List<Budget.Count>) -> Bool:
   Housekeeping.capacity(available, reservations)
 

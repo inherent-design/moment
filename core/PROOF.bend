@@ -1139,3 +1139,22 @@ def Laws.housekeeping_retiring_blocks_new_reader(held):
 
 def Laws.housekeeping_independent_reader_is_useful():
   {==}
+
+def Laws.housekeeping_original_obligation_is_a_root(role, selected, terminal):
+  {==}
+
+def Laws.housekeeping_terminal_staging_is_not_an_implicit_root(selected):
+  match selected:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.housekeeping_support_is_an_independent_root():
+  {==}
+
+def Laws.housekeeping_pin_is_an_independent_root():
+  {==}
+
+def Laws.housekeeping_mention_is_not_a_root():
+  {==}

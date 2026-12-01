@@ -3794,6 +3794,21 @@ function $housekeeping_reducible_role(_role_0) {
   return $collections_contains({$: "Con", "head": "environment", "tail": {$: "Con", "head": "staging", "tail": {$: "Con", "head": "intermediate", "tail": {$: "Nil"}}}}, _role_0);
 }
 
+function $housekeeping_index_root(_role_0, _selected_0, _terminal_0, _obligation_0) {
+  const _x_0 = $$collections_contains({$: "Con", "head": "result", "tail": {$: "Con", "head": "witness", "tail": {$: "Con", "head": "shared-input", "tail": {$: "Nil"}}}}, _role_0);
+  const _x_1 = $$Bool_and(_selected_0, $$String_eq(_role_0, "environment"));
+  const _x_2 = $$Bool_not(_terminal_0);
+  const _x_3 = (_x_0 || _x_1);
+  const _x_4 = (_x_2 || _x_3);
+  return (_obligation_0 || _x_4);
+}
+
+function $housekeeping_use_root(_use_0) {
+  const _x_0 = $$String_eq(_use_0, "support");
+  const _x_1 = $$String_eq(_use_0, "pin");
+  return (_x_0 || _x_1);
+}
+
 function $housekeeping_decision(_role_0, _protected_0, _selected_0, _terminal_0, _sealed_0, _coverage_0, _required_0, _readers_0, _policy_0, _evidence_0, _loss_0) {
   const _x_0 = $$housekeeping_protected_role(_role_0);
   return $Bool_pick((_protected_0 || _x_0), {$: "HousekeepingKeepProtected"}, $$Bool_pick(_required_0, {$: "HousekeepingKeepRequired"}, $$Bool_pick($$Bool_and(_selected_0, $$String_eq(_role_0, "environment")), {$: "HousekeepingKeepSelected"}, $$Bool_pick($$Bool_not(_terminal_0), {$: "HousekeepingKeepActive"}, $$Bool_pick($$Bool_not($$housekeeping_reducible_role(_role_0)), {$: "HousekeepingDeferClassification"}, $$Bool_pick($$Bool_not($$Bool_and(_sealed_0, _evidence_0)), {$: "HousekeepingDeferEvidence"}, $$Bool_pick($$Bool_not(_coverage_0), {$: "HousekeepingDeferCoverage"}, $$Bool_pick($$Bool_not(_policy_0), {$: "HousekeepingDeferPolicy"}, $$Bool_pick(_readers_0, {$: "HousekeepingDeferReaders"}, $$Bool_pick(_loss_0, {$: "HousekeepingCandidate"}, {$: "HousekeepingDeferLoss"}))))))))));
@@ -3822,6 +3837,14 @@ function $housekeeping_decision_1(_role_0, _protected_0, _selected_0, _terminal_
 
 function $housekeeping_protected_role_1(_role_0) {
   return $housekeeping_protected_role(_role_0);
+}
+
+function $housekeeping_index_root_1(_role_0, _selected_0, _terminal_0, _obligation_0) {
+  return $housekeeping_index_root(_role_0, _selected_0, _terminal_0, _obligation_0);
+}
+
+function $housekeeping_use_root_1(_use_0) {
+  return $housekeeping_use_root(_use_0);
 }
 
 function $housekeeping_capacity_1(_available_0, _reservations_0) {
@@ -6252,12 +6275,16 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "storage:initialization": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8) => run_loop($storage_initialization(a0,a1,a2,str_in(a3),str_in(a4),str_in(a5),str_in(a6),str_in(a7),str_in(a8))), 9),
   "housekeeping:protected_role": run_lib((a0) => run_loop($housekeeping_protected_role(str_in(a0))), 1),
   "housekeeping:reducible_role": run_lib((a0) => run_loop($housekeeping_reducible_role(str_in(a0))), 1),
+  "housekeeping:index_root": run_lib((a0,a1,a2,a3) => run_loop($housekeeping_index_root(str_in(a0),a1,a2,a3)), 4),
+  "housekeeping:use_root": run_lib((a0) => run_loop($housekeeping_use_root(str_in(a0))), 1),
   "housekeeping:decision": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10) => run_loop($housekeeping_decision(str_in(a0),a1,a2,a3,a4,a5,a6,a7,a8,a9,a10)), 11),
   "housekeeping:capacity_total": run_lib((a0,a1) => run_loop($housekeeping_capacity_total(a0,a1)), 2),
   "housekeeping:capacity": run_lib((a0,a1) => run_loop($housekeeping_capacity(a0,a1)), 2),
   "housekeeping:acquire": run_lib((a0,a1,a2,a3) => run_loop($housekeeping_acquire(a0,a1,a2,a3)), 4),
   "housekeeping_decision": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10) => run_loop($housekeeping_decision_1(str_in(a0),a1,a2,a3,a4,a5,a6,a7,a8,a9,a10)), 11),
   "housekeeping_protected_role": run_lib((a0) => run_loop($housekeeping_protected_role_1(str_in(a0))), 1),
+  "housekeeping_index_root": run_lib((a0,a1,a2,a3) => run_loop($housekeeping_index_root_1(str_in(a0),a1,a2,a3)), 4),
+  "housekeeping_use_root": run_lib((a0) => run_loop($housekeeping_use_root_1(str_in(a0))), 1),
   "housekeeping_capacity": run_lib((a0,a1) => run_loop($housekeeping_capacity_1(a0,a1)), 2),
   "housekeeping_acquire": run_lib((a0,a1,a2,a3) => run_loop($housekeeping_acquire_1(a0,a1,a2,a3)), 4),
   "execution_step": run_lib((a0,a1) => run_loop($execution_step_1(a0,a1)), 2),

@@ -31,6 +31,7 @@ export async function runManagedCommand(args) {
   const [command,...rest]=args;
   if(command==='memory') return (await import('./memory-commands.mjs')).runMemoryCommand(rest);
   if(command==='captures') return (await import('./capture-commands.mjs')).runCaptureCommand(rest);
+  if(command==='housekeeping') return (await import('./housekeeping-commands.mjs')).runHousekeepingCommand(rest);
   if(command==='storage') return (await import('./storage-commands.mjs')).runStorageCommand(rest);
   if(command==='guidance') return (await import('./guidance-commands.mjs')).runGuidanceCommand(rest);
   if(['connect','disconnect'].includes(command)) {

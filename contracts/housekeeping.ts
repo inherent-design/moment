@@ -1,4 +1,4 @@
-import type {Id,Digest,Evidence} from './index.js';
+import type {Id,Ref,Digest,Evidence} from './index.js';
 import type {CaptureTarget} from './captures.js';
 
 /** A role expresses intended retention; it grants no effect authority. */
@@ -15,15 +15,35 @@ export interface HousekeepingResumption {
 }
 /** One bounded capture run/child incident; its ongoing parent need not finish. */
 export interface HousekeepingExperiment {
- formatVersion:1; id:Id; target:CaptureTarget; parent?:CaptureTarget;
+ formatVersion:1; id:string; target:CaptureTarget; parent?:CaptureTarget;
  manifestDigest:Digest; artifacts:{id:string; role:HousekeepingRole}[];
  resumption:HousekeepingResumption; evidence:Evidence;
 }
 /** Rebuildable observations, not an authority or a complete global refcount. */
 export interface HousekeepingIndex {
  formatVersion:1; complete:boolean; inputDigest:Digest; digest:Digest;
- frontier:{target:CaptureTarget; manifestDigest:Digest}[];
+ frontier:{target:CaptureTarget; manifestDigest:Digest; payloadIds:string[]}[];
  items:{key:string; target:CaptureTarget; id:string; role:HousekeepingRole; path:string; bytes:number; selected:boolean; terminal:boolean; sealed:boolean; protected:boolean; required:boolean; dependencies:string[]; requiredBy:string[]}[];
  gaps:{key?:string; from?:string; target?:CaptureTarget; payloadId?:string; use?:string; reason:string}[];
  mentions:{from:string; to:string; use:string}[]; limitations:string[];
+}
+
+export interface HousekeepingPublication {
+ contextId:Id; expectedRevision:number; idempotencyKey:string;
+ id:Id; experiment:HousekeepingExperiment;
+}
+export interface HousekeepingPublicationResult {
+ target:CaptureTarget; record:Ref; history:Ref; digest:Digest;
+ revision:number; replayed:boolean;
+}
+export interface HousekeepingHistory {
+ formatVersion:1; target:CaptureTarget; previousContinuation:Ref[]; evidence:Evidence;
+}
+export interface HousekeepingReadInput {target:CaptureTarget; record?:Ref; maximumBytes?:number;}
+export interface HousekeepingPacket {
+ target:CaptureTarget; availability:'unregistered'|'registered';
+ record?:Ref; sourceDigest?:Digest; current?:boolean;
+ experiment?:HousekeepingExperiment;
+ capture?:{state:'matching'|'changed'|'unregistered'|'unavailable'; digest?:Digest; generation?:number; reason?:string};
+ omittedFields:string[]; limitations:string[];
 }

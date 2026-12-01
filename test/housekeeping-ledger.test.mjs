@@ -112,3 +112,34 @@ test('logical budget refusal rolls back group, fence and retry changes without d
  const held=f.call('reserve',{volume:'v',bytes:1,availableBytes:10,recoveryBytes:1,holder:'work'}).reservation;
  assert.equal(f.ledger.status().reservations[0].id,held.id);
 });
+
+test('settled collection preserves active readers, unknown recovery and newer generations atomically',t=>{
+ const f=fixture(t),first=f.call('define',{group:'a',basis:'v1'}).group;
+ const held=f.call('acquire',{group:'a',basis:'v1',mode:'read',holder:'foreground'}).lease;
+ assert.throws(()=>f.call('collect',{operations:[],groups:[{group:'a',basis:'v1',fence:first.fence}]}),error=>error.code==='CAPABILITY_UNAVAILABLE');
+ f.call('release',{lease:held});f.call('begin',{operationDigest:'p',groups:[{group:'a',basis:'v1'}]});f.call('enter',{operationDigest:'p'});
+ f.call('recordOutcome',{operationDigest:'p',outcome:'unknown',receiptDigest:'unknown'});
+ assert.throws(()=>f.call('collect',{operations:[{operationDigest:'p',phase:'unknown',receiptDigest:'unknown'}],groups:[]}),error=>error.code==='OUTCOME_UNKNOWN');
+ f.call('recordOutcome',{operationDigest:'p',outcome:'complete',receiptDigest:'native-complete'});
+ const next=f.call('define',{group:'a',basis:'v2'}).group;
+ assert.throws(()=>f.call('collect',{operations:[{operationDigest:'p',phase:'complete',receiptDigest:'native-complete'}],groups:[{group:'a',basis:'v1',fence:first.fence}]}),error=>error.code==='REVISION_CONFLICT');
+ assert.equal(f.ledger.status().operations.length,1);assert.equal(f.ledger.group('a').basis,'v2');
+ f.call('collect',{operations:[{operationDigest:'p',phase:'complete',receiptDigest:'native-complete'}],groups:[{group:'a',basis:'v2',fence:next.fence}]});
+ const recreated=f.call('define',{group:'a',basis:'v1'}).group;assert.ok(recreated.fence>next.fence);
+ assert.throws(()=>f.call('release',{lease:held}),error=>error.code==='LEASE_STALE');
+});
+
+test('hundreds of settled cycles keep coordination bounded without repeating a collected mutation',t=>{
+ const f=fixture(t,{maximumGroups:2,maximumReceipts:8});let oldRequest,previousFence=0,maximumLogicalBytes=0;
+ for(let i=0;i<300;i++){
+  const request={group:'cohort',basis:'basis-'+i,expectedRevision:f.ledger.revision(),idempotencyKey:randomUUID()};if(i===0)oldRequest=request;
+  const group=f.ledger.define(request).group;assert.ok(group.fence>previousFence);previousFence=group.fence;
+  f.call('begin',{operationDigest:'op-'+i,groups:[{group:'cohort',basis:group.basis}]});f.call('enter',{operationDigest:'op-'+i});
+  f.call('recordOutcome',{operationDigest:'op-'+i,outcome:'complete',receiptDigest:'native-receipt-'+i});
+  f.call('collect',{operations:[{operationDigest:'op-'+i,phase:'complete',receiptDigest:'native-receipt-'+i}],groups:[{group:'cohort',basis:group.basis,fence:group.fence}]});
+  const status=f.ledger.status();assert.equal(status.groups.length,0);assert.equal(status.operations.length,0);assert.ok(status.receiptCount<=8);maximumLogicalBytes=Math.max(maximumLogicalBytes,status.logicalBytes);
+ }
+ assert.ok(maximumLogicalBytes<16384,String(maximumLogicalBytes));
+ assert.throws(()=>f.ledger.define(oldRequest),error=>error.code==='REVISION_CONFLICT');
+ const other=f.open();assert.equal(other.status().operations.length,0);assert.equal(other.fence(),previousFence);
+});

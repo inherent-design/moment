@@ -732,4 +732,10 @@ export const storageEnrollment=(request,session,key)=>coreBoolean(Core.storage_e
 
 export const captureProtection=payload=>coreBoolean(Core.capture_protection(codecText(payload.kind),count(payload.pins.length)));
 
+export function housekeepingIndexRoot(role,selected,terminal,obligation){
+ if([selected,terminal,obligation].some(value=>typeof value!=='boolean'))fail('INVALID_ARGUMENT','Index roots require explicit observed obligations');
+ return coreBoolean(Core.housekeeping_index_root(codecText(role),selected,terminal,obligation));
+}
+export const housekeepingUseRoot=use=>coreBoolean(Core.housekeeping_use_root(codecText(use)));
+
 export const storageInitialization=(source,stage,intent,system,plan)=>coreBoolean(Core.storage_initialization(source===null,intent!==undefined,count(storageVersion(intent?.formatVersion)?intent.formatVersion:0),codecText(typeof intent?.component==='string'?intent.component:''),codecText(stage),codecText(typeof intent?.systemId==='string'?intent.systemId:''),codecText(system),codecText(typeof intent?.planDigest==='string'?intent.planDigest:''),codecText(plan)));

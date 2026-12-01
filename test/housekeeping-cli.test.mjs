@@ -1,0 +1,40 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {start,stop,cli} from './daemon-fixture.mjs';
+import {createClient} from '../runtime/client.mjs';
+import {issueCredential} from '../runtime/credentials.mjs';
+import {limits,incident} from './helpers.mjs';
+import {canonical,bytesDigest} from '../runtime/json.mjs';
+
+test('actual CLI publishes and a fresh consumer retrieves original evidence without silent owner fallback',async t=>{
+ const root=mkdtempSync(join(tmpdir(),'mhc-')),child=await start(root);
+ t.after(async()=>{await stop(child);rmSync(root,{recursive:true,force:true});});
+ const client=createClient(root),contextId=randomUUID(),incidentId=randomUUID(),call=async(method,input)=>{const r=await client.call(method,input);assert.equal(r.ok,true,JSON.stringify(r));return r.value;};
+ await call('context.create',{id:contextId,label:'Owned CLI package',bootstrapProfile:'owner-local',idempotencyKey:randomUUID(),limits});
+ await call('incident.create',{contextId,id:incidentId,incident,expectedRevision:1,idempotencyKey:randomUUID()});
+ const target={systemId:JSON.parse(readFileSync(join(root,'registry.json'))).systemId,contextId,incidentId},evidence={sources:[],method:'Actual owned CLI fixture',artifactDigests:[]},dir=join(root,'incidents',incidentId,'captures');mkdirSync(dir,{recursive:true,mode:0o700});
+ const original='Original negative: retry must distinguish missing input from repaired behavior.\n';writeFileSync(join(dir,'negative.txt'),original);
+ const save=(name,value)=>{const path=join(root,name);writeFileSync(path,canonical(value),{mode:0o600});return path;};
+ const run=(args,{credential=join(root,'runtime/owner.json'),json=true}={})=>{
+  const result=spawnSync(process.execPath,[cli.pathname,...args],{env:{...process.env,MOMENT_HOME:root,MOMENT_CREDENTIAL_FILE:credential},encoding:'utf8',timeout:15000});
+  assert.equal(result.signal,null,result.stderr);assert.equal(result.stderr,'');return {status:result.status,...(json?JSON.parse(result.stdout):{text:result.stdout})};
+ };
+ const manifest={formatVersion:1,id:randomUUID(),target,generation:1,run:{id:'owned-cli-run',category:'cli-resumption',state:'completed',current:false,order:1,pins:[],dependencies:[]},provenance:{dirtyInputDigests:[],tools:['Owned Node CLI'],commands:['Observe original negative'],environment:[],outcomes:['negative'],limitations:[]},claims:[{id:'negative',summary:'Original fixture negative',outcome:'observed',sources:[],payloadIds:['witness'],limitations:[]}],payloads:[{id:'witness',path:'captures/negative.txt',kind:'observation',bytes:Buffer.byteLength(original),digest:bytesDigest(original),pins:[],dependencies:[],requiredBy:['negative'],availability:{kind:'present'}}],continuation:{summary:'Retain negative and next action',unresolved:[]},evidence};
+ const capture=run(['captures','record','--file',save('capture.json',{contextId,expectedRevision:2,idempotencyKey:randomUUID(),manifest}),'--json']);assert.equal(capture.status,0,JSON.stringify(capture));
+ const experiment={formatVersion:1,id:manifest.run.id,target,manifestDigest:capture.value.digest,artifacts:[{id:'witness',role:'witness'}],resumption:{question:'Can a fresh consumer recover a useful original?',outcome:'Observed negative; no repaired-behavior claim',nextAction:'Read negative.txt and test missing-input handling',unresolved:['Cause is not established'],inputs:[{label:'Historical full environment',identity:'not-retained',availability:'unavailable',effort:'Requires a new independently qualified environment'}],witnesses:[{artifact:{target,payloadId:'witness'},rationale:'Original negative attribution'}],dependencies:[],recipe:[],replayability:'intentionally-unavailable',limitations:['Historical full environment replay is intentionally unavailable; original negative remains.']},evidence:{...evidence,sources:[capture.value.record]}};
+ const input={contextId,expectedRevision:(await call('context.get',{contextId})).revision,idempotencyKey:randomUUID(),id:randomUUID(),experiment},file=save('package.json',input);
+ const delegate=issueCredential(root,randomUUID(),{}),denied=run(['housekeeping','record','--file',file,'--json'],{credential:delegate});assert.equal(denied.status,1);assert.equal(denied.error.code,'FORBIDDEN');
+ const published=run(['housekeeping','record','--file',file,'--json']);assert.equal(published.status,0,JSON.stringify(published));assert.equal(published.value.replayed,false);
+ assert.equal(run(['housekeeping','record','--file',file,'--json']).value.replayed,true);
+ const fresh=run(['housekeeping','read','--context',contextId,'--incident',incidentId,'--json']);assert.equal(fresh.value.current,true);assert.deepEqual(fresh.value.experiment,experiment);
+ const availability=run(['captures','read','--context',contextId,'--incident',incidentId,'--payloads','["witness"]','--json']);assert.equal(availability.value.payloads[0].observation,'present-unverified');
+ assert.equal(readFileSync(join(root,'incidents',incidentId,availability.value.payloads[0].path),'utf8'),original);
+ const human=run(['housekeeping','read','--context',contextId,'--incident',incidentId],{json:false});assert.match(human.text,/Replayability: intentionally-unavailable/);assert.match(human.text,/Next: Read negative.txt/);
+ const absent=run(['housekeeping','read','--context',contextId,'--incident',incidentId,'--json'],{credential:join(root,'absent-credential.json')});assert.equal(absent.status,1);assert.equal(absent.error.code,'UNAUTHENTICATED');
+ const malformed=run(['housekeeping','read','--context',contextId,'--incident',incidentId,'--maximum-bytes','NaN','--json']);assert.equal(malformed.status,1);assert.equal(malformed.error.code,'INVALID_ARGUMENT');
+});

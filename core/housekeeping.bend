@@ -22,6 +22,12 @@ def protected_role(role: String) -> Bool:
 def reducible_role(role: String) -> Bool:
   Text.contains(Con{"environment", Con{"staging", Con{"intermediate", Nil{}}}}, role)
 
+def index_root(+role: String, selected: Bool, terminal: Bool, obligation: Bool) -> Bool:
+  Bool.or(obligation, Bool.or(Bool.not(terminal), Bool.or(Text.contains(Con{"result", Con{"witness", Con{"shared-input", Nil{}}}}, role), Bool.and(selected, String.eq(role, "environment")))))
+
+def use_root(+use: String) -> Bool:
+  Bool.or(String.eq(use, "support"), String.eq(use, "pin"))
+
 # A candidate still needs the existing native preservation/authority boundary.
 def decision(+role: String, protected: Bool, selected: Bool, terminal: Bool, sealed: Bool, coverage: Bool, required: Bool, readers: Bool, policy: Bool, evidence: Bool, loss: Bool) -> Decision:
   Bool.pick(Decision, Bool.or(protected, protected_role(role)), HousekeepingKeepProtected{},

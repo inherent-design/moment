@@ -128,3 +128,26 @@ test('space reservation uses checked arithmetic and acquisition excludes writers
   assert.equal(housekeepingAcquire({held:true,writer:false,retiring:false,write:true}),false);
   assert.equal(housekeepingAcquire({held:false,writer:false,retiring:false,write:true}),true);
 });
+
+test('a paged cohort inherits its root role while member witnesses and protected paths retain their obligations',()=>{
+ const a=fixture(1,{role:'staging'}),b=fixture(2),c=fixture(3),leaf=a.payloads[0];
+ const members=Array.from({length:400},(_,i)=>({...leaf,id:'member-'+i,path:'captures/group/'+i+'.jar',parentTree:'input'}));
+ members[2].path='captures/group/saves/level.dat';
+ const tree={...leaf,path:'captures/group',kind:'tree',bytes:2800,availability:{kind:'members'},membership:{files:400,pages:Array.from({length:7},(_,index)=>({index,digest:'sha256:'+'3'.repeat(64),record:{systemId,contextId,id:randomUUID()}}))}};
+ a.payloads=[tree,...members];a.manifest={...a.manifest,formatVersion:2,payloads:[tree]};a.experiment.artifacts.push({id:'member-1',role:'witness'});a.experiment.manifestDigest=digest(a.manifest);
+ const index=buildHousekeepingIndex([a,b,c],{complete:true});
+ assert.equal(index.complete,true);assert.equal(index.frontier[0].payloadIds.length,401);
+ assert.equal(index.items.find(x=>x.id==='member-0').role,'staging');assert.equal(index.items.find(x=>x.id==='member-0').required,false);
+ assert.equal(index.items.find(x=>x.id==='member-1').required,true);assert.equal(index.items.find(x=>x.id==='member-2').protected,true);
+ assert.throws(()=>buildHousekeepingIndex([{...a,payloads:Array(4225).fill(leaf)}],{complete:true}),error=>error.code==='LIMIT_EXCEEDED');
+});
+
+test('explicit support and pin obligations remain roots when their declaring experiment is no longer selected',()=>{
+ for(const use of ['support','pin']){
+  const a=fixture(1,{role:'staging'}),b=fixture(2,{role:'staging'}),c=fixture(3,{role:'staging'});
+  a.experiment.resumption.dependencies=[{target:b.experiment.target,payloadId:'input',use}];
+  const index=buildHousekeepingIndex([a,b,c],{complete:true});
+  assert.equal(index.items.find(x=>x.key===artifactKey(a.experiment.target,'input')).selected,false);
+  assert.equal(index.items.find(x=>x.key===artifactKey(b.experiment.target,'input')).required,true,use);
+ }
+});

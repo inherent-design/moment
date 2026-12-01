@@ -10,7 +10,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { bindingMap, exposedOperations, catalogIdentity, catalog } from '../runtime/bindings.mjs';
 import { createClient } from '../runtime/client.mjs';
-import { digest, bytesDigest } from '../runtime/json.mjs';
+import { digest, bytesDigest, DomainError } from '../runtime/json.mjs';
 import {installGuidance} from '../runtime/guidance-commands.mjs';
 import { installVerifier } from '../runtime/providers/bytes-runtime.mjs';
 import { recommendedLimits } from '../runtime/providers/bytes-definition.mjs';
@@ -19,6 +19,7 @@ import { createManaged } from '../runtime/managed.mjs';
 import { managedMethods } from '../runtime/operations.mjs';
 import { promptSchema } from '../runtime/builtins.mjs';
 import { SessionMemory } from '../runtime/session-memory.mjs';
+import {publishCapture} from '../runtime/captures.mjs';
 import { issueCredential } from '../runtime/credentials.mjs';
 import { start, stop, cli } from './daemon-fixture.mjs';
 import { limits, incident } from './helpers.mjs';
@@ -234,7 +235,7 @@ test('every continuity tool executes a connected admitted workflow with native-e
     if(operation==='events.read') {
       assert.equal(typeof result.value.nextCursor,'string');assert.equal(typeof other.value.nextCursor,'string');
       const {nextCursor:a,...first}=result.value,{nextCursor:b,...second}=other.value;assert.deepEqual(first,second);
-    } else if(['memory.configure','memory.focus'].includes(operation)) {const {replayed:a,...first}=result.value,{replayed:b,...second}=other.value;assert.equal(a,false);assert.equal(b,true);assert.deepEqual(first,second);}
+    } else if(['memory.configure','memory.focus','housekeeping.record'].includes(operation)) {const {replayed:a,...first}=result.value,{replayed:b,...second}=other.value;assert.equal(a,false);assert.equal(b,true);assert.deepEqual(first,second);}
     else assert.deepEqual(result,other);
     if(!managedMethods.includes(operation)) {
       const cli=cliResult(root,operation,input);
@@ -263,6 +264,13 @@ test('every continuity tool executes a connected admitted workflow with native-e
   await equivalent('workspace.attach',{contextId,incidentId});
   await equivalent('workspace.read',{target:{systemId:system.systemId,contextId,incidentId},detailRefs:[ref(sourceId)]});
   await equivalent('captures.read',{target:{systemId:system.systemId,contextId,incidentId}});
+  const housekeepingId=randomUUID(),housekeepingTarget={systemId:system.systemId,contextId,incidentId:housekeepingId};
+  await write('incident.create',{id:housekeepingId,incident:{...incident,purpose:'Owned SDK experiment; parent work remains independent'}});
+  const packageManifest={formatVersion:1,id:randomUUID(),target:housekeepingTarget,generation:1,run:{id:'sdk-run',category:'sdk-package',state:'active',current:true,order:1,pins:[],dependencies:[]},provenance:{dirtyInputDigests:[],tools:[],commands:[],environment:[],outcomes:[],limitations:[]},claims:[],payloads:[],continuation:{summary:'Inline SDK result',unresolved:[]},evidence:{...evidence,sources:[ref(sourceId)]}};
+  const packageCapture=await publishCapture(root,{contextId,expectedRevision:(await context()).revision,idempotencyKey:randomUUID(),manifest:packageManifest},async(method,input)=>{const r=await native.call(method,input);if(!r.ok)throw new DomainError(r.error.code,r.error.message,r.error.retry);return r.value;});
+  const experiment={formatVersion:1,id:'sdk-run',target:housekeepingTarget,parent:{systemId:system.systemId,contextId,incidentId},manifestDigest:packageCapture.digest,artifacts:[],resumption:{question:'Can the real SDK retain this package?',outcome:'Inline admitted source',nextAction:'Read the exact package before any next work',unresolved:[],inputs:[],witnesses:[],dependencies:[],recipe:[],replayability:'intentionally-unavailable',limitations:['No runnable environment is claimed by this SDK fixture.']},evidence:{...evidence,sources:[packageCapture.record]}};
+  await equivalent('housekeeping.record',{contextId,expectedRevision:(await context()).revision,idempotencyKey:randomUUID(),id:randomUUID(),experiment});
+  await equivalent('housekeeping.read',{target:housekeepingTarget});
   await equivalent('graph.query',{contextId,selector:{ids:[sourceId],assertionStatus:'asserted'},limit:20});
   const basis=await context(),proposalId=randomUUID(),reified=randomUUID();
   await write('transition.propose',{proposal:{id:proposalId,incidentId,basisRevision:basis.revision,policy:basis.policy,changes:[{kind:'record.put',record:{kind:'atom',id:reified,schema,value:'Admitted reification'}}],executions:[],evidence:{...evidence,sources:[ref(sourceId)]}}});
