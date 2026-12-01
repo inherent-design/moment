@@ -1,0 +1,29 @@
+import type {Id,Digest,Evidence} from './index.js';
+import type {CaptureTarget} from './captures.js';
+
+/** A role expresses intended retention; it grants no effect authority. */
+export type HousekeepingRole = 'shared-input'|'environment'|'staging'|'intermediate'|'result'|'witness'|'source'|'world'|'state'|'recovery'|'private'|'release'|'unknown';
+export interface HousekeepingArtifactRef {target:CaptureTarget; payloadId:string;}
+export interface HousekeepingDependency extends HousekeepingArtifactRef {use:'mention'|'support'|'runtime'|'pin';}
+export interface HousekeepingResumption {
+ question:string; outcome:string; nextAction:string; unresolved:string[];
+ inputs:{label:string; identity:string; availability:'present'|'fetch-required'|'rebuild-required'|'unavailable'; effort:string}[];
+ witnesses:{artifact:HousekeepingArtifactRef; rationale:string}[];
+ dependencies:HousekeepingDependency[]; recipe:string[];
+ replayability:'runnable'|'exact-materialization'|'rebuild-with-effort'|'intentionally-unavailable';
+ limitations:string[];
+}
+/** One bounded capture run/child incident; its ongoing parent need not finish. */
+export interface HousekeepingExperiment {
+ formatVersion:1; id:Id; target:CaptureTarget; parent?:CaptureTarget;
+ manifestDigest:Digest; artifacts:{id:string; role:HousekeepingRole}[];
+ resumption:HousekeepingResumption; evidence:Evidence;
+}
+/** Rebuildable observations, not an authority or a complete global refcount. */
+export interface HousekeepingIndex {
+ formatVersion:1; complete:boolean; inputDigest:Digest; digest:Digest;
+ frontier:{target:CaptureTarget; manifestDigest:Digest}[];
+ items:{key:string; target:CaptureTarget; id:string; role:HousekeepingRole; path:string; bytes:number; selected:boolean; terminal:boolean; sealed:boolean; protected:boolean; required:boolean; dependencies:string[]; requiredBy:string[]}[];
+ gaps:{key?:string; from?:string; target?:CaptureTarget; payloadId?:string; use?:string; reason:string}[];
+ mentions:{from:string; to:string; use:string}[]; limitations:string[];
+}

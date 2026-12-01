@@ -14,6 +14,7 @@ import ./memory-adapters.bend as MA
 import ./memory-retention.bend as MR
 import ./captures.bend as Caps
 import ./storage.bend as Storage
+import ./housekeeping.bend as HK
 
 law deny_precedence:
   for permits: Core.Truth
@@ -1298,3 +1299,30 @@ law capture_dependency_admission_blocks_needed_candidate:
 
 law capture_dependency_admission_preserves_useful_candidate:
   {Core.capture_retention_dependencies(Caps.CaptureRetentionCandidateMeaning{}, False{}) == Caps.CaptureRetentionCandidateMeaning{} : Caps.Retention}
+
+
+law housekeeping_protection_precedes_policy:
+  for policy: Bool
+  {Core.housekeeping_decision("staging", True{}, False{}, True{}, True{}, True{}, False{}, False{}, policy, True{}, True{}) == HK.HousekeepingKeepProtected{} : HK.Decision}
+
+law housekeeping_selected_environment_is_kept:
+  {Core.housekeeping_decision("environment", False{}, True{}, True{}, True{}, True{}, False{}, False{}, True{}, True{}, True{}) == HK.HousekeepingKeepSelected{} : HK.Decision}
+
+law housekeeping_terminal_staging_can_be_reduced:
+  {Core.housekeeping_decision("staging", False{}, True{}, True{}, True{}, True{}, False{}, False{}, True{}, True{}, True{}) == HK.HousekeepingCandidate{} : HK.Decision}
+
+law housekeeping_incomplete_frontier_defers:
+  {Core.housekeeping_decision("staging", False{}, False{}, True{}, True{}, False{}, False{}, False{}, True{}, True{}, True{}) == HK.HousekeepingDeferCoverage{} : HK.Decision}
+
+law housekeeping_unknown_loss_defers:
+  {Core.housekeeping_decision("staging", False{}, False{}, True{}, True{}, True{}, False{}, False{}, True{}, True{}, False{}) == HK.HousekeepingDeferLoss{} : HK.Decision}
+
+law housekeeping_readers_defer_cutover:
+  {Core.housekeeping_decision("staging", False{}, False{}, True{}, True{}, True{}, False{}, True{}, True{}, True{}, True{}) == HK.HousekeepingDeferReaders{} : HK.Decision}
+
+law housekeeping_retiring_blocks_new_reader:
+  for held: Bool
+  {Core.housekeeping_acquire(held, False{}, True{}, False{}) == False{} : Bool}
+
+law housekeeping_independent_reader_is_useful:
+  {Core.housekeeping_acquire(True{}, False{}, False{}, False{}) == True{} : Bool}

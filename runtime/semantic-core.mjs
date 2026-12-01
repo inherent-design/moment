@@ -714,6 +714,20 @@ export const captureLockReclaim=(lock,target,operation,retired)=>coreBoolean(Cor
 
 export const captureSum=values=>amountValue(Core.capture_sum(list(values.map(count))));
 
+const housekeepingTags=['HousekeepingKeepProtected','HousekeepingKeepSelected','HousekeepingKeepActive','HousekeepingKeepRequired','HousekeepingDeferClassification','HousekeepingDeferCoverage','HousekeepingDeferPolicy','HousekeepingDeferEvidence','HousekeepingDeferReaders','HousekeepingDeferLoss','HousekeepingCandidate'];
+export function housekeepingDecision(facts){
+ const fields=['protected','selected','terminal','sealed','coverage','required','readers','policy','evidence','loss'];
+ if(!facts||typeof facts.role!=='string'||Object.keys(facts).length!==fields.length+1||Object.keys(facts).some(key=>key!=='role'&&!fields.includes(key))||fields.some(key=>typeof facts[key]!=='boolean'))fail('INVALID_ARGUMENT','Housekeeping requires explicit typed boundary observations');
+ return captureTag(Core.housekeeping_decision(codecText(facts.role),...fields.map(key=>facts[key])),housekeepingTags);
+}
+export const housekeepingProtectedRole=role=>coreBoolean(Core.housekeeping_protected_role(codecText(role)));
+export const housekeepingCapacity=(available,reservations)=>coreBoolean(Core.housekeeping_capacity(count(available),list(reservations.map(count))));
+export function housekeepingAcquire(facts){
+ const fields=['held','writer','retiring','write'];
+ if(!facts||Object.keys(facts).length!==fields.length||fields.some(key=>typeof facts[key]!=='boolean'))fail('INVALID_ARGUMENT','Housekeeping acquisition requires explicit holder observations');
+ return coreBoolean(Core.housekeeping_acquire(...fields.map(key=>facts[key])));
+}
+
 export const storageEnrollment=(request,session,key)=>coreBoolean(Core.storage_enrollment(canonical(request.session),canonical(session),codecText(request.idempotencyKey),codecText(key),request.enabled===true));
 
 export const captureProtection=payload=>coreBoolean(Core.capture_protection(codecText(payload.kind),count(payload.pins.length)));

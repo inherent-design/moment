@@ -3786,6 +3786,52 @@ function $storage_initialization(_absent_0, _present_0, _version_0, _component_0
   return $Bool_and(_absent_0, $$Bool_and(_present_0, $$Bool_and($$storage_version_one(_version_0), $$Bool_and($$String_eq(_component_0, "memory"), $$Bool_and($$String_eq(_stage_0, "verified"), $$Bool_and($$String_eq(_actual_system_0, _expected_system_0), $$String_eq(_actual_plan_0, _expected_plan_0)))))));
 }
 
+function $housekeeping_protected_role(_role_0) {
+  return $collections_contains({$: "Con", "head": "source", "tail": {$: "Con", "head": "world", "tail": {$: "Con", "head": "state", "tail": {$: "Con", "head": "recovery", "tail": {$: "Con", "head": "private", "tail": {$: "Con", "head": "release", "tail": {$: "Nil"}}}}}}}, _role_0);
+}
+
+function $housekeeping_reducible_role(_role_0) {
+  return $collections_contains({$: "Con", "head": "environment", "tail": {$: "Con", "head": "staging", "tail": {$: "Con", "head": "intermediate", "tail": {$: "Nil"}}}}, _role_0);
+}
+
+function $housekeeping_decision(_role_0, _protected_0, _selected_0, _terminal_0, _sealed_0, _coverage_0, _required_0, _readers_0, _policy_0, _evidence_0, _loss_0) {
+  const _x_0 = $$housekeeping_protected_role(_role_0);
+  return $Bool_pick((_protected_0 || _x_0), {$: "HousekeepingKeepProtected"}, $$Bool_pick(_required_0, {$: "HousekeepingKeepRequired"}, $$Bool_pick($$Bool_and(_selected_0, $$String_eq(_role_0, "environment")), {$: "HousekeepingKeepSelected"}, $$Bool_pick($$Bool_not(_terminal_0), {$: "HousekeepingKeepActive"}, $$Bool_pick($$Bool_not($$housekeeping_reducible_role(_role_0)), {$: "HousekeepingDeferClassification"}, $$Bool_pick($$Bool_not($$Bool_and(_sealed_0, _evidence_0)), {$: "HousekeepingDeferEvidence"}, $$Bool_pick($$Bool_not(_coverage_0), {$: "HousekeepingDeferCoverage"}, $$Bool_pick($$Bool_not(_policy_0), {$: "HousekeepingDeferPolicy"}, $$Bool_pick(_readers_0, {$: "HousekeepingDeferReaders"}, $$Bool_pick(_loss_0, {$: "HousekeepingCandidate"}, {$: "HousekeepingDeferLoss"}))))))))));
+}
+
+function $housekeeping_capacity_total(_available_0, _total_0) {
+  if (_total_0.$ === "BudgetOverflow") {
+    return false;
+  } else {
+    const _total_1 = _total_0["count"];
+    return $accounting_le(_total_1, _available_0);
+  }
+}
+
+function $housekeeping_capacity(_available_0, _reservations_0) {
+  return $housekeeping_capacity_total(_available_0, $$captures_sum(_reservations_0));
+}
+
+function $housekeeping_acquire(_held_0, _writer_0, _retiring_0, _write_0) {
+  return $Bool_and($$Bool_not(_retiring_0), $$Bool_and($$Bool_not(_writer_0), $$Bool_not($$Bool_and(_write_0, _held_0))));
+}
+
+function $housekeeping_decision_1(_role_0, _protected_0, _selected_0, _terminal_0, _sealed_0, _coverage_0, _required_0, _readers_0, _policy_0, _evidence_0, _loss_0) {
+  return $housekeeping_decision(_role_0, _protected_0, _selected_0, _terminal_0, _sealed_0, _coverage_0, _required_0, _readers_0, _policy_0, _evidence_0, _loss_0);
+}
+
+function $housekeeping_protected_role_1(_role_0) {
+  return $housekeeping_protected_role(_role_0);
+}
+
+function $housekeeping_capacity_1(_available_0, _reservations_0) {
+  return $housekeeping_capacity(_available_0, _reservations_0);
+}
+
+function $housekeeping_acquire_1(_held_0, _writer_0, _retiring_0, _write_0) {
+  return $housekeeping_acquire(_held_0, _writer_0, _retiring_0, _write_0);
+}
+
 function $execution_step_1(_state_0, _action_0) {
   return $execution_step(_state_0, _action_0);
 }
@@ -5784,6 +5830,9 @@ const $$captures_active_fold = $captures_active_fold;
 const $$captures_dependency_advance = $captures_dependency_advance;
 const $$captures_retention_admission = $captures_retention_admission;
 const $$storage_version_one = $storage_version_one;
+const $$housekeeping_protected_role = $housekeeping_protected_role;
+const $$housekeeping_reducible_role = $housekeeping_reducible_role;
+const $$captures_sum = $captures_sum;
 const $$truth_all = $truth_all;
 const $$truth_any = $truth_any;
 const $$same_scope = $same_scope;
@@ -6201,6 +6250,16 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "storage:conversion_needed": run_lib((a0) => run_loop($storage_conversion_needed(str_in(a0))), 1),
   "storage:enrollment": run_lib((a0,a1,a2,a3,a4) => run_loop($storage_enrollment(str_in(a0),str_in(a1),str_in(a2),str_in(a3),a4)), 5),
   "storage:initialization": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8) => run_loop($storage_initialization(a0,a1,a2,str_in(a3),str_in(a4),str_in(a5),str_in(a6),str_in(a7),str_in(a8))), 9),
+  "housekeeping:protected_role": run_lib((a0) => run_loop($housekeeping_protected_role(str_in(a0))), 1),
+  "housekeeping:reducible_role": run_lib((a0) => run_loop($housekeeping_reducible_role(str_in(a0))), 1),
+  "housekeeping:decision": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10) => run_loop($housekeeping_decision(str_in(a0),a1,a2,a3,a4,a5,a6,a7,a8,a9,a10)), 11),
+  "housekeeping:capacity_total": run_lib((a0,a1) => run_loop($housekeeping_capacity_total(a0,a1)), 2),
+  "housekeeping:capacity": run_lib((a0,a1) => run_loop($housekeeping_capacity(a0,a1)), 2),
+  "housekeeping:acquire": run_lib((a0,a1,a2,a3) => run_loop($housekeeping_acquire(a0,a1,a2,a3)), 4),
+  "housekeeping_decision": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10) => run_loop($housekeeping_decision_1(str_in(a0),a1,a2,a3,a4,a5,a6,a7,a8,a9,a10)), 11),
+  "housekeeping_protected_role": run_lib((a0) => run_loop($housekeeping_protected_role_1(str_in(a0))), 1),
+  "housekeeping_capacity": run_lib((a0,a1) => run_loop($housekeeping_capacity_1(a0,a1)), 2),
+  "housekeeping_acquire": run_lib((a0,a1,a2,a3) => run_loop($housekeeping_acquire_1(a0,a1,a2,a3)), 4),
   "execution_step": run_lib((a0,a1) => run_loop($execution_step_1(a0,a1)), 2),
   "execution_terminal": run_lib((a0) => run_loop($execution_terminal_1(a0)), 1),
   "topology_check": run_lib((a0,a1,a2,a3,a4,a5,a6) => run_loop($topology_check_1(a0,a1,a2,a3,a4,a5,a6)), 7),

@@ -1,5 +1,6 @@
 import type {CaptureReadInput,CapturePacket} from './captures.js';
 export type * from './captures.js';
+export type * from './housekeeping.js';
 /** Moment 0.1 draft. Shapes are normative; reference documents own semantics. */
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type Id = string;

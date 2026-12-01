@@ -1114,3 +1114,28 @@ def Laws.capture_dependency_admission_blocks_needed_candidate():
 
 def Laws.capture_dependency_admission_preserves_useful_candidate():
   {==}
+
+
+def Laws.housekeeping_protection_precedes_policy(policy):
+  {==}
+
+def Laws.housekeeping_selected_environment_is_kept():
+  {==}
+
+def Laws.housekeeping_terminal_staging_can_be_reduced():
+  {==}
+
+def Laws.housekeeping_incomplete_frontier_defers():
+  {==}
+
+def Laws.housekeeping_unknown_loss_defers():
+  {==}
+
+def Laws.housekeeping_readers_defer_cutover():
+  {==}
+
+def Laws.housekeeping_retiring_blocks_new_reader(held):
+  {==}
+
+def Laws.housekeeping_independent_reader_is_useful():
+  {==}

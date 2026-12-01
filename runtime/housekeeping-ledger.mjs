@@ -1,0 +1,187 @@
+import {DatabaseSync} from 'node:sqlite';
+import {openSync,closeSync,lstatSync,mkdirSync,constants} from 'node:fs';
+import {dirname,isAbsolute} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {canonical,digest,fail} from './json.mjs';
+import {counterNext,housekeepingAcquire,housekeepingCapacity} from './semantic-core.mjs';
+
+const tables={
+ metadata:'CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL)',
+ groups:'CREATE TABLE groups(id TEXT PRIMARY KEY,basis TEXT NOT NULL,fence INTEGER NOT NULL,retiring TEXT)',
+ holders:'CREATE TABLE holders(id TEXT PRIMARY KEY,group_id TEXT NOT NULL REFERENCES groups(id),fence INTEGER NOT NULL,mode TEXT NOT NULL,token TEXT NOT NULL,holder TEXT NOT NULL)',
+ operations:'CREATE TABLE operations(id TEXT PRIMARY KEY,phase TEXT NOT NULL,basis TEXT NOT NULL,receipt TEXT)',
+ reservations:'CREATE TABLE reservations(id TEXT PRIMARY KEY,volume TEXT NOT NULL,bytes INTEGER NOT NULL,token TEXT NOT NULL,holder TEXT NOT NULL)',
+ receipts:'CREATE TABLE receipts(revision INTEGER PRIMARY KEY,key TEXT UNIQUE NOT NULL,digest TEXT NOT NULL,value TEXT NOT NULL)'
+};
+const text=(value,label)=>{if(typeof value!=='string'||!value.length||Buffer.byteLength(value)>4096)fail('INVALID_ARGUMENT',label+' requires bounded nonempty text');return value;};
+const count=(value,label)=>{if(!Number.isSafeInteger(value)||value<0)fail('INVALID_ARGUMENT',label+' requires a safe nonnegative integer');return value;};
+
+/** Private cooperative coordination. This ledger cannot authorize an FS effect.
+ * Only a controller that separately validates current native receipts may settle
+ * an effect. Unmanaged readers and OS/path races remain native obligations.
+ */
+export class HousekeepingLedger{
+ constructor(filename,systemId,{maximumGroups=256,maximumHolders=256,maximumReceipts=64,maximumBytes=8*1024*1024}={}){
+  if(!isAbsolute(filename))fail('INVALID_ARGUMENT','Housekeeping ledger path must be absolute');
+  for(const [name,value]of Object.entries({maximumGroups,maximumHolders,maximumReceipts}))if(!Number.isSafeInteger(value)||value<1||value>4096)fail('INVALID_ARGUMENT','Invalid '+name);
+  if(!Number.isSafeInteger(maximumBytes)||maximumBytes<1024||maximumBytes>64*1024*1024)fail('INVALID_ARGUMENT','Invalid housekeeping byte budget');
+  this.bounds={maximumGroups,maximumHolders,maximumReceipts,maximumBytes};
+  mkdirSync(dirname(filename),{recursive:true,mode:0o700});
+  const dir=lstatSync(dirname(filename));if(!dir.isDirectory()||dir.isSymbolicLink()||dir.uid!==process.getuid()||dir.mode&0o077)fail('IDENTITY_CONFLICT','Housekeeping directory must be private and owned');
+  const fd=openSync(filename,constants.O_RDWR|constants.O_CREAT|constants.O_NOFOLLOW,0o600);closeSync(fd);
+  const stat=lstatSync(filename);if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==process.getuid()||stat.mode&0o077||stat.nlink!==1)fail('IDENTITY_CONFLICT','Housekeeping ledger must be a private independent regular file');
+  this.db=new DatabaseSync(filename);
+  try{
+   this.db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;');
+   let version=this.db.prepare('PRAGMA user_version').get().user_version;
+   const objects=this.db.prepare("SELECT name,type,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all();
+   if(version===0&&objects.length===0){
+    this.db.exec('BEGIN IMMEDIATE');
+    try{
+     // Another initializer may have committed while BEGIN was waiting.
+     const currentVersion=this.db.prepare('PRAGMA user_version').get().user_version,currentObjects=this.db.prepare("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").all();
+     if(currentVersion===0&&currentObjects.length===0){for(const sql of Object.values(tables))this.db.exec(sql);this.db.exec('PRAGMA user_version=1');for(const [key,value]of Object.entries({systemId,revision:'0',fence:'0'}))this.db.prepare('INSERT INTO metadata VALUES (?,?)').run(key,value);}
+     this.db.exec('COMMIT');
+    }
+    catch(error){this.db.exec('ROLLBACK');throw error;}
+    version=this.db.prepare('PRAGMA user_version').get().user_version;
+   }
+   if(version!==1)fail('UNSUPPORTED_VERSION','Unsupported housekeeping ledger version; preserve it for inspection');
+   const actual=this.db.prepare("SELECT name,type,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all();
+   if(actual.length!==Object.keys(tables).length||actual.some(row=>row.type!=='table'||tables[row.name]!==row.sql))fail('UNSUPPORTED_VERSION','Unsupported housekeeping ledger layout; preserve its state');
+   const keys=this.db.prepare('SELECT key FROM metadata ORDER BY key').all().map(row=>row.key);
+   if(canonical(keys)!==canonical(['fence','revision','systemId']))fail('UNSUPPORTED_VERSION','Unsupported housekeeping metadata; preserve its state');
+   if(this.meta('systemId')!==systemId)fail('IDENTITY_CONFLICT','Housekeeping ledger belongs to another system');
+   this.revision();this.fence();
+   this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
+  }catch(error){this.db.close();throw error;}
+ }
+ close(){this.db.close();}
+ meta(key){return this.db.prepare('SELECT value FROM metadata WHERE key=?').get(key)?.value;}
+ metadataCount(key){const raw=this.meta(key);if(typeof raw!=='string'||!/^(0|[1-9][0-9]*)$/.test(raw))fail('UNSUPPORTED_VERSION','Invalid housekeeping counter; preserve its state');return count(Number(raw),'Housekeeping '+key);}
+ revision(){return this.metadataCount('revision');}
+ fence(){return this.metadataCount('fence');}
+ nextFence(){const next=counterNext(this.fence(),'Housekeeping fence');this.db.prepare("UPDATE metadata SET value=? WHERE key='fence'").run(String(next));return next;}
+ change(method,input,fn){
+  text(input.idempotencyKey,'Retry key');count(input.expectedRevision,'Expected revision');
+  const fingerprint=digest({method,input});
+  this.db.exec('BEGIN IMMEDIATE');
+  try{
+   const receipt=this.db.prepare('SELECT digest,value FROM receipts WHERE key=?').get(input.idempotencyKey);
+   if(receipt){if(receipt.digest!==fingerprint)fail('IDEMPOTENCY_CONFLICT','Housekeeping retry key has different input');this.db.exec('COMMIT');return JSON.parse(receipt.value);}
+   if(input.expectedRevision!==this.revision())fail('REVISION_CONFLICT','Housekeeping revision changed; inspect current state','refresh');
+   const value=fn(),revision=counterNext(this.revision(),'Housekeeping revision'),result={revision,...value};
+   this.db.prepare("UPDATE metadata SET value=? WHERE key='revision'").run(String(revision));
+   this.db.prepare('INSERT INTO receipts VALUES (?,?,?,?)').run(revision,input.idempotencyKey,fingerprint,canonical(result));
+   // A collected retry can only meet a stale revision, never replay a mutation.
+   // Active holders and operations retain their exact identities independently.
+   this.db.prepare('DELETE FROM receipts WHERE revision NOT IN (SELECT revision FROM receipts ORDER BY revision DESC LIMIT ?)').run(this.bounds.maximumReceipts);
+   if(!housekeepingCapacity(this.bounds.maximumBytes,this.charges()))fail('LIMIT_EXCEEDED','Housekeeping metadata budget is full; preserve active coordination and reconcile settled records');
+   this.db.exec('COMMIT');return result;
+  }catch(error){try{this.db.exec('ROLLBACK');}catch{}throw error;}
+ }
+ charges(){
+  // Conservative logical charges, not SQLite allocation or a physical quota.
+  return Object.keys(tables).map(table=>{
+   const columns=this.db.prepare('PRAGMA table_info('+table+')').all().map(row=>row.name);
+   const expression=columns.map(name=>'coalesce(length(CAST('+name+' AS BLOB)),0)').join('+');
+   return this.db.prepare('SELECT coalesce(sum('+expression+'+192),0) AS bytes FROM '+table).get().bytes;
+  });
+ }
+ group(id){const row=this.db.prepare('SELECT * FROM groups WHERE id=?').get(id);if(!row)fail('NOT_FOUND','Artifact group is not registered');return row;}
+ define(input){
+  text(input.group,'Group');text(input.basis,'Basis');
+  return this.change('define',input,()=>{
+   const old=this.db.prepare('SELECT * FROM groups WHERE id=?').get(input.group);
+   if(old?.basis===input.basis)return {group:old};
+   if(old&&(old.retiring||this.db.prepare('SELECT 1 FROM holders WHERE group_id=?').get(input.group)))fail('REVISION_CONFLICT','Artifact group is in use; preserve its bound generation');
+   if(!old&&this.db.prepare('SELECT count(*) AS n FROM groups').get().n>=this.bounds.maximumGroups)fail('LIMIT_EXCEEDED','Housekeeping group capacity is full; reconcile settled groups');
+   const fence=this.nextFence();this.db.prepare('INSERT INTO groups VALUES (?,?,?,NULL) ON CONFLICT(id) DO UPDATE SET basis=excluded.basis,fence=excluded.fence').run(input.group,input.basis,fence);
+   return {group:this.group(input.group)};
+  });
+ }
+ acquire(input){
+  text(input.group,'Group');text(input.basis,'Basis');text(input.holder,'Holder');if(!['read','write'].includes(input.mode))fail('INVALID_ARGUMENT','Select read or write');
+  return this.change('acquire',input,()=>{
+   const group=this.group(input.group);if(group.basis!==input.basis)fail('REVISION_CONFLICT','Artifact group basis changed','refresh');
+   const held=this.db.prepare('SELECT mode FROM holders WHERE group_id=?').all(input.group);
+   if(!housekeepingAcquire({held:held.length>0,writer:held.some(row=>row.mode==='write'),retiring:group.retiring!==null,write:input.mode==='write'}))fail('CAPABILITY_UNAVAILABLE','Artifact group has a conflicting writer or pending retirement','refresh');
+   if(this.db.prepare('SELECT count(*) AS n FROM holders').get().n>=this.bounds.maximumHolders)fail('LIMIT_EXCEEDED','Housekeeping holder capacity is full');
+   const lease={id:randomUUID(),group:input.group,fence:group.fence,mode:input.mode,token:randomUUID(),holder:input.holder};
+   this.db.prepare('INSERT INTO holders VALUES (?,?,?,?,?,?)').run(lease.id,lease.group,lease.fence,lease.mode,lease.token,lease.holder);return {lease};
+  });
+ }
+ release(input){
+  return this.change('release',input,()=>{
+   const held=this.db.prepare('SELECT * FROM holders WHERE id=?').get(input.lease?.id);
+   if(!held||held.token!==input.lease.token||held.fence!==input.lease.fence||held.group_id!==input.lease.group)fail('LEASE_STALE','The exact artifact reservation is unavailable; preserve current holders');
+   this.db.prepare('DELETE FROM holders WHERE id=?').run(held.id);return {released:true};
+  });
+ }
+ begin(input){
+  text(input.operationDigest,'Operation');if(!Array.isArray(input.groups)||!input.groups.length||input.groups.length>64||new Set(input.groups.map(x=>x.group)).size!==input.groups.length)fail('INVALID_ARGUMENT','Select1–64 distinct artifact groups');
+  return this.change('begin',input,()=>{
+   if(this.db.prepare('SELECT 1 FROM operations WHERE id=?').get(input.operationDigest))fail('OUTCOME_UNKNOWN','Operation already has retained coordination; inspect it before retrying','reconcile');
+   const groups=input.groups.map(selected=>{
+    const group=this.group(selected.group);if(group.basis!==selected.basis||group.retiring)fail('REVISION_CONFLICT','Selected group basis or custody changed','refresh');
+    return {group:group.id,basis:group.basis,fence:group.fence};
+   });
+   if(this.db.prepare('SELECT count(*) AS n FROM operations').get().n>=256)fail('LIMIT_EXCEEDED','Housekeeping operation capacity requires settled-record reconciliation');
+   this.db.prepare('INSERT INTO operations VALUES (?,?,?,NULL)').run(input.operationDigest,'prepared',canonical(groups));
+   for(const group of groups)this.db.prepare('UPDATE groups SET retiring=? WHERE id=?').run(input.operationDigest,group.group);
+   return this.readOperation(input.operationDigest);
+  });
+ }
+ readOperation(id){
+  const op=this.db.prepare('SELECT * FROM operations WHERE id=?').get(id);if(!op)fail('NOT_FOUND','Housekeeping operation is unavailable');
+  const groups=JSON.parse(op.basis),waiting=[];let unchanged=true;
+  for(const selected of groups){
+   const current=this.group(selected.group);if(current.basis!==selected.basis||current.fence!==selected.fence||current.retiring!==id)unchanged=false;
+   waiting.push(...this.db.prepare('SELECT id,holder,mode FROM holders WHERE group_id=?').all(selected.group));
+  }
+  return {operationDigest:id,phase:op.phase,groups,waiting,ready:op.phase==='prepared'&&unchanged&&waiting.length===0,receipt:op.receipt};
+ }
+ enter(input){
+  return this.change('enter',input,()=>{
+   const observed=this.readOperation(input.operationDigest);if(!observed.ready)fail('CAPABILITY_UNAVAILABLE','Selected artifact readers or operation state still prevent cutover','reconcile');
+   this.db.prepare("UPDATE operations SET phase='effects' WHERE id=?").run(input.operationDigest);return {operationDigest:input.operationDigest,phase:'effects'};
+  });
+ }
+ cancel(input){
+  return this.change('cancel',input,()=>{
+   const op=this.readOperation(input.operationDigest);if(op.phase!=='prepared')fail('OUTCOME_UNKNOWN','An entered operation requires native outcome reconciliation','reconcile');
+   this.db.prepare("UPDATE operations SET phase='cancelled' WHERE id=?").run(input.operationDigest);
+   this.db.prepare('UPDATE groups SET retiring=NULL WHERE retiring=?').run(input.operationDigest);return {cancelled:true};
+  });
+ }
+ /** Internal controller port: the caller separately verifies the actual native
+  * receipt and publication. This is not a public mark-complete permission.
+  */
+ recordOutcome(input){
+  text(input.receiptDigest,'Native receipt');if(!['complete','refused','unknown'].includes(input.outcome))fail('INVALID_ARGUMENT','Unknown native outcome');
+  return this.change('outcome',input,()=>{
+   const op=this.readOperation(input.operationDigest);if(!['effects','unknown'].includes(op.phase))fail('REVISION_CONFLICT','Operation did not enter native custody');
+   this.db.prepare('UPDATE operations SET phase=?,receipt=? WHERE id=?').run(input.outcome,input.receiptDigest,input.operationDigest);
+   if(input.outcome!=='unknown')this.db.prepare('UPDATE groups SET retiring=NULL WHERE retiring=?').run(input.operationDigest);
+   return {operationDigest:input.operationDigest,phase:input.outcome};
+  });
+ }
+ reserve(input){
+  text(input.volume,'Volume');text(input.holder,'Holder');count(input.bytes,'Reservation');count(input.availableBytes,'Available bytes');count(input.recoveryBytes,'Recovery reserve');
+  return this.change('reserve',input,()=>{
+   const existing=this.db.prepare('SELECT bytes FROM reservations WHERE volume=?').all(input.volume);
+   if(existing.length>=this.bounds.maximumHolders)fail('LIMIT_EXCEEDED','Volume reservation capacity is full');
+   if(!housekeepingCapacity(input.availableBytes,[input.bytes,input.recoveryBytes,...existing.map(row=>row.bytes)]))fail('LIMIT_EXCEEDED','Available capacity cannot cover work, existing reservations and recovery');
+   const reservation={id:randomUUID(),volume:input.volume,bytes:input.bytes,token:randomUUID(),holder:input.holder};
+   this.db.prepare('INSERT INTO reservations VALUES (?,?,?,?,?)').run(reservation.id,reservation.volume,reservation.bytes,reservation.token,reservation.holder);return {reservation};
+  });
+ }
+ releaseCapacity(input){
+  return this.change('release-capacity',input,()=>{
+   const row=this.db.prepare('SELECT token FROM reservations WHERE id=?').get(input.reservation?.id);
+   if(!row||row.token!==input.reservation.token)fail('LEASE_STALE','Capacity reservation identity changed; inspect current work');
+   this.db.prepare('DELETE FROM reservations WHERE id=?').run(input.reservation.id);return {released:true};
+  });
+ }
+ status(){return {revision:this.revision(),groups:this.db.prepare('SELECT * FROM groups ORDER BY id').all(),holders:this.db.prepare('SELECT id,group_id,fence,mode,holder FROM holders ORDER BY id').all(),reservations:this.db.prepare('SELECT id,volume,bytes,holder FROM reservations ORDER BY id').all(),operations:this.db.prepare('SELECT id,phase,receipt FROM operations ORDER BY id').all(),receiptCount:this.db.prepare('SELECT count(*) AS n FROM receipts').get().n,logicalBytes:this.charges().reduce((a,b)=>a+b,0),maximumBytes:this.bounds.maximumBytes,cooperativeOnly:true};}
+}

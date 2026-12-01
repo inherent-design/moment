@@ -67,7 +67,7 @@ export function generateBindings() {
   for (const id of serviceMethods) if (!server.includes(`request.method==='${id}'`)) throw new Error(`Missing service handler ${id}`);
   const adapter = readFileSync(join(root,'runtime/managed.mjs'),'utf8');
   for (const id of managedMethods) if (!adapter.includes(`operation==='${id}'`)) throw new Error(`Missing managed handler ${id}`);
-  const paths = ['contracts/index.ts', 'contracts/captures.ts', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'mise.toml', 'tsconfig.json', 'scripts/schema-compiler.mjs', 'scripts/generate-bindings.mjs'];
+  const paths = ['contracts/index.ts', 'contracts/captures.ts', 'contracts/housekeeping.ts', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'mise.toml', 'tsconfig.json', 'scripts/schema-compiler.mjs', 'scripts/generate-bindings.mjs'];
   const walk = directory => {
     for (const entry of readdirSync(join(root, directory), { withFileTypes: true }).sort((a,b) => a.name.localeCompare(b.name, 'en'))) {
       const path = `${directory}/${entry.name}`;
