@@ -134,7 +134,7 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
       // a bare kernel description has no transport principal observation.
       return method==='system.describe'?{...result.value,methods:[...result.value.methods,...serviceMethods],principalId:auth.principalId}:result.value;
     };
-    housekeeping=new HousekeepingRuntime(root,systemId,housekeepingDomain,{instanceId:claim.nonce,onChange:()=>{armMaintenance();housekeepingBackground?.wake();}});
+    housekeeping=new HousekeepingRuntime(root,systemId,housekeepingDomain,{instanceId:claim.nonce,onChange:cause=>{armMaintenance();if(cause==='configuration')housekeepingBackground?.reload();else housekeepingBackground?.wake();}});
     housekeepingBackground=new HousekeepingBackground(root,housekeeping,housekeepingDomain,{instanceId:claim.nonce,onChange:armMaintenance});housekeeping.executionStatus=()=>housekeepingBackground.status();
     kernel.executions.maintainAll();
     const sockets=new Set();

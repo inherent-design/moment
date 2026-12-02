@@ -8,7 +8,8 @@ import {HousekeepingRuntime} from '../runtime/housekeeping-runtime.mjs';
 import {HousekeepingBackground} from '../runtime/housekeeping-background.mjs';
 import {readHousekeeping} from '../runtime/housekeeping-records.mjs';
 import {captureRead} from '../runtime/captures.mjs';
-import {canonical,bytesDigest} from '../runtime/json.mjs';
+import {canonical,bytesDigest,digest,DomainError} from '../runtime/json.mjs';
+import {verifyHousekeeping} from '../runtime/housekeeping-verifier.mjs';
 import {nativeCapture} from '../runtime/capture-maintenance.mjs';
 
 const native={skip:process.platform!=='darwin',timeout:30000};
@@ -92,4 +93,66 @@ test('component restart preserves settled family routing and never repeats a nat
  await f.background.close();await f.preparation.close();
  const preparation=new HousekeepingRuntime(f.root,f.systemId,f.domain,{watchFiles:false}),background=new HousekeepingBackground(f.root,preparation,f.domain,{watchFiles:false});preparation.onChange=()=>background.wake();t.after(async()=>{await background.close();await preparation.close();});
  await preparation.idle();await background.idle();assert.notEqual(background.status().state,'unavailable',JSON.stringify(background.status()));assert.deepEqual(preparation.family.saved,before);assert.equal(background.saved.budget.count,budget);assert.equal(preparation.ledger.status().operations.length,0);
+});
+
+test('unknown retained family epoch or child identities refuse before selected policy reads',async t=>{
+ const f=await familyFixture(t);await f.run(f.input(1));await f.background.idle();
+ const path=f.preparation.family.statePath,original=JSON.parse(readFileSync(path)),badEpoch=structuredClone(original);badEpoch.epoch.digest='sha256:../../not-an-epoch';badEpoch.epoch.group.reviews[0].policyFile='/not-an-admitted-policy';badEpoch.epoch.groupDigest=digest(badEpoch.epoch.group);
+ const badChild=structuredClone(original);badChild.children[0].input.id='../not-an-admitted-child';badChild.children[0].identity=digest(badChild.children[0].input);
+ for(const state of [badEpoch,badChild]){const bytes=canonical(state);writeFileSync(path,bytes,{mode:0o600});f.preparation.family.reload();assert.equal(f.preparation.family.error?.code,'IDENTITY_CONFLICT');assert.equal(f.preparation.family.route(),undefined);assert.equal(readFileSync(path,'utf8'),bytes);}
+});
+
+test('invalid standing identity is rejected before any native child or family journal',async t=>{
+ const f=await familyFixture(t),input=f.input(1);writeFileSync(f.file,canonical({...f.config,id:'../not-a-family'}),{mode:0o600});f.preparation.reload();
+ await assert.rejects(f.run(input),error=>error.code==='INVALID_ARGUMENT');assert.equal(f.call('incident.get',{contextId:f.contextId,incidentId:input.id}).ok,false);assert.equal(existsSync(f.preparation.family.statePath),false);
+});
+
+test('a missed completion callback is recovered from the exact settled native journal after component restart',native,async t=>{
+ const f=await familyFixture(t);f.preparation.onChange=()=>{};const input=f.input(1),completed=f.preparation.family.completed.bind(f.preparation.family);let lost=true;
+ f.preparation.family.completed=(...args)=>{if(lost){lost=false;throw new DomainError('OUTCOME_UNKNOWN','Owned lost completion notification','reconcile');}return completed(...args);};
+ await assert.rejects(f.run(input),error=>error.code==='OUTCOME_UNKNOWN');assert.equal(f.preparation.family.saved.children[0].result,undefined);
+ const journal=JSON.parse(readFileSync(join(f.root,'runtime/housekeeping','verification-'+input.id+'.json')));assert.ok(journal.result);assert.equal(f.preparation.ledger.status().holders.length,0);assert.equal(f.preparation.ledger.status().reservations.length,0);
+ await f.background.close();await f.preparation.close();
+ const preparation=new HousekeepingRuntime(f.root,f.systemId,f.domain,{watchFiles:false}),background=new HousekeepingBackground(f.root,preparation,f.domain,{watchFiles:false});preparation.onChange=()=>background.wake();t.after(async()=>{await background.close();await preparation.close();});
+ await background.idle();assert.equal(preparation.family.saved.children[0].result?.package.record.id,journal.result.package.record.id,JSON.stringify(background.status()));
+ for(let order=2;order<=3;order++){
+  const next=f.input(order);await preparation.runProducer(()=>verifyHousekeeping(f.root,next,f.domain,preparation));await background.idle();
+ }
+ const current=await captureRead(f.root,{target:journal.result.target,payloadIds:['scratch','report'],maximumBytes:65536},f.domain);assert.equal(current.payloads.find(row=>row.id==='scratch').observation,'absent');assert.equal(preparation.family.saved.retiredCount,1);assert.equal(preparation.family.saved.children.length,2);
+});
+
+test('a forged completed-journal reference cannot cause a read outside the enrolled child context',async t=>{
+ const f=await familyFixture(t);f.preparation.onChange=()=>{};const input=f.input(1);
+ f.preparation.family.completed=()=>{throw new DomainError('OUTCOME_UNKNOWN','Owned lost completion notification','reconcile');};
+ await assert.rejects(f.run(input),error=>error.code==='OUTCOME_UNKNOWN');
+ const path=join(f.root,'runtime/housekeeping','verification-'+input.id+'.json'),journal=JSON.parse(readFileSync(path)),foreign=randomUUID();journal.result.package.record.contextId=foreign;journal.finished=structuredClone(journal.result);const bytes=canonical(journal);writeFileSync(path,bytes,{mode:0o600});
+ let foreignReads=0;f.preparation.family.domain=async(method,args)=>{if(args.contextId===foreign)foreignReads++;return f.domain(method,args);};
+ f.background.wake();await f.background.idle();assert.equal(f.background.status().state,'unavailable');assert.equal(f.background.status().reason,'IDENTITY_CONFLICT');assert.equal(foreignReads,0);assert.equal(readFileSync(path,'utf8'),bytes);assert.equal(f.preparation.ledger.status().operations.length,0);
+});
+
+test('a new completed producer racing an older family refresh is recovered by bounded reconciliation',native,async t=>{
+ const f=await familyFixture(t);for(let order=1;order<=2;order++){await f.run(f.input(order));await f.background.idle();}
+ let reached,release,once=true;const atBoundary=new Promise(resolve=>{reached=resolve;}),gate=new Promise(resolve=>{release=resolve;}),reconcile=f.preparation.family.reconcileCompleted.bind(f.preparation.family);
+ f.preparation.family.reconcileCompleted=async()=>{await reconcile();if(once){once=false;reached();await gate;}};t.after(()=>release());
+ f.preparation.family.changed();f.background.wake();await atBoundary;
+ const completed=f.preparation.family.completed.bind(f.preparation.family);let lost=true;f.preparation.family.completed=(...args)=>{if(lost){lost=false;throw new DomainError('OUTCOME_UNKNOWN','Owned missed callback during earlier refresh','reconcile');}return completed(...args);};
+ const third=f.input(3);await assert.rejects(f.run(third),error=>error.code==='OUTCOME_UNKNOWN');release();await f.background.idle();
+ // Advance only the explicit reconciliation schedule, never a reader lease,
+ // process liveness, native authority, or effect timeout.
+ const now=Date.now()+60001;f.background.now=()=>now;f.background.maintain();await f.background.idle();
+ assert.equal(f.preparation.family.saved.children.find(row=>row.input.id===third.id)?.result?.matched,true,JSON.stringify(f.background.status()));assert.equal(f.preparation.family.saved.children.length,2);assert.equal(f.preparation.family.saved.retiredCount,1);
+});
+
+test('a completed historical request remains readable after parent closure and broken enrollment',async t=>{
+ const f=await familyFixture(t),input=f.input(1),result=await f.run(input);await f.background.idle();
+ const parent=await f.domain('incident.get',{contextId:f.contextId,incidentId:f.parent.ref.id}),closed=f.write('incident.update',{incidentId:f.parent.ref.id,incident:{...parent.value,status:'completed'},evidence:{sources:[result.package.record],method:'Owned fixture parent completed; historical child evidence remains readable.',artifactDigests:[result.package.digest]}});assert.equal(closed.ok,true);
+ const stateBytes=readFileSync(f.preparation.family.statePath);writeFileSync(f.file,canonical({...f.config,id:'invalid-configuration'}),{mode:0o600});f.preparation.reload();
+ const historical=await f.run(input);assert.equal(historical.replayed,true);assert.equal(historical.package.record.id,result.package.record.id);assert.deepEqual(readFileSync(f.preparation.family.statePath),stateBytes);
+});
+
+test('closing an ongoing parent neither revokes existing maintenance nor admits new experiments',native,async t=>{
+ const f=await familyFixture(t);f.preparation.onChange=()=>{};const children=[];for(let order=1;order<=3;order++)children.push(await f.run(f.input(order)));
+ const parent=await f.domain('incident.get',{contextId:f.contextId,incidentId:f.parent.ref.id}),closed=f.write('incident.update',{incidentId:f.parent.ref.id,incident:{...parent.value,status:'completed'},evidence:{sources:[children[2].package.record],method:'Owned parent completed; the independently authorized child maintenance policy remains unchanged.',artifactDigests:[children[2].package.digest]}});assert.equal(closed.ok,true);
+ const before=await f.domain('incident.get',{contextId:f.contextId,incidentId:f.parent.ref.id});f.background.wake();await f.background.idle();assert.equal(f.preparation.family.saved.retiredCount,1,JSON.stringify(f.background.status()));assert.deepEqual(await f.domain('incident.get',{contextId:f.contextId,incidentId:f.parent.ref.id}),before);
+ const next=f.input(4);await assert.rejects(f.run(next),error=>error.code==='FORBIDDEN');assert.equal(f.call('incident.get',{contextId:f.contextId,incidentId:next.id}).ok,false);
 });

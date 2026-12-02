@@ -49,14 +49,15 @@ export class HousekeepingBackground{
    this.config=explicit?.enabled?explicit:this.preparation.family?.executionConfiguration()??explicit;this.configDigest=this.config?digest(this.config):undefined;
    this.state={state:this.config?.enabled||this.preparation.family?.config?.enabled?'ready':'disabled',reason:this.config?.enabled?'Bounded background effects are explicitly enabled':this.preparation.family?.config?.enabled?'Standing verifier family is enabled; waiting for a sealed child and current native admission':'Background effects are not enabled'};
    if(this.config?.enabled){this.preparation.ensureLedger();this.ensure();for(const [id,job]of Object.entries(this.saved.jobs))if(!this.config.groups.some(group=>group.id===id)&&!job.current)delete this.saved.jobs[id];this.save();this.nextReconcile=this.now()+this.config.reconciliationMillis;this.wake();}
+   else if(this.preparation.family?.config?.enabled)this.nextReconcile=this.now()+this.preparation.family.config.reconciliationMillis;
    if(this.preparation.family?.needsRefresh())this.wake();
    this.onChange();
   }catch(error){this.unavailable(error.code??'Execution configuration is unavailable');}
  }
  foreground(){return (this.preparation.foreground?.size??0)>0||this.preparation.ledger?.status().reservations.some(row=>!row.holder.startsWith('maintenance:'));}
- wake(){if(this.closed||!this.config?.enabled&&!this.preparation.family?.needsRefresh()||this.running||this.scheduled)return;this.scheduled=setImmediate(()=>{this.scheduled=undefined;this.running=this.drain().finally(()=>{this.running=undefined;this.onChange();});});}
- nextDelay(){return this.closed||!this.config?.enabled?null:Math.max(0,Math.ceil(Math.min(this.nextReconcile??Infinity,this.budgetUntil??Infinity)-this.now()));}
- maintain(){if(this.closed||!this.config?.enabled)return;if(this.now()>=(this.nextReconcile??Infinity)){this.nextReconcile=this.now()+this.config.reconciliationMillis;this.wake();}if(this.now()>=(this.budgetUntil??Infinity)){this.budgetUntil=undefined;this.wake();}}
+ wake(){if(this.closed||this.state.state==='unavailable'||!this.config?.enabled&&!this.preparation.family?.needsRefresh()||this.running||this.scheduled)return;this.scheduled=setImmediate(()=>{this.scheduled=undefined;this.running=this.drain().finally(()=>{this.running=undefined;this.onChange();});});}
+ nextDelay(){return this.closed||this.state.state==='unavailable'||!this.config?.enabled&&!this.preparation.family?.config?.enabled?null:Math.max(0,Math.ceil(Math.min(this.nextReconcile??Infinity,this.budgetUntil??Infinity)-this.now()));}
+ maintain(){const selected=this.config?.enabled?this.config:this.preparation.family?.config;if(this.closed||this.state.state==='unavailable'||!selected?.enabled)return;if(this.now()>=(this.nextReconcile??Infinity)){this.nextReconcile=this.now()+selected.reconciliationMillis;this.wake();}if(this.now()>=(this.budgetUntil??Infinity)){this.budgetUntil=undefined;this.wake();}}
  async drain(){
   const seen=new Set();
   while(!this.closed&&(this.config?.enabled||this.preparation.family?.needsRefresh())){
@@ -109,7 +110,7 @@ export class HousekeepingBackground{
      job.phase=['unknown','effects','verifying'].includes(phase)?'recovery-required':'held';job.errorCode=error.code??'OUTCOME_UNKNOWN';job.reason=error.code?(error.code+': '+error.message).slice(0,2048):'Native operation requires inspection';
     }
     this.save();this.state={state:job.phase==='complete'?'ready':job.phase,reason:job.reason};this.onChange();await new Promise(resolve=>setImmediate(resolve));
-   }catch(error){for(const job of Object.values(this.saved?.jobs??{}))delete job.next;this.unavailable(error.code??'Execution queue requires inspection');return;}
+   }catch(error){for(const job of Object.values(this.saved?.jobs??{}))delete job.next;if(error.code==='REVISION_CONFLICT'&&this.preparation.family?.needsRefresh()){this.state={state:'held',reason:'REVISION_CONFLICT: '+error.message};this.nextReconcile=this.now()+this.preparation.family.config.reconciliationMillis;this.onChange();}else this.unavailable(error.code??'Execution queue requires inspection');return;}
   }
  }
  status(){

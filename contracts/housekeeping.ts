@@ -60,7 +60,7 @@ export interface HousekeepingPreparationStatus {
  proposal?:{digest:Digest; value:import('./index.js').Json};
  omittedFields:string[]; limitations:string[];
  execution?:HousekeepingExecutionStatus;
- family?:{state:'disabled'|'ready'|'pending'|'unavailable';reason:string;children:number;retired:number;id?:Id;};
+ family?:{state:'disabled'|'ready'|'pending'|'unavailable';reason:string;children:number;retired:number;id?:Id;errorCode?:string;awaitingCompletion:{requestId:Id;journalPath:string}[];};
 }
 
 /** Separate explicit execution scope; existing native effect policy/custody is

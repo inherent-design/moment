@@ -65,7 +65,7 @@ export class HousekeepingRuntime{
    if(explicit?.enabled&&this.family.config?.enabled)fail('REVISION_CONFLICT','Explicit preparation and standing family routes need separate operator selection; neither is overwritten');
    this.config=explicit?.enabled?explicit:this.family.preparationConfiguration()??explicit;
    this.state={state:this.config?.enabled||this.family.config?.enabled?'ready':'disabled',reason:this.config?.enabled?'Read-only preparation is enabled':this.family.config?.enabled?'Standing verifier family is enabled; waiting for an admitted sealed child':'Concurrent preparation is not enabled'};
-   if(!this.config?.enabled){this.onChange();return;}
+   if(!this.config?.enabled){this.onChange('configuration');return;}
    if(this.config.groups.some(group=>group.frontier.some(target=>target.systemId!==this.systemId)))fail('INVALID_ARGUMENT','Preparation targets must name this authenticated system');
    this.ensureLedger();
    for(const row of this.ledger.db.prepare('SELECT id FROM preparations WHERE active IS NOT NULL').all()){
@@ -82,7 +82,7 @@ export class HousekeepingRuntime{
     const stat=lstatSync(dir);if(!stat.isDirectory()||stat.isSymbolicLink()||stat.uid!==process.getuid())fail('IDENTITY_CONFLICT','Preparation watches only existing owned metadata directories');
     const watcher=watch(dir,(_kind,name)=>{for(const [path,groups]of paths)if(!name||join(dir,name.toString())===path)for(const group of groups)this.notice(group,'metadata');});watcher.on('error',()=>this.unavailable('Preparation input watch is unavailable; inspect its exact scope'));this.watchers.push(watcher);
    }
-   this.wake();this.onChange();
+   this.wake();this.onChange('configuration');
   }catch(error){this.unavailable(error.code??'Preparation configuration/custody is unavailable');}
  }
  notice(group,cause){

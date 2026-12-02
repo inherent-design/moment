@@ -38,8 +38,7 @@ function checkInput(input){
 export async function verifyHousekeeping(root,input,domain,coordinator){
  checkInput(input);input=structuredClone(input);const identity=digest(input),key=root+':'+input.id;if(active.has(key))fail('CAPABILITY_UNAVAILABLE','This exact verification is still running; inspect its eventual receipt','reconcile');active.add(key);
  try{
-  await coordinator.family?.admit(input);
-  const result=await run(root,input,identity,domain,coordinator);coordinator.family?.completed(input,result);return result;
+  const result=await run(root,input,identity,domain,coordinator);if(!result.replayed)coordinator.family?.completed(input,result);return result;
  }catch(error){
   const journalPath=join(root,'runtime/housekeeping','verification-'+input.id+'.json');
   if(existsSync(journalPath)){
@@ -56,7 +55,7 @@ async function run(root,input,identity,domain,coordinator){
  if(existsSync(journalPath)){
   state=readPrivateJson(journalPath,1048576);if(state.formatVersion!==1||state.identity!==identity||!same(state.input,input)||!state.steps||!Array.isArray(state.ids)||state.ids.length!==4||state.ids.some(id=>!/^[-0-9a-f]{36}$/.test(id))||state.producer?.formatVersion!==1||!/^sha256:[0-9a-f]{64}$/.test(state.producer.sourceDigest)||typeof state.producer.nodeVersion!=='string')fail('IDENTITY_CONFLICT','Verification journal differs from the exact original request or supported producer protocol');
  }else{
-  if(!['open','resting'].includes(parent.value.status))fail('FORBIDDEN','The selected ongoing parent no longer accepts a new bounded experiment');
+  if(core.incidentTerminal(parent.value.status))fail('FORBIDDEN','The selected ongoing parent no longer accepts a new bounded experiment');
   if(context.revision!==input.expectedRevision)fail('REVISION_CONFLICT','Verification admission revision changed; no experiment was started','refresh');
   state={formatVersion:1,identity,input,producer:{formatVersion:1,sourceDigest:catalogIdentity.sourceDigest,nodeVersion:process.version},ids:Array.from({length:4},()=>randomUUID()),steps:{}};
  }
@@ -84,9 +83,10 @@ async function run(root,input,identity,domain,coordinator){
   state.result=state.finished;save();return state.result;
  }
  if(state.result){await validateResult(state.result);return {...state.result,replayed:true};}
- if(state.finished){await validateResult(state.finished);return {...await settle(),replayed:true};}
- if(!['open','resting'].includes(parent.value.status))fail('FORBIDDEN','The parent no longer admits unfinished producer work; preserve its exact journal and reservations');
+ if(state.finished){await validateResult(state.finished);await coordinator.family?.admit(input,{resumeOnly:true});return {...await settle(),replayed:true};}
  if(state.refused)fail(state.refused.code,state.refused.message,'refresh');
+ await coordinator.family?.admit(input);
+ if(core.incidentTerminal(parent.value.status))fail('FORBIDDEN','The parent no longer admits unfinished producer work; preserve its exact journal and reservations');
  save();
  async function step(name,kind,build,dispatch){
   const old=state.steps[name],request=old?.request??await build();if(old&&(!same(request,await build(old.request))||old.kind!==kind||Object.keys(old).some(key=>!['kind','request','result'].includes(key))))fail('IDENTITY_CONFLICT','Retained verification step differs from its selected producer input');
