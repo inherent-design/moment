@@ -28,7 +28,7 @@ The default continuity profile exposes the following operations; discovery owns 
 
 | Boundary | Operations |
 | --- | --- |
-| Discovery and context | `bindings.discover`, `workspace.attach`, `workspace.read`, `captures.read`, `housekeeping.record`, `housekeeping.read`, `housekeeping.status`, `context.create` |
+| Discovery and context | `bindings.discover`, `workspace.attach`, `workspace.read`, `captures.read`, `housekeeping.record`, `housekeeping.read`, `housekeeping.status`, `housekeeping.acquire`, `housekeeping.release`, `context.create` |
 | Purpose and evidence | `incident.create`, `incident.update`, `graph.query`, `graph.transact`, `transition.propose`, `transition.commit` |
 | Coordination and composition | `messages.send`, `messages.read`, `messages.ack`, `events.read`, `prompt.compose` |
 | Session memory | `memory.read`, `memory.assessments.read`, `memory.focus`, `memory.configure` |

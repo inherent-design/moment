@@ -2,6 +2,7 @@ import {watch,lstatSync} from 'node:fs';
 import {join,dirname,isAbsolute} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {HousekeepingLedger} from './housekeeping-ledger.mjs';
+import {acquireHousekeeping,releaseHousekeeping} from './housekeeping-coordination.mjs';
 import {housekeepingFrontier} from './housekeeping-records.mjs';
 import {buildHousekeepingIndex,artifactKey} from './housekeeping-index.mjs';
 import {reviewCaptureRetention} from './capture-retention.mjs';
@@ -45,6 +46,9 @@ export class HousekeepingRuntime{
   this.reload();
  }
  change(method,input){return this.ledger[method]({expectedRevision:this.ledger.revision(),idempotencyKey:randomUUID(),...input});}
+ ensureLedger(){return this.ledger??=new HousekeepingLedger(join(this.dir,'coordination.sqlite'),this.systemId);}
+ acquire(input){return acquireHousekeeping(this.root,this.systemId,this.ensureLedger(),input,this.domain);}
+ release(input){return releaseHousekeeping(this.ensureLedger(),input);}
  unavailable(reason){this.config=undefined;this.state={state:'unavailable',reason};for(const w of this.watchers)w.close();this.watchers=[];this.onChange();}
  reload(){
   if(this.closed)return;this.generation=(this.generation??0)+1;for(const w of this.watchers)w.close();this.watchers=[];
@@ -53,7 +57,7 @@ export class HousekeepingRuntime{
    this.state={state:this.config?.enabled?'ready':'disabled',reason:this.config?.enabled?'Read-only preparation is enabled':'Concurrent preparation is not enabled'};
    if(!this.config?.enabled){this.onChange();return;}
    if(this.config.groups.some(group=>group.frontier.some(target=>target.systemId!==this.systemId)))fail('INVALID_ARGUMENT','Preparation targets must name this authenticated system');
-   this.ledger??=new HousekeepingLedger(join(this.dir,'coordination.sqlite'),this.systemId);
+   this.ensureLedger();
    for(const row of this.ledger.db.prepare('SELECT id FROM preparations WHERE active IS NOT NULL').all()){
     if(this.running)break;const job=this.ledger.readPreparation(row.id);this.change('recoverPreparation',{job:row.id,claim:job.claim});
    }
@@ -160,7 +164,7 @@ export class HousekeepingRuntime{
   if(proposalDigest&&!job)fail('INVALID_ARGUMENT','Select --job with its exact proposal digest');
   const jobs=this.ledger?this.ledger.db.prepare('SELECT id FROM preparations ORDER BY id').all().map(row=>{const value=this.ledger.readPreparation(row.id);return {id:row.id,phase:value.phase,...(value.proposal?{proposalDigest:value.proposal.digest}:{})};}):[];
   let unloaded=false;if(!this.ledger)try{lstatSync(join(this.dir,'coordination.sqlite'));unloaded=true;}catch(error){if(error.code!=='ENOENT')unloaded=true;}
-  const value={...this.state,jobs,omittedFields:unloaded?['retainedJobs']:[],limitations};
+  const value={...this.state,...(this.ledger?{coordinationRevision:this.ledger.revision()}:{}),jobs,omittedFields:unloaded?['retainedJobs']:[],limitations};
   if(job){
    if(!this.ledger)fail(unloaded?'CAPABILITY_UNAVAILABLE':'NOT_FOUND',unloaded?'Retained preparation is not loaded; inspect the reported configuration/custody fault':'No preparation is retained');
    if(admitted&&admitted.job!==job)fail('IDENTITY_CONFLICT','Preparation read admission names a different job');

@@ -24,6 +24,7 @@ import {assertMigrationReady} from './migration-state.mjs';
 import { DomainError, resultError } from './json.mjs';
 import {CaptureAssessmentRuntime} from './capture-assessment.mjs';
 import {HousekeepingRuntime} from './housekeeping-runtime.mjs';
+import {verifyHousekeeping} from './housekeeping-verifier.mjs';
 
 export function credentials(root) {
   const filename=join(root,'runtime','owner.json');
@@ -164,6 +165,23 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
             validateInput(request.method,request.params);let result;
             try{if(session.principalId!==auth.principalId||session.grants)throw new DomainError('FORBIDDEN','Preparation status requires the selected local operator; no owner fallback');const admitted=await housekeeping.authorizeStatus(request.params),value=housekeeping.status(request.params,admitted);validateBoundary(request.method,'output',value);result={ok:true,value};}
             catch(error){if(!(error instanceof DomainError))throw error;result=resultError(error);}
+            socket.end(JSON.stringify({jsonrpc:'2.0',id:request.id,result})+'\n');return;
+          }
+          if(request.method==='housekeeping.acquire'||request.method==='housekeeping.release'){
+            validateInput(request.method,request.params);let result;
+            try{
+              if(session.principalId!==auth.principalId||session.grants)throw new DomainError('FORBIDDEN','Artifact/capacity coordination requires the selected local operator; no owner fallback');
+              const value=request.method==='housekeeping.acquire'?await housekeeping.acquire(request.params):housekeeping.release(request.params);validateBoundary(request.method,'output',value);result={ok:true,value};
+            }catch(error){if(!(error instanceof DomainError))throw error;result=resultError(error);}
+            socket.end(JSON.stringify({jsonrpc:'2.0',id:request.id,result})+'\n');return;
+          }
+          if(request.method==='housekeeping.verify'){
+            validateInput(request.method,request.params);let result;
+            try{
+              if(session.principalId!==auth.principalId||session.grants)throw new DomainError('FORBIDDEN','The bounded verification producer requires the selected local operator; no owner fallback');
+              if(request.params.parent.systemId!==systemId)throw new DomainError('NOT_FOUND','The selected parent belongs to another system');
+              const value=await verifyHousekeeping(root,request.params,async(method,input)=>{const response=kernel.call(method,input,session.principalId);if(!response.ok)throw new DomainError(response.error.code,response.error.message,response.error.retry);return response.value;},housekeeping);validateBoundary(request.method,'output',value);result={ok:true,value};
+            }catch(error){if(!(error instanceof DomainError))throw error;result=resultError(error);}
             socket.end(JSON.stringify({jsonrpc:'2.0',id:request.id,result})+'\n');return;
           }
           if(request.method.startsWith('memory.')) {

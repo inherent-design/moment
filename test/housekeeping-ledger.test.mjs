@@ -61,12 +61,13 @@ test('capacity accounts for other admitted work and rejects stale releases',t=>{
  f.call('releaseCapacity',{reservation:a});f.call('releaseCapacity',{reservation:b});assert.deepEqual(f.ledger.status().reservations,[]);
 });
 
-test('bounded retry collection cannot replay an old mutation and cannot erase live holders',t=>{
+test('recent retry collection preserves live acquisition receipts and cannot replay a collected released mutation',t=>{
  const f=fixture(t,{maximumReceipts:2});f.call('define',{group:'a',basis:'v1'});
- const request={group:'a',basis:'v1',mode:'read',holder:'consumer',expectedRevision:f.ledger.revision(),idempotencyKey:randomUUID()};f.ledger.acquire(request);
+ const request={group:'a',basis:'v1',mode:'read',holder:'consumer',expectedRevision:f.ledger.revision(),idempotencyKey:randomUUID()},held=f.ledger.acquire(request);
  f.call('define',{group:'b',basis:'v1'});f.call('define',{group:'c',basis:'v1'});
- assert.equal(f.ledger.status().receiptCount,2);assert.equal(f.ledger.status().holders.length,1);
- assert.throws(()=>f.ledger.acquire(request),error=>error.code==='REVISION_CONFLICT');
+ assert.equal(f.ledger.status().receiptCount,3);assert.equal(f.ledger.status().holders.length,1);assert.deepEqual(f.ledger.acquire(request),held);
+ f.call('release',{lease:held.lease});f.call('define',{group:'b',basis:'v2'});f.call('define',{group:'c',basis:'v2'});
+ assert.equal(f.ledger.status().receiptCount,2);assert.throws(()=>f.ledger.acquire(request),error=>error.code==='REVISION_CONFLICT');
 });
 
 test('cancel before effects releases only its exact groups; new generations fence old holders',t=>{

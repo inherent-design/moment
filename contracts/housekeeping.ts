@@ -55,7 +55,34 @@ export interface HousekeepingPreparationConfiguration {
 }
 export interface HousekeepingPreparationStatus {
  state:'disabled'|'ready'|'preparing'|'budget'|'unavailable'; reason:string;
+ coordinationRevision?:number;
  jobs:{id:string; phase:string; proposalDigest?:Digest}[];
  proposal?:{digest:Digest; value:import('./index.js').Json};
  omittedFields:string[]; limitations:string[];
+}
+
+export interface HousekeepingLease {id:string; group:string; fence:number; mode:'read'|'write'; token:string; holder:string;}
+export interface HousekeepingCapacityReservation {id:string; volume:string; bytes:number; token:string; holder:string;}
+export type HousekeepingAcquire = {expectedRevision:number; idempotencyKey:string; holder:string} & (
+ {kind:'artifacts'; target:CaptureTarget; manifestDigest:Digest; payloadIds:string[]; mode:'read'|'write'; support?:boolean} |
+ {kind:'capacity'; bytes:number; recoveryBytes:number}
+);
+export interface HousekeepingAcquireResult {revision:number; leases?:HousekeepingLease[]; reservation?:HousekeepingCapacityReservation; observation?:{availableBytes:number; volume:string};}
+export type HousekeepingRelease = {expectedRevision:number; idempotencyKey:string} & (
+ {kind:'artifacts'; leases:HousekeepingLease[]} | {kind:'capacity'; reservation:HousekeepingCapacityReservation}
+);
+export interface HousekeepingReleaseResult {revision:number; released:true;}
+
+/** A bounded native producer; it references an admitted shared input instead of copying it. */
+export interface HousekeepingVerifyInput {
+ id:Id; contextId:Id; expectedRevision:number; idempotencyKey:string;
+ parent:CaptureTarget; sharedInput:HousekeepingArtifactRef; expectedDigest:Digest;
+ category:string; order:number; question:string; nextAction:string;
+ maximumInputBytes:number; maximumOutputBytes:number; recoveryBytes:number; scratchBytes?:number;
+}
+export interface HousekeepingVerifyResult {
+ target:CaptureTarget; capture:import('./captures.js').CapturePublicationResult;
+ package:HousekeepingPublicationResult; matched:boolean; actualDigest:Digest;
+ expectedDigest:Digest; inputBytesRead:number; reportPayloadId:string;
+ replayed:boolean; limitations:string[]; scratch?:{bytes:number; digest:Digest};
 }

@@ -91,9 +91,14 @@ export class HousekeepingLedger{
    const value=fn(),revision=counterNext(this.revision(),'Housekeeping revision'),result={revision,...value};
    this.db.prepare("UPDATE metadata SET value=? WHERE key='revision'").run(String(revision));
    this.db.prepare('INSERT INTO receipts VALUES (?,?,?,?)').run(revision,input.idempotencyKey,fingerprint,canonical(result));
-   // A collected retry can only meet a stale revision, never replay a mutation.
-   // Active holders and operations retain their exact identities independently.
-   this.db.prepare('DELETE FROM receipts WHERE revision NOT IN (SELECT revision FROM receipts ORDER BY revision DESC LIMIT ?)').run(this.bounds.maximumReceipts);
+   // Preserve acquisition acknowledgments until every returned handle settles.
+   // Once collected, an old request meets a stale revision, never a new acquire.
+   const held=new Set(this.db.prepare('SELECT id FROM holders UNION SELECT id FROM reservations').all().map(row=>row.id));
+   const receipts=this.db.prepare('SELECT revision,value FROM receipts ORDER BY revision DESC').all();
+   for(const [index,row]of receipts.entries())if(index>=this.bounds.maximumReceipts){
+    const value=parseJson(row.value),handles=[value.lease?.id,value.reservation?.id,...(value.leases??[]).map(lease=>lease.id)].filter(Boolean);
+    if(!handles.some(id=>held.has(id)))this.db.prepare('DELETE FROM receipts WHERE revision=?').run(row.revision);
+   }
    if(!housekeepingCapacity(this.bounds.maximumBytes,this.charges()))fail('LIMIT_EXCEEDED','Housekeeping metadata budget is full; preserve active coordination and reconcile settled records');
    this.db.exec('COMMIT');return result;
   }catch(error){try{this.db.exec('ROLLBACK');}catch{}throw error;}
@@ -134,6 +139,31 @@ export class HousekeepingLedger{
    const held=this.db.prepare('SELECT * FROM holders WHERE id=?').get(input.lease?.id);
    if(!held||held.token!==input.lease.token||held.fence!==input.lease.fence||held.group_id!==input.lease.group)fail('LEASE_STALE','The exact artifact reservation is unavailable; preserve current holders');
    this.db.prepare('DELETE FROM holders WHERE id=?').run(held.id);return {released:true};
+  });
+ }
+ acquireObserved(input,observe){
+  text(input.holder,'Holder');
+  return this.change('acquire-observed',input,()=>{
+   const selected=observe();if(!Array.isArray(selected)||!selected.length||selected.length>64||new Set(selected.map(row=>row.group)).size!==selected.length)fail('LIMIT_EXCEEDED','Select1–64 distinct artifact groups');
+   if(this.db.prepare('SELECT count(*) AS n FROM holders').get().n+selected.length>this.bounds.maximumHolders)fail('LIMIT_EXCEEDED','Artifact reservation capacity is full');
+   const leases=[];
+   for(const item of selected){
+    text(item.group,'Group');text(item.basis,'Basis');if(!['read','write'].includes(item.mode))fail('INVALID_ARGUMENT','Select read or write');
+    let row=this.db.prepare('SELECT * FROM groups WHERE id=?').get(item.group);
+    const holders=this.db.prepare('SELECT mode FROM holders WHERE group_id=?').all(item.group);
+    if(row&&row.basis!==item.basis){if(row.retiring||holders.length)fail('REVISION_CONFLICT','Artifact changed while its prior generation is held','refresh');this.db.prepare('UPDATE groups SET basis=?,fence=? WHERE id=?').run(item.basis,this.nextFence(),item.group);row=this.group(item.group);}
+    if(!row){if(this.db.prepare('SELECT count(*) AS n FROM groups').get().n>=this.bounds.maximumGroups)fail('LIMIT_EXCEEDED','Artifact group capacity requires settled collection');this.db.prepare('INSERT INTO groups VALUES (?,?,?,NULL)').run(item.group,item.basis,this.nextFence());row=this.group(item.group);}
+    if(!housekeepingAcquire({held:holders.length>0,writer:holders.some(value=>value.mode==='write'),retiring:!!row.retiring,write:item.mode==='write'}))fail('CAPABILITY_UNAVAILABLE','Selected artifact has a conflicting writer or pending cutover','refresh');
+    const lease={id:randomUUID(),group:item.group,fence:row.fence,mode:item.mode,token:randomUUID(),holder:input.holder};this.db.prepare('INSERT INTO holders VALUES (?,?,?,?,?,?)').run(lease.id,lease.group,lease.fence,lease.mode,lease.token,lease.holder);leases.push(lease);
+   }
+   return {leases};
+  });
+ }
+ releaseObserved(input){
+  if(!Array.isArray(input.leases)||!input.leases.length||input.leases.length>64||new Set(input.leases.map(lease=>lease.id)).size!==input.leases.length)fail('INVALID_ARGUMENT','Release1–64 distinct exact artifact reservations');
+  return this.change('release-observed',input,()=>{
+   for(const lease of input.leases){const row=this.db.prepare('SELECT * FROM holders WHERE id=?').get(lease.id);if(!row||row.token!==lease.token||row.fence!==lease.fence||row.group_id!==lease.group||row.mode!==lease.mode||row.holder!==lease.holder)fail('LEASE_STALE','One selected artifact reservation differs; none were released');}
+   for(const lease of input.leases)this.db.prepare('DELETE FROM holders WHERE id=?').run(lease.id);return {released:true};
   });
  }
  begin(input){
@@ -184,14 +214,15 @@ export class HousekeepingLedger{
    return {operationDigest:input.operationDigest,phase:input.outcome};
   });
  }
- reserve(input){
-  text(input.volume,'Volume');text(input.holder,'Holder');count(input.bytes,'Reservation');count(input.availableBytes,'Available bytes');count(input.recoveryBytes,'Recovery reserve');
+ reserve(input,observation){
+  const actual={...input,...observation};
+  text(actual.volume,'Volume');text(input.holder,'Holder');count(input.bytes,'Reservation');count(actual.availableBytes,'Available bytes');count(input.recoveryBytes,'Recovery reserve');
   return this.change('reserve',input,()=>{
-   const existing=this.db.prepare('SELECT bytes FROM reservations WHERE volume=?').all(input.volume);
+   const existing=this.db.prepare('SELECT bytes FROM reservations WHERE volume=?').all(actual.volume);
    if(existing.length>=this.bounds.maximumHolders)fail('LIMIT_EXCEEDED','Volume reservation capacity is full');
-   if(!housekeepingCapacity(input.availableBytes,[input.bytes,input.recoveryBytes,...existing.map(row=>row.bytes)]))fail('LIMIT_EXCEEDED','Available capacity cannot cover work, existing reservations and recovery');
-   const reservation={id:randomUUID(),volume:input.volume,bytes:input.bytes,token:randomUUID(),holder:input.holder};
-   this.db.prepare('INSERT INTO reservations VALUES (?,?,?,?,?)').run(reservation.id,reservation.volume,reservation.bytes,reservation.token,reservation.holder);return {reservation};
+   if(!housekeepingCapacity(actual.availableBytes,[input.bytes,input.recoveryBytes,...existing.map(row=>row.bytes)]))fail('LIMIT_EXCEEDED','Available capacity cannot cover work, existing reservations and recovery');
+   const reservation={id:randomUUID(),volume:actual.volume,bytes:input.bytes,token:randomUUID(),holder:input.holder};
+   this.db.prepare('INSERT INTO reservations VALUES (?,?,?,?,?)').run(reservation.id,reservation.volume,reservation.bytes,reservation.token,reservation.holder);return {reservation,...(observation?{observation:{availableBytes:actual.availableBytes,volume:actual.volume}}:{})};
   });
  }
  releaseCapacity(input){
@@ -199,6 +230,31 @@ export class HousekeepingLedger{
    const row=this.db.prepare('SELECT token FROM reservations WHERE id=?').get(input.reservation?.id);
    if(!row||row.token!==input.reservation.token)fail('LEASE_STALE','Capacity reservation identity changed; inspect current work');
    this.db.prepare('DELETE FROM reservations WHERE id=?').run(input.reservation.id);return {released:true};
+  });
+ }
+ /** Internal producer settlement. Live handles require their actual acquisition
+  * receipt. Once all exact handles are absent, report that current observation,
+  * not a reconstructed historical release acknowledgment.
+  */
+ settleAcquisition(input){
+  const {acquisition,handles}=input;
+  if(!acquisition||!['reserve','acquire-observed'].includes(acquisition.method)||!Array.isArray(handles)||!handles.length||handles.length>64||new Set(handles.map(row=>row.id)).size!==handles.length)fail('INVALID_ARGUMENT','Select one original acquisition and its exact handles');
+  return this.change('settle-acquisition',input,()=>{
+   const capacity=acquisition.method==='reserve',receipt=this.db.prepare('SELECT digest,value FROM receipts WHERE key=?').get(acquisition.input.idempotencyKey);
+   if(receipt){
+    if(receipt.digest!==digest(acquisition))fail('IDENTITY_CONFLICT','Original acquisition receipt differs from this producer');
+    const value=parseJson(receipt.value),actual=capacity?[value.reservation]:value.leases;
+    if(canonical(actual)!==canonical(handles))fail('IDENTITY_CONFLICT','Producer handles differ from the original acquisition');
+   }
+   const table=capacity?'reservations':'holders',live=handles.map(handle=>this.db.prepare('SELECT * FROM '+table+' WHERE id=?').get(handle.id));
+   if(live.every(row=>!row))return {settled:true,observation:'exact-handles-absent'};
+   if(!receipt||live.some(row=>!row))fail('OUTCOME_UNKNOWN','Live or partly absent handles lack an unchanged complete acquisition; preserve them','reconcile');
+   for(const [index,row]of live.entries()){
+    const handle=handles[index],actual=capacity?{id:row.id,volume:row.volume,bytes:row.bytes,token:row.token,holder:row.holder}:{id:row.id,group:row.group_id,fence:row.fence,mode:row.mode,token:row.token,holder:row.holder};
+    if(canonical(actual)!==canonical(handle))fail('LEASE_STALE','Current handle differs from the admitted producer acquisition');
+   }
+   for(const handle of handles)this.db.prepare('DELETE FROM '+table+' WHERE id=?').run(handle.id);
+   return {settled:true,observation:'admitted-handles-released'};
   });
  }
  /** Collect only explicitly observed settled coordination. Native receipts and
