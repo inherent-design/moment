@@ -143,3 +143,74 @@ test('hundreds of settled cycles keep coordination bounded without repeating a c
  assert.throws(()=>f.ledger.define(oldRequest),error=>error.code==='REVISION_CONFLICT');
  const other=f.open();assert.equal(other.status().operations.length,0);assert.equal(other.fence(),previousFence);
 });
+
+test('durable preparation coalesces signals, keeps an active snapshot and queues the newer selection fairly',t=>{
+ const f=fixture(t),claim=()=>f.call('claimPreparation',{holder:'owned-worker',allowedJobs:['a','b']}).claim;
+ for(let i=0;i<100;i++)f.call('notice',{job:'a',signal:'change-'+i,selection:{revision:i}});
+ const a=claim();assert.equal(a.selection.revision,99);assert.equal(claim(),null);
+ f.call('notice',{job:'b',signal:'first',selection:{revision:1}});
+ f.call('notice',{job:'a',signal:'newer',selection:{revision:100}});
+ const settled=f.call('finishPreparation',{claim:a,state:'prepared',proposal:{basis:'old',decision:'candidate-not-authority'}});assert.equal(settled.phase,'queued');
+ const b=claim();assert.equal(b.job,'b');f.call('finishPreparation',{claim:b,state:'held',proposal:{basis:'b',reason:'Reader not released'}});
+ const newer=claim();assert.equal(newer.job,'a');assert.equal(newer.selection.revision,100);
+ assert.throws(()=>f.call('finishPreparation',{claim:a,state:'prepared',proposal:{basis:'substituted'}}),error=>error.code==='LEASE_STALE');
+ f.call('finishPreparation',{claim:newer,state:'held',proposal:{basis:'new',reason:'No admitted effect'}});
+ assert.equal(claim(),null);assert.equal(f.ledger.readPreparation('a').phase,'held');
+ f.call('notice',{job:'a',signal:'newer',selection:{revision:100}});assert.equal(claim(),null);
+});
+
+test('preparation proposals retain two immutable observations and never imply retention of an expired proposal',t=>{
+ const f=fixture(t),digests=[];
+ for(let i=0;i<10;i++){
+  f.call('notice',{job:'a',signal:'s'+i,selection:{revision:i}});
+  const claim=f.call('claimPreparation',{holder:'worker',allowedJobs:['a']}).claim;
+  digests.push(f.call('finishPreparation',{claim,state:'prepared',proposal:{basis:'s'+i,limitations:['Not an effect admission']}}).proposalDigest);
+ }
+ assert.throws(()=>f.ledger.readPreparation('a',digests[0]),error=>error.code==='NOT_FOUND');
+ assert.equal(f.ledger.readPreparation('a',digests[8]).value.basis,'s8');assert.equal(f.ledger.readPreparation('a',digests[9]).value.basis,'s9');
+ for(let i=0;i<7;i++)f.call('notice',{job:'other'+i,signal:'s',selection:{}});
+ assert.throws(()=>f.call('notice',{job:'overflow',signal:'s',selection:{}}),error=>error.code==='LIMIT_EXCEEDED');
+ assert.equal(f.ledger.readPreparation('a',digests[9]).value.basis,'s9');
+});
+
+test('only exact no-effect claims can yield, while a live preparer cannot be recovered by a restart assumption',t=>{
+ const f=fixture(t);f.call('notice',{job:'a',signal:'first',selection:{}});
+ const claim=f.call('claimPreparation',{holder:'live',allowedJobs:['a']}).claim;
+ assert.throws(()=>f.call('recoverPreparation',{job:'a',claim}),error=>error.code==='CAPABILITY_UNAVAILABLE');
+ assert.throws(()=>f.call('returnPreparation',{claim:{...claim,token:'wrong'}}),error=>error.code==='LEASE_STALE');
+ f.call('returnPreparation',{claim});const again=f.call('claimPreparation',{holder:'again',allowedJobs:['a']}).claim;assert.notEqual(again.token,claim.token);
+});
+
+test('preparation recovery requires the actual recorded process to retire and leaves FS recovery fences intact',async t=>{
+ const {spawn}=await import('node:child_process'),f=fixture(t);f.call('notice',{job:'a',signal:'first',selection:{}});
+ f.call('define',{group:'fs',basis:'v1'});f.call('begin',{operationDigest:'fs-unknown',groups:[{group:'fs',basis:'v1'}]});f.call('enter',{operationDigest:'fs-unknown'});f.call('recordOutcome',{operationDigest:'fs-unknown',outcome:'unknown',receiptDigest:'native-unknown'});
+ const module=new URL('../runtime/housekeeping-ledger.mjs',import.meta.url).href;
+ const script=`import {HousekeepingLedger} from ${JSON.stringify(module)};const db=new HousekeepingLedger(process.argv[1],process.argv[2]);console.log(JSON.stringify(db.claimPreparation({holder:'owned child',allowedJobs:['a'],expectedRevision:db.revision(),idempotencyKey:'child-claim'}).claim));setInterval(()=>{},1000);`;
+ const child=spawn(process.execPath,['--input-type=module','-e',script,f.file,f.system],{stdio:['ignore','pipe','pipe']});
+ t.after(async()=>{if(child.exitCode===null&&child.signalCode===null){const exited=once(child,'exit');child.kill('SIGKILL');await exited;}});
+ const [bytes]=await once(child.stdout,'data'),claim=JSON.parse(bytes.toString());assert.equal(claim.pid,child.pid);
+ assert.throws(()=>f.call('recoverPreparation',{job:'a',claim}),error=>error.code==='CAPABILITY_UNAVAILABLE');
+ const exited=once(child,'exit');child.kill('SIGKILL');await exited;
+ f.call('recoverPreparation',{job:'a',claim});assert.equal(f.ledger.readPreparation('a').phase,'queued');
+ assert.equal(f.ledger.group('fs').retiring,'fs-unknown');assert.equal(f.ledger.readOperation('fs-unknown').phase,'unknown');
+});
+
+test('known v1 coordination migrates atomically without changing existing holder identities or admitting foreign metadata',t=>{
+ const f=fixture(t);f.call('define',{group:'a',basis:'v1'});const held=f.call('acquire',{group:'a',basis:'v1',mode:'read',holder:'reader'}).lease;
+ f.ledger.db.exec('DROP TABLE preparations; PRAGMA user_version=1');
+ assert.throws(()=>new HousekeepingLedger(f.file,randomUUID()),error=>error.code==='IDENTITY_CONFLICT');
+ assert.equal(f.ledger.db.prepare('PRAGMA user_version').get().user_version,1);assert.equal(f.ledger.db.prepare("SELECT name FROM sqlite_master WHERE name='preparations'").get(),undefined);
+ const migrated=f.open();assert.equal(migrated.db.prepare('PRAGMA user_version').get().user_version,2);assert.equal(migrated.status().holders[0].id,held.id);
+ f.call('release',{lease:held},migrated);f.call('notice',{job:'a',signal:'fresh',selection:{}},migrated);assert.equal(migrated.readPreparation('a').phase,'queued');
+});
+
+test('modified proposal bodies and unknown queue phases refuse before reuse without rewriting their retained bytes',t=>{
+ const f=fixture(t);f.call('notice',{job:'a',signal:'first',selection:{}});const claim=f.call('claimPreparation',{holder:'worker',allowedJobs:['a']}).claim;
+ f.call('finishPreparation',{claim,state:'held',proposal:{basis:'original'}});
+ const original=f.ledger.db.prepare("SELECT proposal FROM preparations WHERE id='a'").get().proposal,changed=JSON.parse(original);changed.value.basis='substituted';
+ f.ledger.db.prepare("UPDATE preparations SET proposal=? WHERE id='a'").run(JSON.stringify(changed));
+ assert.throws(()=>f.ledger.readPreparation('a'),error=>error.code==='IDENTITY_CONFLICT');assert.throws(()=>f.call('notice',{job:'a',signal:'new',selection:{}}),error=>error.code==='IDENTITY_CONFLICT');
+ assert.equal(f.ledger.db.prepare("SELECT proposal FROM preparations WHERE id='a'").get().proposal,JSON.stringify(changed));
+ f.ledger.db.prepare("UPDATE preparations SET proposal=?,phase='future' WHERE id='a'").run(original);
+ assert.throws(()=>f.call('claimPreparation',{holder:'worker',allowedJobs:['a']}),error=>error.code==='UNSUPPORTED_VERSION');assert.equal(f.ledger.db.prepare("SELECT phase FROM preparations WHERE id='a'").get().phase,'future');
+});

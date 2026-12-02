@@ -3,7 +3,8 @@ import {openSync,closeSync,lstatSync,mkdirSync,constants} from 'node:fs';
 import {dirname,isAbsolute} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {canonical,digest,fail} from './json.mjs';
-import {counterNext,housekeepingAcquire,housekeepingCapacity} from './semantic-core.mjs';
+import {counterNext,housekeepingAcquire,housekeepingCapacity,scheduleChoose} from './semantic-core.mjs';
+import {parseJson} from './wire.mjs';
 
 const tables={
  metadata:'CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL)',
@@ -11,7 +12,8 @@ const tables={
  holders:'CREATE TABLE holders(id TEXT PRIMARY KEY,group_id TEXT NOT NULL REFERENCES groups(id),fence INTEGER NOT NULL,mode TEXT NOT NULL,token TEXT NOT NULL,holder TEXT NOT NULL)',
  operations:'CREATE TABLE operations(id TEXT PRIMARY KEY,phase TEXT NOT NULL,basis TEXT NOT NULL,receipt TEXT)',
  reservations:'CREATE TABLE reservations(id TEXT PRIMARY KEY,volume TEXT NOT NULL,bytes INTEGER NOT NULL,token TEXT NOT NULL,holder TEXT NOT NULL)',
- receipts:'CREATE TABLE receipts(revision INTEGER PRIMARY KEY,key TEXT UNIQUE NOT NULL,digest TEXT NOT NULL,value TEXT NOT NULL)'
+ receipts:'CREATE TABLE receipts(revision INTEGER PRIMARY KEY,key TEXT UNIQUE NOT NULL,digest TEXT NOT NULL,value TEXT NOT NULL)',
+ preparations:'CREATE TABLE preparations(id TEXT PRIMARY KEY,selection TEXT NOT NULL,signal TEXT NOT NULL,pending INTEGER NOT NULL,active TEXT,phase TEXT NOT NULL,proposal TEXT,previous TEXT)'
 };
 const text=(value,label)=>{if(typeof value!=='string'||!value.length||Buffer.byteLength(value)>4096)fail('INVALID_ARGUMENT',label+' requires bounded nonempty text');return value;};
 const count=(value,label)=>{if(!Number.isSafeInteger(value)||value<0)fail('INVALID_ARGUMENT',label+' requires a safe nonnegative integer');return value;};
@@ -40,19 +42,35 @@ export class HousekeepingLedger{
     try{
      // Another initializer may have committed while BEGIN was waiting.
      const currentVersion=this.db.prepare('PRAGMA user_version').get().user_version,currentObjects=this.db.prepare("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").all();
-     if(currentVersion===0&&currentObjects.length===0){for(const sql of Object.values(tables))this.db.exec(sql);this.db.exec('PRAGMA user_version=1');for(const [key,value]of Object.entries({systemId,revision:'0',fence:'0'}))this.db.prepare('INSERT INTO metadata VALUES (?,?)').run(key,value);}
+     if(currentVersion===0&&currentObjects.length===0){for(const sql of Object.values(tables))this.db.exec(sql);this.db.exec('PRAGMA user_version=2');for(const [key,value]of Object.entries({systemId,revision:'0',fence:'0'}))this.db.prepare('INSERT INTO metadata VALUES (?,?)').run(key,value);}
      this.db.exec('COMMIT');
     }
     catch(error){this.db.exec('ROLLBACK');throw error;}
     version=this.db.prepare('PRAGMA user_version').get().user_version;
    }
-   if(version!==1)fail('UNSUPPORTED_VERSION','Unsupported housekeeping ledger version; preserve it for inspection');
+   if(version===1){
+    this.db.exec('BEGIN IMMEDIATE');
+    try{
+     if(this.db.prepare('PRAGMA user_version').get().user_version===1){
+      const old=this.db.prepare("SELECT name,type,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all();
+      if(old.length!==Object.keys(tables).length-1||old.some(row=>row.type!=='table'||row.name==='preparations'||tables[row.name]!==row.sql))fail('UNSUPPORTED_VERSION','Unknown original coordination layout; preserve it without migration');
+      if(this.meta('systemId')!==systemId)fail('IDENTITY_CONFLICT','Cannot migrate another system\'s coordination');
+      if(canonical(this.db.prepare('SELECT key FROM metadata ORDER BY key').all().map(row=>row.key))!==canonical(['fence','revision','systemId']))fail('UNSUPPORTED_VERSION','Unknown original coordination metadata; preserve it without migration');
+      this.revision();this.fence();
+      this.db.exec(tables.preparations);this.db.exec('PRAGMA user_version=2');
+     }
+     this.db.exec('COMMIT');
+    }catch(error){this.db.exec('ROLLBACK');throw error;}
+    version=this.db.prepare('PRAGMA user_version').get().user_version;
+   }
+   if(version!==2)fail('UNSUPPORTED_VERSION','Unsupported housekeeping ledger version; preserve it for inspection');
    const actual=this.db.prepare("SELECT name,type,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all();
    if(actual.length!==Object.keys(tables).length||actual.some(row=>row.type!=='table'||tables[row.name]!==row.sql))fail('UNSUPPORTED_VERSION','Unsupported housekeeping ledger layout; preserve its state');
    const keys=this.db.prepare('SELECT key FROM metadata ORDER BY key').all().map(row=>row.key);
    if(canonical(keys)!==canonical(['fence','revision','systemId']))fail('UNSUPPORTED_VERSION','Unsupported housekeeping metadata; preserve its state');
    if(this.meta('systemId')!==systemId)fail('IDENTITY_CONFLICT','Housekeeping ledger belongs to another system');
    this.revision();this.fence();
+   for(const row of this.db.prepare('SELECT id FROM preparations').all())this.readPreparation(row.id);
    this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA wal_autocheckpoint=64; PRAGMA journal_size_limit=1048576;');
   }catch(error){this.db.close();throw error;}
  }
@@ -206,6 +224,86 @@ export class HousekeepingLedger{
    }
    return {collectedOperations:input.operations.map(row=>row.operationDigest),collectedGroups:input.groups.map(row=>row.group)};
   });
+ }
+ /** Durable coalescing is only for no-effect preparation. Filesystem operations
+  * remain in operations/groups and cannot be recovered through these methods.
+  */
+ notice(input){
+  text(input.job,'Preparation job');text(input.signal,'Preparation signal');
+  const selection=canonical(input.selection);if(Buffer.byteLength(selection)>32768)fail('LIMIT_EXCEEDED','Preparation selection exceeds32KiB');
+  return this.change('notice',input,()=>{
+   const row=this.db.prepare('SELECT * FROM preparations WHERE id=?').get(input.job);
+   if(row)this.readPreparation(row.id);
+   if(row?.selection===selection&&row.signal===input.signal)return {queued:false,phase:row.phase};
+   if(!row&&this.db.prepare('SELECT count(*) AS n FROM preparations').get().n>=8)fail('LIMIT_EXCEEDED','Preparation backlog is full; preserve existing work and reconcile removed selections');
+   const pending=counterNext(this.revision(),'Preparation signal order');
+   if(row)this.db.prepare("UPDATE preparations SET selection=?,signal=?,pending=?,phase=CASE WHEN active IS NULL THEN 'queued' ELSE phase END WHERE id=?").run(selection,input.signal,pending,input.job);
+   else this.db.prepare("INSERT INTO preparations VALUES (?,?,?,?,NULL,'queued',NULL,NULL)").run(input.job,selection,input.signal,pending);
+   return {queued:true,phase:row?.active?'preparing':'queued'};
+  });
+ }
+ claimPreparation(input){
+  text(input.holder,'Preparation holder');
+  if(!Array.isArray(input.allowedJobs)||input.allowedJobs.length>8||input.allowedJobs.some(id=>typeof id!=='string'))fail('INVALID_ARGUMENT','Select the currently configured preparation jobs');
+  return this.change('claim-preparation',input,()=>{
+   for(const row of this.db.prepare('SELECT id FROM preparations').all())this.readPreparation(row.id);
+   if(this.db.prepare('SELECT 1 FROM preparations WHERE active IS NOT NULL').get())return {claim:null};
+   const rows=this.db.prepare("SELECT * FROM preparations WHERE phase='queued' ORDER BY id").all().filter(row=>input.allowedJobs.includes(row.id)),states={};
+   for(const row of rows)states[row.id]={state:'active',lastSeq:0,blockedActivity:-1,pending:[{order:row.pending}],activeExecutionIds:[]};
+   const selected=scheduleChoose(rows.map(row=>[row.id,{value:{incidentId:row.id}}]),states,this.revision());
+   if(!selected)return {claim:null};
+   const row=rows.find(row=>row.id===selected[0]),claim={job:row.id,order:row.pending,selection:JSON.parse(row.selection),signal:row.signal,holder:input.holder,pid:process.pid,token:randomUUID()};
+   this.db.prepare("UPDATE preparations SET active=?,phase='preparing' WHERE id=?").run(canonical(claim),row.id);return {claim};
+  });
+ }
+ finishPreparation(input){
+  if(!['held','prepared'].includes(input.state))fail('INVALID_ARGUMENT','Select a held or prepared no-effect outcome');
+  if(!input.proposal||typeof input.proposal!=='object'||Array.isArray(input.proposal))fail('INVALID_ARGUMENT','Prepare a structured observation');
+  const body=canonical(input.proposal);if(Buffer.byteLength(body)>65536)fail('LIMIT_EXCEEDED','Prepared proposal exceeds64KiB');
+  return this.change('finish-preparation',input,()=>{
+   const row=this.db.prepare('SELECT * FROM preparations WHERE id=?').get(input.claim?.job);
+   if(row)this.readPreparation(row.id);
+   if(!row?.active||canonical(input.claim)!==row.active)fail('LEASE_STALE','Exact preparation claim changed; inspect its retained work');
+   const proposal={digest:digest(input.proposal),value:input.proposal};
+   const previous=row.proposal&&JSON.parse(row.proposal).digest!==proposal.digest?row.proposal:row.previous;
+   this.db.prepare('UPDATE preparations SET active=NULL,phase=?,proposal=?,previous=? WHERE id=?').run(row.pending===input.claim.order?input.state:'queued',canonical(proposal),previous,row.id);
+   return {job:row.id,phase:row.pending===input.claim.order?input.state:'queued',proposalDigest:proposal.digest};
+  });
+ }
+ recoverPreparation(input){
+  return this.change('recover-preparation',input,()=>{
+   const row=this.db.prepare('SELECT active FROM preparations WHERE id=?').get(input.job);
+   if(row)this.readPreparation(input.job);
+   if(!row?.active||row.active!==canonical(input.claim))fail('LEASE_STALE','Retained preparation claim differs');
+   // A preparation has no filesystem effects or native mutation dispatch.
+   // Recomputing it after observed process retirement cannot repeat an apply.
+   try{process.kill(input.claim.pid,0);fail('CAPABILITY_UNAVAILABLE','Preparation owner is still live; let it settle naturally');}
+   catch(error){if(error.code!=='ESRCH')throw error;}
+   this.db.prepare("UPDATE preparations SET active=NULL,phase='queued' WHERE id=?").run(input.job);return {recovered:true};
+  });
+ }
+ returnPreparation(input){
+  return this.change('return-preparation',input,()=>{
+   const row=this.db.prepare('SELECT active FROM preparations WHERE id=?').get(input.claim?.job);
+   if(row)this.readPreparation(input.claim.job);
+   if(!row?.active||row.active!==canonical(input.claim)||input.claim.pid!==process.pid)fail('LEASE_STALE','Only the exact current no-effect preparer may yield its claim');
+   this.db.prepare("UPDATE preparations SET active=NULL,phase='queued' WHERE id=?").run(input.claim.job);return {returned:true};
+  });
+ }
+ readPreparation(job,proposalDigest){
+  const row=this.db.prepare('SELECT * FROM preparations WHERE id=?').get(job);if(!row)fail('NOT_FOUND','Preparation is not retained');
+  if(!['queued','preparing','held','prepared'].includes(row.phase))fail('UNSUPPORTED_VERSION','Unknown preparation phase; preserve its coordination');
+  if(!Number.isSafeInteger(row.pending)||row.pending<1||row.pending>this.revision()||!!row.active!==(row.phase==='preparing')||['held','prepared'].includes(row.phase)&&!row.proposal)fail('IDENTITY_CONFLICT','Preparation phase/order is inconsistent; preserve it');
+  text(row.signal,'Retained signal');if(Buffer.byteLength(row.selection)>32768)fail('LIMIT_EXCEEDED','Retained preparation selection exceeds32KiB');
+  const selection=parseJson(row.selection),claim=row.active?parseJson(row.active):null;
+  if(claim&&(canonical(Object.keys(claim).sort())!==canonical(['holder','job','order','pid','selection','signal','token'])||claim.job!==row.id||!Number.isSafeInteger(claim.order)||claim.order<1||claim.order>row.pending||!Number.isInteger(claim.pid)||claim.pid<1||claim.pid>2147483647||!/^[-0-9a-f]{36}$/.test(claim.token)||typeof claim.holder!=='string'||typeof claim.signal!=='string'))fail('IDENTITY_CONFLICT','Retained preparation claim is unsupported');
+  const decode=value=>{
+   if(value===null)return null;if(Buffer.byteLength(value)>69632)fail('LIMIT_EXCEEDED','Retained proposal exceeds its bound');
+   const parsed=parseJson(value);if(!parsed||canonical(Object.keys(parsed).sort())!==canonical(['digest','value'])||digest(parsed.value)!==parsed.digest)fail('IDENTITY_CONFLICT','Retained proposal body differs from its immutable digest');return parsed;
+  };
+  const proposal=decode(row.proposal),previous=decode(row.previous);
+  if(proposalDigest){const found=[proposal,previous].filter(Boolean).find(value=>value.digest===proposalDigest);if(!found)fail('NOT_FOUND','Proposal is outside the two retained observations; obtain a current preparation');return found;}
+  return {job,phase:row.phase,pending:row.pending,selection,signal:row.signal,claim,proposal,previous};
  }
  status(){return {revision:this.revision(),groups:this.db.prepare('SELECT * FROM groups ORDER BY id').all(),holders:this.db.prepare('SELECT id,group_id,fence,mode,holder FROM holders ORDER BY id').all(),reservations:this.db.prepare('SELECT id,volume,bytes,holder FROM reservations ORDER BY id').all(),operations:this.db.prepare('SELECT id,phase,receipt FROM operations ORDER BY id').all(),receiptCount:this.db.prepare('SELECT count(*) AS n FROM receipts').get().n,logicalBytes:this.charges().reduce((a,b)=>a+b,0),maximumBytes:this.bounds.maximumBytes,cooperativeOnly:true};}
 }

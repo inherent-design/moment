@@ -47,3 +47,15 @@ export interface HousekeepingPacket {
  capture?:{state:'matching'|'changed'|'unregistered'|'unavailable'; digest?:Digest; generation?:number; reason?:string};
  omittedFields:string[]; limitations:string[];
 }
+
+/** Explicit read-only preparation enrollment; it grants no effect authority. */
+export interface HousekeepingPreparationConfiguration {
+ formatVersion:1; enabled:boolean; maximumPreparationsPerHour:number; reconciliationMillis:number;
+ groups:{id:string; frontier:CaptureTarget[]; reviews:{target:CaptureTarget; policyFile:string; custodyFile:string; payloadIds:string[]}[]}[];
+}
+export interface HousekeepingPreparationStatus {
+ state:'disabled'|'ready'|'preparing'|'budget'|'unavailable'; reason:string;
+ jobs:{id:string; phase:string; proposalDigest?:Digest}[];
+ proposal?:{digest:Digest; value:import('./index.js').Json};
+ omittedFields:string[]; limitations:string[];
+}

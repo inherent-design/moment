@@ -271,6 +271,7 @@ test('every continuity tool executes a connected admitted workflow with native-e
   const experiment={formatVersion:1,id:'sdk-run',target:housekeepingTarget,parent:{systemId:system.systemId,contextId,incidentId},manifestDigest:packageCapture.digest,artifacts:[],resumption:{question:'Can the real SDK retain this package?',outcome:'Inline admitted source',nextAction:'Read the exact package before any next work',unresolved:[],inputs:[],witnesses:[],dependencies:[],recipe:[],replayability:'intentionally-unavailable',limitations:['No runnable environment is claimed by this SDK fixture.']},evidence:{...evidence,sources:[packageCapture.record]}};
   await equivalent('housekeeping.record',{contextId,expectedRevision:(await context()).revision,idempotencyKey:randomUUID(),id:randomUUID(),experiment});
   await equivalent('housekeeping.read',{target:housekeepingTarget});
+  await equivalent('housekeeping.status',{});
   await equivalent('graph.query',{contextId,selector:{ids:[sourceId],assertionStatus:'asserted'},limit:20});
   const basis=await context(),proposalId=randomUUID(),reified=randomUUID();
   await write('transition.propose',{proposal:{id:proposalId,incidentId,basisRevision:basis.revision,policy:basis.policy,changes:[{kind:'record.put',record:{kind:'atom',id:reified,schema,value:'Admitted reification'}}],executions:[],evidence:{...evidence,sources:[ref(sourceId)]}}});

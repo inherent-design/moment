@@ -58,6 +58,7 @@ Inputs and outputs are defined once in `Methods`. This table identifies the sema
 | --- | --- |
 | `system.describe` | Negotiates exact protocol version and reports implemented methods. It does not advertise unimplemented declarations. |
 | `service.stop` | Owner-only graceful stop request for an exact service instance; acknowledgment does not prove retirement. |
+| `housekeeping.status` | Reads the actual owner-local preparation state and selected retained proposal under a bounded response budget; grants no effect authority, enrollment, or goal activation. |
 | `memory.configure` | Changes future automatic memory enrollment for an explicit actual native session using the observed subscription revision; owner-local, inference-free, with exact retry and queued-automatic cancellation disposition. |
 | `memory.read` | Reads owner-local session memory, exact selected sources, pending/gap coverage, the latest successful checker assessment and explicit whole-source omissions. Reading invokes no checker. |
 | `memory.assessments.read` | Pages source-attributed assessment summaries or recovers one bounded basis/profile/outcome, with explicit retired/legacy qualification, component omissions and independently identified UTF-8 ranges. No inference or focus change. |

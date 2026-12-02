@@ -68,6 +68,7 @@ export const primitives={Id:id,Digest:hash,Revision:integer,Instant:instant,Curs
 export const inputSchemas = {
   'housekeeping.record':object({contextId:id,expectedRevision:integer,idempotencyKey:{...string,maxLength:96},id,experiment:true}),
   'housekeeping.read':object({target:object({systemId:id,contextId:id,incidentId:id})},{record:reference('Ref'),maximumBytes:{type:'integer',minimum:1024,maximum:65536}}),
+  'housekeeping.status':object({},{job:{...string,maxLength:128},proposalDigest:hash,maximumBytes:{type:'integer',minimum:1024,maximum:65536}}),
   'system.describe': object({ protocolVersion: { const: '0.1' } },{includeCapabilities:{type:'boolean'}}),
   'service.stop': object({ expectedInstanceId: id }),
   'memory.read':object({session:reference('MemorySession')},{sourceIds:{...array(string),maxItems:100,uniqueItems:true},maximumBytes:{type:'integer',minimum:1,maximum:262144},workingSetId:{...string,maxLength:128},includeWorkingSets:{type:'boolean'}}),

@@ -5,23 +5,25 @@ import {readJsonInput} from './input.mjs';
 import {parseJson} from './wire.mjs';
 import {fail} from './json.mjs';
 
-const help='moment housekeeping record --file PUBLICATION [--json]\nmoment housekeeping read --context ID --incident ID [--record REF_JSON] [--maximum-bytes N] [--json]\nRegister and recover a compact experiment package. This does not retire payloads, prove resumption, enable background maintenance, or activate a goal.';
+const help='moment housekeeping status [--job ID] [--proposal DIGEST] [--maximum-bytes N] [--json]\nmoment housekeeping record --file PUBLICATION [--json]\nmoment housekeeping read --context ID --incident ID [--record REF_JSON] [--maximum-bytes N] [--json]\nRegister and recover a compact experiment package. This does not retire payloads, prove resumption, enable background maintenance, or activate a goal.';
 const safe=value=>String(value).replace(/[\x00-\x08\x0b-\x1f\x7f]/g,'');
 export async function runHousekeepingCommand(args){
  try{
   if(!args.length||args[0]==='--help'){console.log(help);return true;}
-  const [operation,...rest]=args,{options,positionals}=argumentsFor(rest,['--file','--context','--incident','--record','--maximum-bytes'],['--json']);
-  const allowed={record:['--file','--json'],read:['--context','--incident','--record','--maximum-bytes','--json']};
+  const [operation,...rest]=args,{options,positionals}=argumentsFor(rest,['--file','--context','--incident','--record','--maximum-bytes','--job','--proposal'],['--json']);
+  const allowed={status:['--job','--proposal','--maximum-bytes','--json'],record:['--file','--json'],read:['--context','--incident','--record','--maximum-bytes','--json']};
   if(positionals.length||!allowed[operation]||Object.keys(options).some(k=>!allowed[operation].includes(k)))fail('INVALID_ARGUMENT',help);
   const home=inspectHome();if(!home.registry)fail('NOT_FOUND','Select the initialized Moment home');
   let input;
   if(operation==='record'){if(!options['--file'])fail('INVALID_ARGUMENT','Select the exact publication through --file');input=await readJsonInput(options['--file']);}
+  else if(operation==='status')input={...(options['--job']?{job:options['--job']}:{}),...(options['--proposal']?{proposalDigest:options['--proposal']}:{}),...(options['--maximum-bytes']?{maximumBytes:Number(options['--maximum-bytes'])}:{})};
   else{
    if(!options['--context']||!options['--incident'])fail('INVALID_ARGUMENT','Select --context and --incident');
    input={target:{systemId:home.registry.systemId,contextId:options['--context'],incidentId:options['--incident']},...(options['--record']?{record:parseJson(options['--record'])}:{}),...(options['--maximum-bytes']?{maximumBytes:Number(options['--maximum-bytes'])}:{})};
   }
   const result=await createManaged({root:home.root}).call('housekeeping.'+operation,input);
   if(options['--json']||!result.ok)console.log(JSON.stringify(result));
+  else if(operation==='status'){console.log(safe(result.value.state+': '+result.value.reason));for(const job of result.value.jobs)console.log(safe(job.id+': '+job.phase));if(result.value.omittedFields.includes('retainedJobs'))console.log('Retained coordination is not loaded; inspect the reported configuration or custody fault.');else if(result.value.omittedFields.length)console.log('Proposal detail did not fit; select its job and request a larger --maximum-bytes.');}
   else if(operation==='record')console.log(safe('Registered experiment package: '+result.value.record.id+(result.value.replayed?' (retained receipt)':'')));
   else{
    const packet=result.value;

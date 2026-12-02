@@ -36,5 +36,15 @@ test('actual CLI publishes and a fresh consumer retrieves original evidence with
  assert.equal(readFileSync(join(root,'incidents',incidentId,availability.value.payloads[0].path),'utf8'),original);
  const human=run(['housekeeping','read','--context',contextId,'--incident',incidentId],{json:false});assert.match(human.text,/Replayability: intentionally-unavailable/);assert.match(human.text,/Next: Read negative.txt/);
  const absent=run(['housekeeping','read','--context',contextId,'--incident',incidentId,'--json'],{credential:join(root,'absent-credential.json')});assert.equal(absent.status,1);assert.equal(absent.error.code,'UNAUTHENTICATED');
+ const initialStatus=run(['housekeeping','status','--json']);assert.equal(initialStatus.value.state,'disabled');
+ const policyFile=save('read-only-policy.json',{formatVersion:1,id:randomUUID(),revision:1,enabled:true,effects:[],scope:[target],kinds:['observation'],maximumFiles:1,maximumBytes:Buffer.byteLength(original),authority:experiment.evidence});
+ const custodyFile=save('read-only-custody.json',{formatVersion:1,id:randomUUID(),revision:1,policyDigest:bytesDigest(readFileSync(policyFile)),scope:[target],ownerPid:process.pid,participants:['Owned fixture writer'],confirmed:false,unknownWriters:[],exclusions:[],evidence:experiment.evidence,consumers:{complete:false,readers:[]}});
+ save('runtime/housekeeping-preparation.json',{formatVersion:1,enabled:true,maximumPreparationsPerHour:8,reconciliationMillis:60000,groups:[{id:'owned-cli',frontier:[target],reviews:[{target,policyFile,custodyFile,payloadIds:['witness']}]}]});
+ let prepared;
+ for(let n=0;n<20;n++){prepared=run(['housekeeping','status','--job','owned-cli','--json']);if(prepared.ok&&prepared.value.jobs[0]?.phase==='held')break;await new Promise(resolve=>setTimeout(resolve,20));}
+ assert.equal(prepared.value.jobs[0].phase,'held',JSON.stringify(prepared));assert.equal(prepared.value.proposal.value.kind,'housekeeping.consolidation-proposal/1');
+ assert.equal(readFileSync(join(dir,'negative.txt'),'utf8'),original);
+ const forbiddenStatus=run(['housekeeping','status','--json'],{credential:delegate});assert.equal(forbiddenStatus.status,1);assert.equal(forbiddenStatus.error.code,'FORBIDDEN');
+ const missingJob=run(['housekeeping','status','--proposal',prepared.value.proposal.digest,'--json']);assert.equal(missingJob.status,1);assert.equal(missingJob.error.code,'INVALID_ARGUMENT');
  const malformed=run(['housekeeping','read','--context',contextId,'--incident',incidentId,'--maximum-bytes','NaN','--json']);assert.equal(malformed.status,1);assert.equal(malformed.error.code,'INVALID_ARGUMENT');
 });
