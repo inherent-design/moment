@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdirSync,writeFileSync,readFileSync} from 'node:fs';
+import {mkdirSync,writeFileSync,readFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createHash,randomUUID} from 'node:crypto';
@@ -28,4 +28,26 @@ export async function qualifyPackagedHousekeeping({installed,home,bin,recipient,
  const capsule=await call('housekeeping.read',{target:first.target,maximumBytes:65536});assert.match(capsule.experiment.resumption.outcome,/mismatch/);assert.match(capsule.experiment.resumption.limitations.join(' '),/intentionally retired/);
  const human=run(bin,['housekeeping','status'],recipient);assert.match(human,/2 working children, 2 consolidated/);
  return {familyId:config.id,sourceDigest:description.catalog.sourceDigest,originalReportDigest:hash(originalReport),originalMismatch:true,workingChildren:2,consolidated:2,actualDaemonRestart:true,freshUsefulVerification:true};
+}
+
+/** This second exact-recipient case exercises the ordinary adapter, not another
+ * verifier invocation. Reduced native-shaped reports are not live adoption. */
+export async function qualifyPackagedProducer({home,bin,recipient,description,contextId,domain,run}){
+ const call=async(method,input)=>{const r=await domain.call(method,input);assert.equal(r.ok,true,method+': '+JSON.stringify(r));return r.value;},write=async(method,input)=>call(method,{contextId,expectedRevision:(await call('context.get',{contextId})).revision,idempotencyKey:randomUUID(),...input});
+ const previous=JSON.parse(readFileSync(join(home,'runtime/housekeeping-family.json')));writeFileSync(join(home,'runtime/housekeeping-family.json'),JSON.stringify({...previous,enabled:false}),{mode:0o600});
+ const parentId=randomUUID();await write('incident.create',{id:parentId,incident:{purpose:'Exact recipient ordinary producer qualification',completionCriteria:['Preserve every actual result and major negative'],status:'open',continuation:[]}});const parent={systemId:description.systemId,contextId,incidentId:parentId};
+ const config={formatVersion:1,enabled:true,id:randomUUID(),principalId:description.principalId,sourceDigest:description.catalog.sourceDigest,producer:'reform.native-platform/1',parent,category:'packaged-ordinary-native',maximumPreparationsPerHour:128,maximumBatchesPerHour:128,reconciliationMillis:1000,maximumFiles:2,maximumBytes:1048576,maximumWitnessBytes:1048576,metadataReserveBytes:1048576,foregroundReserveBytes:0,recoveryBytes:0,lowWaterBytes:0,targetWaterBytes:0,loss:{acknowledged:true,limitations:['Superseded successful full logs may retire; all original results/images and major negatives remain.']},authority:previous.authority,consumers:{complete:true,dispositionAware:true,externalWriters:false,participants:['Exact installed CLI ordinary producer and current-disposition reader']}};
+ writeFileSync(join(home,'runtime/housekeeping-producer.json'),JSON.stringify(config),{mode:0o600});
+ const wait=async retired=>{let status;const until=Date.now()+30000;do{status=await call('housekeeping.status',{maximumBytes:65536});if(status.family?.id===config.id&&status.family.state==='ready'&&(retired===undefined||status.family.retired===retired&&status.family.children===2))return status;await new Promise(r=>setTimeout(r,50));}while(Date.now()<until);assert.fail('Exact installed ordinary producer did not settle: '+JSON.stringify(status));};await wait();
+ const command=(operation,input)=>{const file=join(home,'ordinary-'+randomUUID()+'.json');writeFileSync(file,JSON.stringify(input),{mode:0o600});const r=JSON.parse(run(bin,['housekeeping',operation,'--file',file,'--json'],recipient));assert.equal(r.ok,true,JSON.stringify(r));return r.value;},rows=[],originalParent=await call('incident.get',{contextId,incidentId:parentId});
+ for(let order=1;order<=4;order++){
+  const input={id:randomUUID(),parent,category:config.category,order,reportDirectory:'neoforge-26_3/minimum/client-time-lane-points',library:{version:'owned-recipient-fixture',sha256:'a'.repeat(64)},sourceRevision:'b'.repeat(40),question:'Retain exact native-shaped original outcome',nextAction:'Inspect current result then allocate useful next work',maximumOutputBytes:1048576,recoveryBytes:0},allocated=command('reform-begin',input);
+  const script="const fs=require('node:fs'),dir=process.argv[1],negative=process.argv[2]==='true';fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(dir+'/result.json',JSON.stringify({status:negative?'FAIL':'PASS',fixtureRemoved:true,boots:[{run:{exitCode:0}}],version:'owned-recipient-fixture',sha256:'a'.repeat(64)}));fs.writeFileSync(dir+'/first.log',Buffer.alloc(65536,9));fs.writeFileSync(dir+'/first.png','Original reduced image');process.stdout.write(String(process.pid));",pid=Number(run(process.execPath,['-e',script,allocated.reportDirectory,String(order===1)],recipient));
+  const seal={id:input.id,completion:{writerReleased:true,wrapperPid:pid,nativePids:[pid],major:false}},result=command('reform-seal',seal);assert.equal(result.major,order===1);assert.equal(command('reform-seal',seal).replayed,true);rows.push(allocated);
+ }
+ await wait(1);assert.equal(existsSync(join(rows[0].reportDirectory,'first.log')),true);assert.equal(existsSync(join(rows[1].reportDirectory,'first.log')),false);
+ const original=readFileSync(join(rows[0].reportDirectory,'result.json'));assert.equal(JSON.parse(original).status,'FAIL');
+ const stopped=JSON.parse(run(bin,['stop','--json'],recipient));assert.equal(stopped.ok,true);assert.equal(stopped.value.retired,true);const restarted=JSON.parse(run(bin,['housekeeping','status','--json'],recipient));assert.equal(restarted.ok,true);assert.equal((await call('system.describe',{protocolVersion:'0.1'})).catalog.digest,description.catalog.digest);await wait(1);
+ assert.deepEqual(await call('incident.get',{contextId,incidentId:parentId}),originalParent);assert.deepEqual(readFileSync(join(rows[0].reportDirectory,'result.json')),original);assert.equal(JSON.parse(readFileSync(join(home,'runtime/housekeeping-producer.json'))).enabled,true);
+ return {familyId:config.id,producer:config.producer,workingChildren:2,consolidated:1,majorNegativeFullOutputPreserved:true,originalResultsPreserved:4,enabledAfterActualDaemonRestart:true,scope:'Reduced exact-package adapter qualification; actual normal project enrollment/operation remains a separate acceptance gate'};
 }

@@ -38,12 +38,12 @@ function checkInput(input){
 export async function verifyHousekeeping(root,input,domain,coordinator){
  checkInput(input);input=structuredClone(input);const identity=digest(input),key=root+':'+input.id;if(active.has(key))fail('CAPABILITY_UNAVAILABLE','This exact verification is still running; inspect its eventual receipt','reconcile');active.add(key);
  try{
-  const result=await run(root,input,identity,domain,coordinator);if(!result.replayed)coordinator.family?.completed(input,result);return result;
+  const result=await run(root,input,identity,domain,coordinator);if(!result.replayed)(coordinator.verifierFamily??coordinator.family)?.completed(input,result);return result;
  }catch(error){
   const journalPath=join(root,'runtime/housekeeping','verification-'+input.id+'.json');
   if(existsSync(journalPath)){
    const retained=readPrivateJson(journalPath,1048576);
-   if(retained.identity===identity&&retained.refused)await coordinator.family?.refused(input,coordinator.ensureLedger());
+   if(retained.identity===identity&&retained.refused)await (coordinator.verifierFamily??coordinator.family)?.refused(input,coordinator.ensureLedger());
    if(retained.identity===identity&&!retained.refused&&!retained.result){error.retry='reconcile';error.details={target:{...input.parent,incidentId:input.id},journalPath,recovery:'Preserve this journal and exact reservations. Retry only the unchanged original verification request; do not start a replacement experiment.',cause:error.code??'NATIVE_IO_FAILURE'};}
   }
   if(!(error instanceof DomainError)){const wrapped=new DomainError('OUTCOME_UNKNOWN','Producer I/O did not finish; preserve its original work and inspect the exact journal','reconcile');wrapped.details=error.details??{cause:error.code??'NATIVE_IO_FAILURE'};throw wrapped;}
@@ -84,9 +84,9 @@ async function run(root,input,identity,domain,coordinator){
   state.result=state.finished;save();return state.result;
  }
  if(state.result){await validateResult(state.result);return {...state.result,replayed:true};}
- if(state.finished){await validateResult(state.finished);await coordinator.family?.admit(input,{resumeOnly:true});return {...await settle(),replayed:true};}
+ if(state.finished){await validateResult(state.finished);await (coordinator.verifierFamily??coordinator.family)?.admit(input,{resumeOnly:true});return {...await settle(),replayed:true};}
  if(state.refused)fail(state.refused.code,state.refused.message,'refresh');
- await coordinator.family?.admit(input);
+ await (coordinator.verifierFamily??coordinator.family)?.admit(input);
  if(core.incidentTerminal(parent.value.status))fail('FORBIDDEN','The parent no longer admits unfinished producer work; preserve its exact journal and reservations');
  save();
  async function step(name,kind,build,dispatch){

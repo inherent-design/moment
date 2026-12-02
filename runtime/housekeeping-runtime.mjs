@@ -2,6 +2,7 @@ import {watch,lstatSync} from 'node:fs';
 import {join,dirname,isAbsolute} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {HousekeepingLedger} from './housekeeping-ledger.mjs';
+import {HousekeepingProducerFamily} from './housekeeping-producer.mjs';
 import {HousekeepingFamily} from './housekeeping-family.mjs';
 import {acquireHousekeeping,releaseHousekeeping} from './housekeeping-coordination.mjs';
 import {housekeepingFrontier} from './housekeeping-records.mjs';
@@ -43,12 +44,13 @@ function validatePreparationConfiguration(value){
 export class HousekeepingRuntime{
  constructor(root,systemId,domain,{now=()=>Date.now(),watchFiles=true,onChange=()=>{},instanceId=randomUUID()}={}){
   Object.assign(this,{root,systemId,domain,now,watchFiles,onChange,instanceId});this.dir=join(root,'runtime/housekeeping');this.configPath=join(root,'runtime/housekeeping-preparation.json');this.watchers=[];this.dependencies=new Map();this.state={state:'disabled',reason:'Concurrent preparation is not enabled'};
-  this.family=new HousekeepingFamily(root,domain);
-  if(watchFiles)try{this.configWatcher=watch(join(root,'runtime'),(_kind,name)=>{if(['housekeeping-preparation.json','housekeeping-family.json'].includes(name?.toString()))this.reload();}).on('error',()=>this.unavailable('Preparation configuration watch is unavailable; inspect custody'));}catch{this.unavailable('Preparation configuration directory is unavailable');return;}
+  this.verifierFamily=new HousekeepingFamily(root,domain);this.producerFamily=new HousekeepingProducerFamily(root,domain);this.family=this.verifierFamily;
+  if(watchFiles)try{this.configWatcher=watch(join(root,'runtime'),(_kind,name)=>{if(['housekeeping-preparation.json','housekeeping-family.json','housekeeping-producer.json'].includes(name?.toString()))this.reload();}).on('error',()=>this.unavailable('Preparation configuration watch is unavailable; inspect custody'));}catch{this.unavailable('Preparation configuration directory is unavailable');return;}
   this.reload();
  }
  change(method,input){return this.ledger[method]({expectedRevision:this.ledger.revision(),idempotencyKey:randomUUID(),...input});}
  ensureLedger(){return this.ledger??=new HousekeepingLedger(join(this.dir,'coordination.sqlite'),this.systemId);}
+ async enroll(input){if(this.family!==this.producerFamily)fail('CAPABILITY_UNAVAILABLE','No ordinary producer is enrolled; select its explicit standing policy first');const result=await this.producerFamily.enroll(input);this.onChange('configuration');return result;}
  async acquire(input){const result=await acquireHousekeeping(this.root,this.systemId,this.ensureLedger(),input,this.domain);this.onChange();return result;}
  release(input){const result=releaseHousekeeping(this.ensureLedger(),input);this.onChange();return result;}
  async runProducer(run){
@@ -60,11 +62,14 @@ export class HousekeepingRuntime{
  reload(){
   if(this.closed)return;this.generation=(this.generation??0)+1;for(const w of this.watchers)w.close();this.watchers=[];
   try{
-   this.family.reload();if(this.family.error)throw this.family.error;
+   this.verifierFamily.reload();this.producerFamily.reload();
+   if(this.verifierFamily.error)throw this.verifierFamily.error;if(this.producerFamily.error)throw this.producerFamily.error;
+   if(this.verifierFamily.config?.enabled&&this.producerFamily.config?.enabled)fail('REVISION_CONFLICT','Choose one standing producer; existing verifier/ordinary enrollment is not overwritten');
+   this.family=this.producerFamily.config?.enabled?this.producerFamily:this.verifierFamily;
    const bytes=optional(this.configPath),explicit=bytes?validatePreparationConfiguration(parseJson(bytes.toString('utf8'))):undefined;
    if(explicit?.enabled&&this.family.config?.enabled)fail('REVISION_CONFLICT','Explicit preparation and standing family routes need separate operator selection; neither is overwritten');
    this.config=explicit?.enabled?explicit:this.family.preparationConfiguration()??explicit;
-   this.state={state:this.config?.enabled||this.family.config?.enabled?'ready':'disabled',reason:this.config?.enabled?'Read-only preparation is enabled':this.family.config?.enabled?'Standing verifier family is enabled; waiting for an admitted sealed child':'Concurrent preparation is not enabled'};
+   this.state={state:this.config?.enabled||this.family.config?.enabled?'ready':'disabled',reason:this.config?.enabled?'Read-only preparation is enabled':this.family.config?.enabled?'Standing producer is enabled; waiting for an admitted sealed child':'Concurrent preparation is not enabled'};
    if(!this.config?.enabled){this.onChange('configuration');return;}
    if(this.config.groups.some(group=>group.frontier.some(target=>target.systemId!==this.systemId)))fail('INVALID_ARGUMENT','Preparation targets must name this authenticated system');
    this.ensureLedger();

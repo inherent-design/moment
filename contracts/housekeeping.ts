@@ -96,6 +96,27 @@ export interface HousekeepingFamilyConfiguration {
  consumers:{complete:true; dispositionAware:true; externalWriters:false; participants:string[]};
 }
 
+/** Explicit owner enrollment for one ordinary producer's sealed capture packages.
+ * No command is executed or external path adopted by this declaration. */
+export interface HousekeepingProducerConfiguration {
+ formatVersion:1; enabled:boolean; id:Id; principalId:Id; sourceDigest:Digest;
+ producer:string; parent:CaptureTarget; category:string;
+ maximumPreparationsPerHour:number; maximumBatchesPerHour:number; reconciliationMillis:number;
+ maximumFiles:number; maximumBytes:number; maximumWitnessBytes:number; metadataReserveBytes:number;
+ foregroundReserveBytes:number; recoveryBytes:number; lowWaterBytes:number; targetWaterBytes:number;
+ loss:{acknowledged:true; limitations:string[]}; authority:Evidence;
+ consumers:{complete:true; dispositionAware:true; externalWriters:false; participants:string[]};
+}
+/** The original publication and actual terminal producer are bound before
+ * joining the standing queue. This never closes or relabels a parent/run. */
+export interface HousekeepingEnrollment {
+ producer:string; target:CaptureTarget; record:Ref; manifestDigest:Digest;
+ completion:{writerReleased:true; wrapperPid:number; nativePids:number[]; major:boolean};
+}
+export interface HousekeepingEnrollmentResult {
+ target:CaptureTarget; record:Ref; enrolled:true; replayed:boolean;
+}
+
 export interface HousekeepingLease {id:string; group:string; fence:number; mode:'read'|'write'; token:string; holder:string;}
 export interface HousekeepingCapacityReservation {id:string; volume:string; bytes:number; token:string; holder:string;}
 export type HousekeepingAcquire = {expectedRevision:number; idempotencyKey:string; holder:string} & (

@@ -59,6 +59,7 @@ Inputs and outputs are defined once in `Methods`. This table identifies the sema
 | `system.describe` | Negotiates exact protocol version and reports implemented methods. It does not advertise unimplemented declarations. |
 | `service.stop` | Owner-only graceful stop request for an exact service instance; acknowledgment does not prove retirement. |
 | `housekeeping.verify` | Runs the explicit bounded verification producer over an admitted shared input, preserving creation-time roles, original outcome and resumption; owner-only operator utility with no parent or native-goal activation. |
+| `housekeeping.enroll` | Explicitly admits one sealed ordinary producer package to its separately configured standing scope after terminal/writer, original-role, witness, and dependency checks; operator-only, with no command execution, path discovery, or parent/goal change. |
 | `housekeeping.acquire` | Reserves exact declared regular artifacts or measured local-volume capacity under owner-local coordination; it grants no file access or effect authority. |
 | `housekeeping.release` | Releases exact retained coordination handles after actual work settles; stale handles preserve all other reservations. |
 | `housekeeping.status` | Reads actual owner-local preparation, selected proposals, and separately enrolled bounded execution/holds/recovery under a response budget; grants no effect authority, enrollment, or goal activation. |

@@ -10,7 +10,7 @@ import {StdioClientTransport} from '@modelcontextprotocol/client/stdio';
 import {exposedOperations} from '../runtime/bindings.mjs';
 import {openHome} from '../runtime/home.mjs';
 import {captureSource,verifySource,verifyPackedSource} from './release-source.mjs';
-import {qualifyPackagedHousekeeping} from '../verification/package-housekeeping.mjs';
+import {qualifyPackagedHousekeeping,qualifyPackagedProducer} from '../verification/package-housekeeping.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url)),pkg=JSON.parse(readFileSync(join(root,'package.json'))),dist=join(root,'dist');
 const hash=(bytes,algorithm='sha256')=>createHash(algorithm).update(bytes).digest(algorithm==='sha512'?'base64':'hex');
@@ -64,6 +64,8 @@ try {
  if(process.platform==='darwin'){
   housekeepingSettled=false;housekeeping=await qualifyPackagedHousekeeping({installed,home,bin,recipient,description:described.value,contextId,domain,run});housekeepingSettled=true;
   checks.push('Exact installed CLI native family enrollment, retirement, original negative, actual daemon restart and useful fresh resumption');
+  housekeepingSettled=false;housekeeping.ordinaryProducer=await qualifyPackagedProducer({home,bin,recipient,description:described.value,contextId,domain,run});housekeepingSettled=true;
+  checks.push('Exact installed ordinary producer begin/seal, enabled restart, preserved original major negative and admitted transient-log retirement');
  }
  const stop=JSON.parse(run(bin,['stop','--json'],recipient));assert.equal(stop.ok,true,JSON.stringify(stop));assert.equal(stop.value.retired,true);
  checks.push('Installed MCP discovery/domain call, authenticated typed client and service retirement');

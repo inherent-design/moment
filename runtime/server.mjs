@@ -183,6 +183,14 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
             }catch(error){if(!(error instanceof DomainError))throw error;result=resultError(error);}
             socket.end(JSON.stringify({jsonrpc:'2.0',id:request.id,result})+'\n');return;
           }
+          if(request.method==='housekeeping.enroll'){
+            validateInput(request.method,request.params);let result;
+            try{
+              if(session.principalId!==auth.principalId||session.grants)throw new DomainError('FORBIDDEN','Ordinary producer enrollment requires the selected local operator; no owner fallback');
+              const value=await housekeeping.enroll(request.params);validateBoundary(request.method,'output',value);result={ok:true,value};
+            }catch(error){if(!(error instanceof DomainError))throw error;result=resultError(error);}
+            socket.end(JSON.stringify({jsonrpc:'2.0',id:request.id,result})+'\n');return;
+          }
           if(request.method==='housekeeping.verify'){
             validateInput(request.method,request.params);let result;
             try{

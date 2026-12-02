@@ -1,5 +1,5 @@
 import type {CaptureReadInput,CapturePacket} from './captures.js';
-import type {HousekeepingPublication,HousekeepingPublicationResult,HousekeepingReadInput,HousekeepingPacket,HousekeepingPreparationStatus,HousekeepingAcquire,HousekeepingAcquireResult,HousekeepingRelease,HousekeepingReleaseResult,HousekeepingVerifyInput,HousekeepingVerifyResult} from './housekeeping.js';
+import type {HousekeepingPublication,HousekeepingPublicationResult,HousekeepingReadInput,HousekeepingPacket,HousekeepingPreparationStatus,HousekeepingAcquire,HousekeepingAcquireResult,HousekeepingRelease,HousekeepingReleaseResult,HousekeepingVerifyInput,HousekeepingVerifyResult,HousekeepingEnrollment,HousekeepingEnrollmentResult} from './housekeeping.js';
 export type * from './captures.js';
 export type * from './housekeeping.js';
 /** Moment 0.1 draft. Shapes are normative; reference documents own semantics. */
@@ -938,6 +938,7 @@ export interface Methods {
     output: { systemId: Id; protocolVersion: "0.1"; methods: string[]; implementationVersion: string; catalog?: CatalogIdentity; instanceId?: Id; principalId?: Id; grants?: { [contextId: string]: Ref }; captureAdmission?:'scoped-v1' };
   };
   "service.stop": { input: { expectedInstanceId: Id }; output: { accepted: true; instanceId: Id } };
+  "housekeeping.enroll": {input:HousekeepingEnrollment; output:HousekeepingEnrollmentResult};
   "housekeeping.verify": {input:HousekeepingVerifyInput; output:HousekeepingVerifyResult};
   "housekeeping.acquire": {input:HousekeepingAcquire; output:HousekeepingAcquireResult};
   "housekeeping.release": {input:HousekeepingRelease; output:HousekeepingReleaseResult};

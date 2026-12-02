@@ -23,7 +23,7 @@ function configuration(value){
  */
 export class HousekeepingBackground{
  constructor(root,preparation,domain,{now=()=>Date.now(),watchFiles=true,onChange=()=>{},instanceId=randomUUID(),backend}={}){
-  Object.assign(this,{root,preparation,domain,now,onChange,instanceId,backend});this.configPath=join(root,'runtime/housekeeping-execution.json');this.statePath=join(root,'runtime/housekeeping/execution-state.json');this.state={state:'disabled',reason:'Background effects are not enabled'};
+  Object.assign(this,{root,preparation,domain,now,onChange,instanceId,backend});this.configPath=join(root,'runtime/housekeeping-execution.json');this.statePath=join(root,'runtime/housekeeping/execution-state.json');this.state={state:'disabled',reason:'Background effects are disabled: no standing producer or explicit execution scope is enabled'};
   if(existsSync(this.statePath))try{this.load();}catch(error){this.state={state:'unavailable',reason:error.code??'Retained execution state requires inspection'};}
   if(watchFiles)try{this.watcher=watch(join(root,'runtime'),(_event,name)=>{if(name?.toString()==='housekeeping-execution.json')this.reload();}).on('error',()=>this.unavailable('Execution configuration watch is unavailable'));}catch{this.unavailable('Execution configuration directory is unavailable');return;}
   this.reload();
@@ -47,7 +47,7 @@ export class HousekeepingBackground{
    const raw=existsSync(this.configPath)?readPrivateBytes(this.configPath,65536):undefined,explicit=raw?configuration(parseJson(raw.toString('utf8'))):undefined;
    if(explicit?.enabled&&this.preparation.family?.config?.enabled)fail('REVISION_CONFLICT','Explicit execution and standing family scopes conflict; no foreign policy is overwritten');
    this.config=explicit?.enabled?explicit:this.preparation.family?.executionConfiguration()??explicit;this.configDigest=this.config?digest(this.config):undefined;
-   this.state={state:this.config?.enabled||this.preparation.family?.config?.enabled?'ready':'disabled',reason:this.config?.enabled?'Bounded background effects are explicitly enabled':this.preparation.family?.config?.enabled?'Standing verifier family is enabled; waiting for a sealed child and current native admission':'Background effects are not enabled'};
+   this.state={state:this.config?.enabled||this.preparation.family?.config?.enabled?'ready':'disabled',reason:this.config?.enabled?'Bounded background effects are explicitly enabled':this.preparation.family?.config?.enabled?'Standing producer is enabled; waiting for a sealed child and current native admission':'Background effects are disabled: no standing producer or explicit execution scope is enabled'};
    if(this.config?.enabled){this.preparation.ensureLedger();this.ensure();for(const [id,job]of Object.entries(this.saved.jobs))if(!this.config.groups.some(group=>group.id===id)&&!job.current)delete this.saved.jobs[id];this.save();this.nextReconcile=this.now()+this.config.reconciliationMillis;this.wake();}
    else if(this.preparation.family?.config?.enabled)this.nextReconcile=this.now()+this.preparation.family.config.reconciliationMillis;
    if(this.preparation.family?.needsRefresh())this.wake();
