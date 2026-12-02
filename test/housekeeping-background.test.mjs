@@ -55,3 +55,10 @@ test('changed group names cannot enlarge execution scope and unknown queue phase
  const f=await housekeepingExecutionFixture(t),config=selected(f,{groups:[{id:f.group.id,selectionDigest:'sha256:'+'0'.repeat(64)}]}),background=enrolled(t,f,{config});await background.idle();assert.equal(background.status().jobs[0].phase,'held');assert.equal(f.preparation.ledger.status().operations.length,0);await background.close();
  const original=JSON.parse(readFileSync(background.statePath));original.jobs[f.group.id].phase='future-effects';const bytes=canonical(original);writeFileSync(background.statePath,bytes,{mode:0o600});const refused=enrolled(t,f);await refused.idle();assert.equal(refused.status().state,'unavailable');assert.equal(readFileSync(background.statePath,'utf8'),bytes);
 });
+
+test('an explicit static group name is not an implicit producer-family enrollment',native,async t=>{
+ const f=await housekeepingExecutionFixture(t);f.group={...f.group,id:'verifier-family:explicit-static-owner'};
+ writeFileSync(f.preparation.configPath,canonical({...f.preparation.config,groups:[f.group]}),{mode:0o600});f.preparation.reload();await f.preparation.idle();
+ assert.equal(f.preparation.family.config,undefined);
+ const background=enrolled(t,f);await background.idle();assert.equal(background.status().jobs[0].phase,'complete',JSON.stringify(background.status()));assert.equal(f.preparation.family.saved,undefined);
+});

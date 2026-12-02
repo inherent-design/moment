@@ -57,6 +57,7 @@ export class HousekeepingEffects{
   this.admit(input);
   const group=this.preparation.config?.enabled&&this.preparation.config.groups.find(group=>group.id===input.job);
   if(!group||digest(group)!==input.selectionDigest)fail('REVISION_CONFLICT','Selected preparation routing changed or is disabled; preserve the exact effect obligation','reconcile');
+  if(this.preparation.family?.config?.enabled&&group.id==='verifier-family:'+this.preparation.family.config.id)this.preparation.family.assertScope(group);
   return group;
  }
  async fresh(group){

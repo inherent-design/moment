@@ -2,6 +2,7 @@ import {watch,lstatSync} from 'node:fs';
 import {join,dirname,isAbsolute} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {HousekeepingLedger} from './housekeeping-ledger.mjs';
+import {HousekeepingFamily} from './housekeeping-family.mjs';
 import {acquireHousekeeping,releaseHousekeeping} from './housekeeping-coordination.mjs';
 import {housekeepingFrontier} from './housekeeping-records.mjs';
 import {buildHousekeepingIndex,artifactKey} from './housekeeping-index.mjs';
@@ -42,7 +43,8 @@ function validatePreparationConfiguration(value){
 export class HousekeepingRuntime{
  constructor(root,systemId,domain,{now=()=>Date.now(),watchFiles=true,onChange=()=>{},instanceId=randomUUID()}={}){
   Object.assign(this,{root,systemId,domain,now,watchFiles,onChange,instanceId});this.dir=join(root,'runtime/housekeeping');this.configPath=join(root,'runtime/housekeeping-preparation.json');this.watchers=[];this.dependencies=new Map();this.state={state:'disabled',reason:'Concurrent preparation is not enabled'};
-  if(watchFiles)try{this.configWatcher=watch(join(root,'runtime'),(_kind,name)=>{if(name?.toString()==='housekeeping-preparation.json')this.reload();}).on('error',()=>this.unavailable('Preparation configuration watch is unavailable; inspect custody'));}catch{this.unavailable('Preparation configuration directory is unavailable');return;}
+  this.family=new HousekeepingFamily(root,domain);
+  if(watchFiles)try{this.configWatcher=watch(join(root,'runtime'),(_kind,name)=>{if(['housekeeping-preparation.json','housekeeping-family.json'].includes(name?.toString()))this.reload();}).on('error',()=>this.unavailable('Preparation configuration watch is unavailable; inspect custody'));}catch{this.unavailable('Preparation configuration directory is unavailable');return;}
   this.reload();
  }
  change(method,input){return this.ledger[method]({expectedRevision:this.ledger.revision(),idempotencyKey:randomUUID(),...input});}
@@ -58,8 +60,11 @@ export class HousekeepingRuntime{
  reload(){
   if(this.closed)return;this.generation=(this.generation??0)+1;for(const w of this.watchers)w.close();this.watchers=[];
   try{
-   const bytes=optional(this.configPath);this.config=bytes?validatePreparationConfiguration(parseJson(bytes.toString('utf8'))):undefined;
-   this.state={state:this.config?.enabled?'ready':'disabled',reason:this.config?.enabled?'Read-only preparation is enabled':'Concurrent preparation is not enabled'};
+   this.family.reload();if(this.family.error)throw this.family.error;
+   const bytes=optional(this.configPath),explicit=bytes?validatePreparationConfiguration(parseJson(bytes.toString('utf8'))):undefined;
+   if(explicit?.enabled&&this.family.config?.enabled)fail('REVISION_CONFLICT','Explicit preparation and standing family routes need separate operator selection; neither is overwritten');
+   this.config=explicit?.enabled?explicit:this.family.preparationConfiguration()??explicit;
+   this.state={state:this.config?.enabled||this.family.config?.enabled?'ready':'disabled',reason:this.config?.enabled?'Read-only preparation is enabled':this.family.config?.enabled?'Standing verifier family is enabled; waiting for an admitted sealed child':'Concurrent preparation is not enabled'};
    if(!this.config?.enabled){this.onChange();return;}
    if(this.config.groups.some(group=>group.frontier.some(target=>target.systemId!==this.systemId)))fail('INVALID_ARGUMENT','Preparation targets must name this authenticated system');
    this.ensureLedger();
@@ -176,7 +181,7 @@ export class HousekeepingRuntime{
   if(proposalDigest&&!job)fail('INVALID_ARGUMENT','Select --job with its exact proposal digest');
   const jobs=this.ledger?this.ledger.db.prepare('SELECT id FROM preparations ORDER BY id').all().map(row=>{const value=this.ledger.readPreparation(row.id);return {id:row.id,phase:value.phase,...(value.proposal?{proposalDigest:value.proposal.digest}:{})};}):[];
   let unloaded=false;if(!this.ledger)try{lstatSync(join(this.dir,'coordination.sqlite'));unloaded=true;}catch(error){if(error.code!=='ENOENT')unloaded=true;}
-  const value={...this.state,...(this.ledger?{coordinationRevision:this.ledger.revision()}:{}),jobs,...(this.executionStatus?{execution:this.executionStatus()}:{}),omittedFields:unloaded?['retainedJobs']:[],limitations};
+  const value={...this.state,...(this.ledger?{coordinationRevision:this.ledger.revision()}:{}),jobs,...(this.executionStatus?{execution:this.executionStatus()}:{}),...(this.family.config||this.family.error||this.family.saved?{family:this.family.status()}:{}),omittedFields:unloaded?['retainedJobs']:[],limitations};
   if(job){
    if(!this.ledger)fail(unloaded?'CAPABILITY_UNAVAILABLE':'NOT_FOUND',unloaded?'Retained preparation is not loaded; inspect the reported configuration/custody fault':'No preparation is retained');
    if(admitted&&admitted.job!==job)fail('IDENTITY_CONFLICT','Preparation read admission names a different job');
@@ -186,6 +191,7 @@ export class HousekeepingRuntime{
   }
   if(Buffer.byteLength(canonical(value))>maximumBytes){delete value.proposal;value.omittedFields.push('proposal');}
   if(value.execution&&Buffer.byteLength(canonical(value))>maximumBytes){delete value.execution;value.omittedFields.push('execution');}
+  if(value.family&&Buffer.byteLength(canonical(value))>maximumBytes){delete value.family;value.omittedFields.push('family');}
   const requiredBytes=Buffer.byteLength(canonical(value));if(requiredBytes>maximumBytes)failReadBudget('Preparation status metadata exceeds its budget',{operation:'housekeeping.status',maximumBytes,requiredBytes,maximumAllowedBytes:65536,recovery:{...(job?{job}:{}),maximumBytes:65536}});
   validateSurface('HousekeepingPreparationStatus',value);return value;
  }

@@ -60,6 +60,7 @@ export interface HousekeepingPreparationStatus {
  proposal?:{digest:Digest; value:import('./index.js').Json};
  omittedFields:string[]; limitations:string[];
  execution?:HousekeepingExecutionStatus;
+ family?:{state:'disabled'|'ready'|'pending'|'unavailable';reason:string;children:number;retired:number;id?:Id;};
 }
 
 /** Separate explicit execution scope; existing native effect policy/custody is
@@ -79,6 +80,20 @@ export interface HousekeepingExecutionStatus {
  reason:string; pressure:boolean;
  jobs:{id:string; phase:string; occurrenceId?:Id; journalPath?:string; reason?:string; errorCode?:string}[];
  limitations:string[];
+}
+
+/** Standing owner admission for the built-in verifier only; native effect
+ * authority, current preservation and actual readers remain separate gates. */
+export interface HousekeepingFamilyConfiguration {
+ formatVersion:1; enabled:boolean; id:Id; principalId:Id;
+ producer:'moment.input-verification/1'; sourceDigest:Digest;
+ parent:CaptureTarget; sharedInput:HousekeepingArtifactRef; category:string;
+ maximumInputBytes:number; maximumOutputBytes:number; maximumScratchBytes:number;
+ maximumPreparationsPerHour:number; maximumBatchesPerHour:number; reconciliationMillis:number;
+ maximumFiles:number; maximumBytes:number; metadataReserveBytes:number;
+ foregroundReserveBytes:number; recoveryBytes:number; lowWaterBytes:number; targetWaterBytes:number;
+ loss:{acknowledged:true; limitations:string[]}; authority:Evidence;
+ consumers:{complete:true; dispositionAware:true; externalWriters:false; participants:string[]};
 }
 
 export interface HousekeepingLease {id:string; group:string; fence:number; mode:'read'|'write'; token:string; holder:string;}

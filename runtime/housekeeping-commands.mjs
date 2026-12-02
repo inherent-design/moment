@@ -5,7 +5,7 @@ import {readJsonInput} from './input.mjs';
 import {parseJson} from './wire.mjs';
 import {fail} from './json.mjs';
 
-const help='moment housekeeping acquire|release|verify --file INPUT [--json]\nmoment housekeeping status [--job ID] [--proposal DIGEST] [--maximum-bytes N] [--json]\nmoment housekeeping record --file PUBLICATION [--json]\nmoment housekeeping read --context ID --incident ID [--record REF_JSON] [--maximum-bytes N] [--json]\nRegister and recover a compact experiment package. This does not retire payloads, prove resumption, enable background maintenance, or activate a goal.';
+const help='moment housekeeping acquire|release|verify --file INPUT [--json]\nmoment housekeeping status [--job ID] [--proposal DIGEST] [--maximum-bytes N] [--json]\nmoment housekeeping record --file PUBLICATION [--json]\nmoment housekeeping read --context ID --incident ID [--record REF_JSON] [--maximum-bytes N] [--json]\nRegister and recover a compact experiment package. These commands do not grant retirement authority or activate goals. Separately enrolled maintenance may run after a producer seals its result.';
 const safe=value=>String(value).replace(/[\x00-\x08\x0b-\x1f\x7f]/g,'');
 export async function runHousekeepingCommand(args){
  try{
@@ -23,7 +23,7 @@ export async function runHousekeepingCommand(args){
   }
   const result=await createManaged({root:home.root,profile:operation==='verify'?'operator':'continuity'}).call('housekeeping.'+operation,input);
   if(options['--json']||!result.ok||['acquire','release','verify'].includes(operation))console.log(JSON.stringify(result));
-  else if(operation==='status'){console.log(safe(result.value.state+': '+result.value.reason));if(result.value.execution){console.log(safe('Execution '+result.value.execution.state+': '+result.value.execution.reason));for(const job of result.value.execution.jobs)console.log(safe(job.id+': '+job.phase+(job.reason?' - '+job.reason:'')));}for(const job of result.value.jobs)console.log(safe(job.id+': '+job.phase));if(result.value.omittedFields.includes('retainedJobs'))console.log('Retained coordination is not loaded; inspect the reported configuration or custody fault.');else if(result.value.omittedFields.length)console.log('Proposal detail did not fit; select its job and request a larger --maximum-bytes.');}
+  else if(operation==='status'){console.log(safe(result.value.state+': '+result.value.reason));if(result.value.family)console.log(safe('Producer family '+result.value.family.state+': '+result.value.family.children+' working children, '+result.value.family.retired+' consolidated. '+result.value.family.reason));if(result.value.execution){console.log(safe('Execution '+result.value.execution.state+': '+result.value.execution.reason));for(const job of result.value.execution.jobs)console.log(safe(job.id+': '+job.phase+(job.reason?' - '+job.reason:'')));}for(const job of result.value.jobs)console.log(safe(job.id+': '+job.phase));if(result.value.omittedFields.includes('retainedJobs'))console.log('Retained coordination is not loaded; inspect the reported configuration or custody fault.');else if(result.value.omittedFields.length)console.log('Proposal detail did not fit; select its job and request a larger --maximum-bytes.');}
   else if(operation==='record')console.log(safe('Registered experiment package: '+result.value.record.id+(result.value.replayed?' (retained receipt)':'')));
   else{
    const packet=result.value;

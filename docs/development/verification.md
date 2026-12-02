@@ -12,6 +12,7 @@ Qualification applies to an identified source, toolchain, artifact, environment 
 | `pnpm build:core` | Compile the pinned Bend source into the actual runtime executable and manifest. Generation, not proof qualification. |
 | `pnpm test:proof` | Separate Bend kernel verdict, Lean dependency audit and named finite emitted/native comparisons. Requires explicit formal-tool setup. |
 | `pnpm check:package` | Exact archive closure, production-only installation, CLI/offline discovery, actual MCP/domain/client readback, retirement and independent TypeScript exports. |
+| `pnpm test --script verification/housekeeping-growth.mjs ENVELOPE REPORT` | Explicit predeclared eight-cycle verifier growth comparison in owned stores, actual native retirement, allocation and scheduled foreground observations, and useful resumption. Writes a new private report; no host installation or general performance/private-allocation claim. |
 | `pnpm check:release` | Refuse a publication receipt with changed source/catalog or archive bytes. Does not publish. |
 | `pnpm test:integration` | Actual read-only Codex configuration commands in owned roots; installer preview/apply/retry/remove and recovery. No inference or primary configuration change. |
 | `pnpm test:codex-protocol` | Separate unauthenticated native stdio handshake and consumed API validation. |

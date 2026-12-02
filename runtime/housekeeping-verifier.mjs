@@ -37,7 +37,10 @@ function checkInput(input){
  */
 export async function verifyHousekeeping(root,input,domain,coordinator){
  checkInput(input);input=structuredClone(input);const identity=digest(input),key=root+':'+input.id;if(active.has(key))fail('CAPABILITY_UNAVAILABLE','This exact verification is still running; inspect its eventual receipt','reconcile');active.add(key);
- try{return await run(root,input,identity,domain,coordinator);}catch(error){
+ try{
+  await coordinator.family?.admit(input);
+  const result=await run(root,input,identity,domain,coordinator);coordinator.family?.completed(input,result);return result;
+ }catch(error){
   const journalPath=join(root,'runtime/housekeeping','verification-'+input.id+'.json');
   if(existsSync(journalPath)){
    const retained=readPrivateJson(journalPath,1048576);

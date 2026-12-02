@@ -44,20 +44,31 @@ export class HousekeepingBackground{
   if(this.closed)return;
   try{
    if(!this.saved&&existsSync(this.statePath))this.load();
-   const raw=existsSync(this.configPath)?readPrivateBytes(this.configPath,65536):undefined;this.config=raw?configuration(parseJson(raw.toString('utf8'))):undefined;this.configDigest=this.config?digest(this.config):undefined;
-   this.state={state:this.config?.enabled?'ready':'disabled',reason:this.config?.enabled?'Bounded background effects are explicitly enabled':'Background effects are not enabled'};
+   const raw=existsSync(this.configPath)?readPrivateBytes(this.configPath,65536):undefined,explicit=raw?configuration(parseJson(raw.toString('utf8'))):undefined;
+   if(explicit?.enabled&&this.preparation.family?.config?.enabled)fail('REVISION_CONFLICT','Explicit execution and standing family scopes conflict; no foreign policy is overwritten');
+   this.config=explicit?.enabled?explicit:this.preparation.family?.executionConfiguration()??explicit;this.configDigest=this.config?digest(this.config):undefined;
+   this.state={state:this.config?.enabled||this.preparation.family?.config?.enabled?'ready':'disabled',reason:this.config?.enabled?'Bounded background effects are explicitly enabled':this.preparation.family?.config?.enabled?'Standing verifier family is enabled; waiting for a sealed child and current native admission':'Background effects are not enabled'};
    if(this.config?.enabled){this.preparation.ensureLedger();this.ensure();for(const [id,job]of Object.entries(this.saved.jobs))if(!this.config.groups.some(group=>group.id===id)&&!job.current)delete this.saved.jobs[id];this.save();this.nextReconcile=this.now()+this.config.reconciliationMillis;this.wake();}
+   if(this.preparation.family?.needsRefresh())this.wake();
    this.onChange();
   }catch(error){this.unavailable(error.code??'Execution configuration is unavailable');}
  }
  foreground(){return (this.preparation.foreground?.size??0)>0||this.preparation.ledger?.status().reservations.some(row=>!row.holder.startsWith('maintenance:'));}
- wake(){if(this.closed||!this.config?.enabled||this.running||this.scheduled)return;this.scheduled=setImmediate(()=>{this.scheduled=undefined;this.running=this.drain().finally(()=>{this.running=undefined;this.onChange();});});}
+ wake(){if(this.closed||!this.config?.enabled&&!this.preparation.family?.needsRefresh()||this.running||this.scheduled)return;this.scheduled=setImmediate(()=>{this.scheduled=undefined;this.running=this.drain().finally(()=>{this.running=undefined;this.onChange();});});}
  nextDelay(){return this.closed||!this.config?.enabled?null:Math.max(0,Math.ceil(Math.min(this.nextReconcile??Infinity,this.budgetUntil??Infinity)-this.now()));}
  maintain(){if(this.closed||!this.config?.enabled)return;if(this.now()>=(this.nextReconcile??Infinity)){this.nextReconcile=this.now()+this.config.reconciliationMillis;this.wake();}if(this.now()>=(this.budgetUntil??Infinity)){this.budgetUntil=undefined;this.wake();}}
  async drain(){
   const seen=new Set();
-  while(!this.closed&&this.config?.enabled){
+  while(!this.closed&&(this.config?.enabled||this.preparation.family?.needsRefresh())){
    try{
+    if(this.preparation.family?.needsRefresh()&&!Object.values(this.saved?.jobs??{}).some(job=>job.current)&&!this.foreground()){
+     if(this.preparation.ledger?.status().operations.some(row=>!['complete','cancelled'].includes(row.phase)))fail('OUTCOME_UNKNOWN','An existing coordination operation must settle before a family epoch can change');
+     await this.preparation.idle();
+     if(await this.preparation.family.refresh()){
+      this.preparation.reload();await this.preparation.idle();this.preparation.wake();await this.preparation.idle();this.reload();seen.delete(this.preparation.family.route()?.id);
+     }
+    }
+    if(!this.config?.enabled)return;
     const config=this.config,identity=this.configDigest,saved=this.ensure(),ledger=this.preparation.ensureLedger(),space=capacityObservation(this.root),available=space.availableBytes;
     saved.pressure=core.housekeepingPressure({active:saved.pressure,available,low:config.lowWaterBytes,target:config.targetWaterBytes});
     if(this.now()-saved.budget.windowStart>=3600000)saved.budget={windowStart:this.now(),count:0};
@@ -92,7 +103,7 @@ export class HousekeepingBackground{
     job.phase='applying';job.attemptBasis=next.basis;this.state={state:'applying',reason:'Applying one bounded native occurrence; unrelated work remains available'};this.save();this.onChange();
     try{
      const result=await effects.execute(job.current.request);delete job.errorCode;job.phase=result.state==='waiting'?'waiting':result.state==='complete'?'complete':result.state==='cancelled'?'yielded':'held';job.reason=result.reason??'Native effect, availability and resumption package verified';
-     if(result.state!=='waiting'){job.last={id:job.current.request.id,state:result.state,...(result.state==='complete'?{logicalBytesRemoved:result.nativeReceipt.logicalBytesRemoved,allocatedUpperBound:result.nativeReceipt.allocatedUpperBound}:{})};job.consumedProposal=job.current.request.proposalDigest;delete job.current;}
+     if(result.state!=='waiting'){job.last={id:job.current.request.id,state:result.state,...(result.state==='complete'?{logicalBytesRemoved:result.nativeReceipt.logicalBytesRemoved,allocatedUpperBound:result.nativeReceipt.allocatedUpperBound}:{})};job.consumedProposal=job.current.request.proposalDigest;delete job.current;if(result.state==='complete')this.preparation.family?.changed();}
     }catch(error){
      let phase=error.details?.phase;if(!phase)try{phase=readPrivateJson(join(this.root,'runtime/housekeeping','effect-'+job.current.request.id+'.json'),2097152).phase;}catch{}
      job.phase=['unknown','effects','verifying'].includes(phase)?'recovery-required':'held';job.errorCode=error.code??'OUTCOME_UNKNOWN';job.reason=error.code?(error.code+': '+error.message).slice(0,2048):'Native operation requires inspection';
