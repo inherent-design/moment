@@ -12,6 +12,7 @@ import {publishHousekeeping} from '../runtime/housekeeping-records.mjs';
 import {canonical,bytesDigest,DomainError} from '../runtime/json.mjs';
 import {catalogIdentity} from '../runtime/bindings.mjs';
 import {beginReformHousekeeping,sealReformHousekeeping} from '../runtime/reform-housekeeping.mjs';
+import * as reform from '../runtime/reform-housekeeping.mjs';
 
 function sourceProvenance(){
  const file=(name,text)=>{const bytes=Buffer.from(text);return {name,dataBase64:bytes.toString('base64'),digest:bytesDigest(bytes)};};
@@ -79,6 +80,51 @@ test('the native producer hook allocates before output, seals normal results and
 test('an unresolved native fixture stays protected with its exact reservation and seal retry',async t=>{
  const f=await fixture(t),input={id:randomUUID(),parent:f.config.parent,category:f.config.category,order:1,reportDirectory:'neoforge-26_3/minimum/client-points',library:{version:'0.5-dev17',sha256:'b'.repeat(64)},sourceRevision:'c'.repeat(40),dirtyInputDigests:[],provenance:sourceProvenance(),question:'Observe native points',nextAction:'Inspect the original failure',maximumOutputBytes:1048576,recoveryBytes:0},allocated=await beginReformHousekeeping(f.root,input,f.adapterDomain);mkdirSync(allocated.reportDirectory,{recursive:true,mode:0o700});writeFileSync(join(allocated.reportDirectory,'result.json'),JSON.stringify({status:'PASS',fixtureRemoved:false,boots:[{}],version:input.library.version,sha256:input.library.sha256}));
  const seal={id:input.id,completion:{wrapperPid:f.deadPid,nativePids:[f.deadPid],writerReleased:true,major:false}};await assert.rejects(sealReformHousekeeping(f.root,seal,f.adapterDomain),{code:'FORBIDDEN'});assert.equal(f.preparation.ledger.status().reservations.length,1);assert.equal(f.preparation.family.saved,undefined);await assert.rejects(beginReformHousekeeping(f.root,input,f.adapterDomain),{code:'FORBIDDEN'});
+});
+
+test('an early controller failure settles the original child without inventing a native boot',async t=>{
+ const f=await fixture(t),input={id:randomUUID(),parent:f.config.parent,category:f.config.category,order:1,reportDirectory:'neoforge-26_3/minimum/client-points',library:{version:'0.5-dev23',sha256:'b'.repeat(64)},sourceRevision:'c'.repeat(40),dirtyInputDigests:[],provenance:sourceProvenance(),question:'Observe actual native points',nextAction:'Resolve the early controller failure before selecting another run',maximumOutputBytes:1048576,recoveryBytes:0};
+ const allocated=await beginReformHousekeeping(f.root,input,f.adapterDomain);mkdirSync(allocated.reportDirectory,{recursive:true,mode:0o700});
+ const original=Buffer.from(JSON.stringify({status:'FAIL',fixtureRemoved:true,boots:[],version:input.library.version,sha256:input.library.sha256}));writeFileSync(join(allocated.reportDirectory,'result.json'),original);writeFileSync(join(allocated.reportDirectory,'first.log'),'Original early failure, not a completed native boot');
+ const seal={id:input.id,completion:{writerReleased:true,wrapperPid:f.deadPid,nativePids:[],major:true}};
+ await assert.rejects(sealReformHousekeeping(f.root,seal,f.adapterDomain),{code:'FORBIDDEN'});assert.equal(f.preparation.ledger.status().reservations.length,1);
+ assert.equal(typeof reform.abortReformHousekeeping,'function','Missing supported adapter settlement after a pre-boot failure');
+ const abort={id:input.id,reason:'The original controller failed before recording any completed boot',termination:{kind:'terminal',wrapperPid:f.deadPid,nativePids:[],writerReleased:true,fixtureRemoved:true,desktopReleased:true}};
+ const done=await reform.abortReformHousekeeping(f.root,abort,f.adapterDomain);assert.equal(done.cancelled,true);assert.equal(done.enrolled,false);assert.equal(f.preparation.ledger.status().reservations.length,0);assert.equal(f.preparation.producerFamily.saved,undefined);
+ assert.deepEqual(readFileSync(join(allocated.reportDirectory,'result.json')),original);assert.equal(JSON.parse(original).boots.length,0);
+ assert.equal((await f.domain('incident.get',{contextId:f.contextId,incidentId:input.id})).value.status,'cancelled');
+ assert.equal((await reform.abortReformHousekeeping(f.root,abort,f.adapterDomain)).replayed,true);
+ await assert.rejects(reform.abortReformHousekeeping(f.root,{...abort,reason:'Changed historical reason'},f.adapterDomain),{code:'IDENTITY_CONFLICT'});
+ await assert.rejects(beginReformHousekeeping(f.root,input,f.adapterDomain),{code:'FORBIDDEN'});await assert.rejects(sealReformHousekeeping(f.root,seal,f.adapterDomain),{code:'FORBIDDEN'});
+});
+
+test('pre-launch abort needs no invented PID and live producer termination still refuses',async t=>{
+ const f=await fixture(t),allocate=order=>beginReformHousekeeping(f.root,{id:randomUUID(),parent:f.config.parent,category:f.config.category,order,reportDirectory:'neoforge-26_3/minimum/client-points',library:{version:'0.5-dev23',sha256:'b'.repeat(64)},sourceRevision:'c'.repeat(40),dirtyInputDigests:[],provenance:sourceProvenance(),question:'Observe actual native points',nextAction:'Resolve launch admission before selecting another run',maximumOutputBytes:1048576,recoveryBytes:0},f.adapterDomain);
+ const a=await allocate(1),request={id:a.target.incidentId,reason:'Launch admission refused before a controller was started',termination:{kind:'not-started',writerReleased:true,fixtureRemoved:true,desktopReleased:true}};
+ const done=await reform.abortReformHousekeeping(f.root,request,f.adapterDomain);assert.equal(done.cancelled,true);assert.equal(f.preparation.ledger.status().reservations.length,0);assert.equal(existsSync(join(a.reportDirectory,'result.json')),false);assert.equal(JSON.parse(readFileSync(join(f.root,'incidents',request.id,'captures/abort.json'))).termination.kind,'not-started');
+ const b=await allocate(2),live={id:b.target.incidentId,reason:'Early controller failed',termination:{kind:'terminal',wrapperPid:process.pid,nativePids:[],writerReleased:true,fixtureRemoved:true,desktopReleased:true}};
+ await assert.rejects(reform.abortReformHousekeeping(f.root,live,f.adapterDomain),{code:'CAPABILITY_UNAVAILABLE'});assert.equal(f.preparation.ledger.status().reservations.length,1);assert.equal(JSON.parse(readFileSync(b.journalPath)).abortion,undefined);
+ await assert.rejects(reform.abortReformHousekeeping(f.root,{...live,termination:{...live.termination,wrapperPid:f.deadPid,writerReleased:false}},f.adapterDomain),{code:'INVALID_ARGUMENT'});
+ await reform.abortReformHousekeeping(f.root,{...live,termination:{...live.termination,wrapperPid:f.deadPid}},f.adapterDomain);assert.equal(f.preparation.ledger.status().reservations.length,0);
+});
+
+test('abort rejects unknown output and reconciles a lost exact release acknowledgment',async t=>{
+ const f=await fixture(t),input={id:randomUUID(),parent:f.config.parent,category:f.config.category,order:1,reportDirectory:'neoforge-26_3/minimum/client-points',library:{version:'0.5-dev23',sha256:'b'.repeat(64)},sourceRevision:'c'.repeat(40),dirtyInputDigests:[],provenance:sourceProvenance(),question:'Observe actual native points',nextAction:'Inspect original partial output',maximumOutputBytes:1048576,recoveryBytes:0},a=await beginReformHousekeeping(f.root,input,f.adapterDomain),abort={id:input.id,reason:'The actual controller stopped before a complete report',termination:{kind:'terminal',wrapperPid:f.deadPid,nativePids:[],writerReleased:true,fixtureRemoved:true,desktopReleased:true}};
+ writeFileSync(join(a.reportRoot,'unexpected.log'),'Keep unknown evidence');await assert.rejects(reform.abortReformHousekeeping(f.root,abort,f.adapterDomain),{code:'FORBIDDEN'});assert.equal(f.preparation.ledger.status().reservations.length,1);assert.equal(JSON.parse(readFileSync(a.journalPath)).abortion,undefined);
+ // A separate allocated child exercises recovery; do not erase the held
+ // unexpected evidence or pretend that its refusal released anything.
+ const b=await beginReformHousekeeping(f.root,{...input,id:randomUUID(),order:2},f.adapterDomain),request={...abort,id:b.target.incidentId};mkdirSync(b.reportDirectory,{recursive:true,mode:0o700});writeFileSync(join(b.reportDirectory,'first.log'),'Original partial native output');
+ let lost=false;const domain=async(method,args)=>{const value=await f.adapterDomain(method,args);if(method==='housekeeping.release'&&!lost){lost=true;throw new DomainError('OUTCOME_UNKNOWN','Lost abort release acknowledgment','reconcile');}return value;};
+ await assert.rejects(reform.abortReformHousekeeping(f.root,request,domain),{code:'OUTCOME_UNKNOWN'});const original=JSON.parse(readFileSync(b.journalPath)).steps.abortRelease.input;assert.equal(f.preparation.ledger.status().reservations.length,1);
+ const done=await reform.abortReformHousekeeping(f.root,request,domain);assert.equal(done.cancelled,true);assert.deepEqual(JSON.parse(readFileSync(b.journalPath)).steps.abortRelease.input,original);assert.equal(f.preparation.ledger.status().reservations.length,1);assert.equal(readFileSync(join(b.reportDirectory,'first.log'),'utf8'),'Original partial native output');assert.equal(existsSync(join(a.reportRoot,'unexpected.log')),true);
+});
+
+test('abort witness limits and redirected child meaning retain the exact allocation',async t=>{
+ const f=await fixture(t),input={id:randomUUID(),parent:f.config.parent,category:f.config.category,order:1,reportDirectory:'neoforge-26_3/minimum/client-points',library:{version:'0.5-dev23',sha256:'b'.repeat(64)},sourceRevision:'c'.repeat(40),dirtyInputDigests:[],provenance:sourceProvenance(),question:'Observe actual native points',nextAction:'Preserve the interrupted evidence',maximumOutputBytes:1048576,recoveryBytes:0},a=await beginReformHousekeeping(f.root,input,f.adapterDomain),request={id:input.id,reason:'Controller stopped with original partial output',termination:{kind:'terminal',wrapperPid:f.deadPid,nativePids:[],writerReleased:true,fixtureRemoved:true,desktopReleased:true}};
+ mkdirSync(a.reportDirectory,{recursive:true,mode:0o700});for(let i=0;i<64;i++)writeFileSync(join(a.reportDirectory,'piece-'+i+'.log'),'Original '+i);
+ await assert.rejects(reform.abortReformHousekeeping(f.root,request,f.adapterDomain),{code:'LIMIT_EXCEEDED'});assert.equal(f.preparation.ledger.status().reservations.length,1);assert.equal(JSON.parse(readFileSync(a.journalPath)).abortion,undefined);assert.equal(existsSync(join(a.reportDirectory,'piece-63.log')),true);
+ const original=(await f.domain('incident.get',{contextId:f.contextId,incidentId:input.id})).value,changed={...original,purpose:'New owner-selected work on this child'};assert.equal(f.write('incident.update',{incidentId:input.id,incident:changed,evidence:f.config.authority}).ok,true);
+ await assert.rejects(reform.abortReformHousekeeping(f.root,request,f.adapterDomain),{code:'REVISION_CONFLICT'});assert.deepEqual((await f.domain('incident.get',{contextId:f.contextId,incidentId:input.id})).value,changed);assert.equal(f.preparation.ledger.status().reservations.length,1);
 });
 
 test('out-of-order independent completions retain the newest two runs and reject colliding original orders',{skip:process.platform!=='darwin',timeout:30000},async t=>{

@@ -6,22 +6,22 @@ import {parseJson} from './wire.mjs';
 import {fail} from './json.mjs';
 import {createService} from './service.mjs';
 import {createClient} from './client.mjs';
-import {beginReformHousekeeping,sealReformHousekeeping} from './reform-housekeeping.mjs';
+import {beginReformHousekeeping,sealReformHousekeeping,abortReformHousekeeping} from './reform-housekeeping.mjs';
 
-const help='moment housekeeping reform-begin|reform-seal --file INPUT [--json]\nmoment housekeeping acquire|release|verify|enroll --file INPUT [--json]\nmoment housekeeping status [--job ID] [--proposal DIGEST] [--maximum-bytes N] [--json]\nmoment housekeeping record --file PUBLICATION [--json]\nmoment housekeeping read --context ID --incident ID [--record REF_JSON] [--maximum-bytes N] [--json]\nRegister and recover a compact experiment package. These commands do not grant retirement authority or activate goals. Separately enrolled maintenance may run after a producer seals its result.';
+const help='moment housekeeping reform-begin|reform-seal|reform-abort --file INPUT [--json]\nmoment housekeeping acquire|release|verify|enroll --file INPUT [--json]\nmoment housekeeping status [--job ID] [--proposal DIGEST] [--maximum-bytes N] [--json]\nmoment housekeeping record --file PUBLICATION [--json]\nmoment housekeeping read --context ID --incident ID [--record REF_JSON] [--maximum-bytes N] [--json]\nRegister and recover a compact experiment package. These commands do not grant retirement authority or activate goals. Separately enrolled maintenance may run after a producer seals its result.';
 const safe=value=>String(value).replace(/[\x00-\x08\x0b-\x1f\x7f]/g,'');
 export async function runHousekeepingCommand(args){
  try{
   if(!args.length||args[0]==='--help'){console.log(help);return true;}
   const [operation,...rest]=args,{options,positionals}=argumentsFor(rest,['--file','--context','--incident','--record','--maximum-bytes','--job','--proposal'],['--json']);
-  const allowed={'reform-begin':['--file','--json'],'reform-seal':['--file','--json'],enroll:['--file','--json'],acquire:['--file','--json'],release:['--file','--json'],verify:['--file','--json'],status:['--job','--proposal','--maximum-bytes','--json'],record:['--file','--json'],read:['--context','--incident','--record','--maximum-bytes','--json']};
+  const allowed={'reform-begin':['--file','--json'],'reform-seal':['--file','--json'],'reform-abort':['--file','--json'],enroll:['--file','--json'],acquire:['--file','--json'],release:['--file','--json'],verify:['--file','--json'],status:['--job','--proposal','--maximum-bytes','--json'],record:['--file','--json'],read:['--context','--incident','--record','--maximum-bytes','--json']};
   if(positionals.length||!allowed[operation]||Object.keys(options).some(k=>!allowed[operation].includes(k)))fail('INVALID_ARGUMENT',help);
   const home=inspectHome();if(!home.registry)fail('NOT_FOUND','Select the initialized Moment home');
-  if(['reform-begin','reform-seal'].includes(operation)){
+  if(['reform-begin','reform-seal','reform-abort'].includes(operation)){
    if(!options['--file'])fail('INVALID_ARGUMENT','Select the exact native allocation/completion through --file');
    const ready=await createService({root:home.root}).ensure();if(!ready.ok)throw Object.assign(new Error(ready.error.message),ready.error);
    const client=createClient(home.root),domain=async(method,input)=>{const result=await client.call(method,input);if(!result.ok)throw Object.assign(new Error(result.error.message),result.error);return result.value;};
-   const input=await readJsonInput(options['--file']),value=await (operation==='reform-begin'?beginReformHousekeeping:sealReformHousekeeping)(home.root,input,domain);console.log(JSON.stringify({ok:true,value}));return true;
+   const input=await readJsonInput(options['--file']),value=await ({'reform-begin':beginReformHousekeeping,'reform-seal':sealReformHousekeeping,'reform-abort':abortReformHousekeeping}[operation])(home.root,input,domain);console.log(JSON.stringify({ok:true,value}));return true;
   }
   let input;
   if(['record','acquire','release','verify','enroll'].includes(operation)){if(!options['--file'])fail('INVALID_ARGUMENT','Select the exact publication through --file');input=await readJsonInput(options['--file']);}
