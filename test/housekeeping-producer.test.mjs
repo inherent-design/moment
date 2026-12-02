@@ -7,11 +7,16 @@ import {HousekeepingRuntime} from '../runtime/housekeeping-runtime.mjs';
 import {HousekeepingBackground} from '../runtime/housekeeping-background.mjs';
 import {housekeepingFixture} from './housekeeping-fixture.mjs';
 import {incident} from './helpers.mjs';
-import {publishCapture,captureRead} from '../runtime/captures.mjs';
+import {publishCapture,captureRead,retainedCapture} from '../runtime/captures.mjs';
 import {publishHousekeeping} from '../runtime/housekeeping-records.mjs';
 import {canonical,bytesDigest,DomainError} from '../runtime/json.mjs';
 import {catalogIdentity} from '../runtime/bindings.mjs';
 import {beginReformHousekeeping,sealReformHousekeeping} from '../runtime/reform-housekeeping.mjs';
+
+function sourceProvenance(){
+ const file=(name,text)=>{const bytes=Buffer.from(text);return {name,dataBase64:bytes.toString('base64'),digest:bytesDigest(bytes)};};
+ return {secretsExcluded:true,files:[file('controller.py','# Exact ignored normal controller\n'),file('helper.py','# Exact ignored native helper\n')],invocation:{argv:['/qualified/python3','controller.py','@moment-report-root'],environment:{JAVA_HOME:'/qualified/jdk25'}}};
+}
 
 async function fixture(t){
  const f=await housekeepingFixture(t),domain=async(method,args)=>{const value=await f.domain(method,args);return method==='system.describe'?{...value,principalId:f.ownerId}:value;},root=realpathSync(f.directory);
@@ -61,18 +66,18 @@ test('a real run with cross-package requirements is held rather than adopted wit
 test('the native producer hook allocates before output, seals normal results and keeps enabled background operation',{skip:process.platform!=='darwin',timeout:30000},async t=>{
  const f=await fixture(t),rows=[];
  for(let order=1;order<=4;order++){
-  const input={id:randomUUID(),parent:f.config.parent,category:f.config.category,order,reportDirectory:'neoforge-26_3/minimum/client-time-lane-points',library:{version:'0.5-dev17',sha256:'a'.repeat(64)},sourceRevision:'c'.repeat(40),question:'Observe actual point editing',nextAction:'Read native result before the next edit',maximumOutputBytes:1048576,recoveryBytes:0},allocated=await beginReformHousekeeping(f.root,input,f.adapterDomain);
-  assert.equal(f.preparation.ledger.status().reservations.length,1);assert.equal(existsSync(allocated.reportDirectory),false);assert.equal(allocated.roles['result.json'],'witness');
+  const input={id:randomUUID(),parent:f.config.parent,category:f.config.category,order,reportDirectory:'neoforge-26_3/minimum/client-time-lane-points',library:{version:'0.5-dev17',sha256:'a'.repeat(64)},sourceRevision:'c'.repeat(40),dirtyInputDigests:order===2?['sha256:'+'e'.repeat(64)]:[],provenance:sourceProvenance(),question:'Observe actual point editing',nextAction:'Read native result before the next edit',maximumOutputBytes:1048576,recoveryBytes:0},allocated=await beginReformHousekeeping(f.root,input,f.adapterDomain);
+  assert.equal(f.preparation.ledger.status().reservations.length,1);assert.equal(existsSync(allocated.reportDirectory),false);assert.equal(allocated.roles['result.json'],'witness');assert.deepEqual((await retainedCapture(f.root,allocated.target,f.domain)).manifest.provenance.dirtyInputDigests,input.dirtyInputDigests);
   mkdirSync(allocated.reportDirectory,{recursive:true,mode:0o700});const result=Buffer.from(JSON.stringify({status:order===1?'FAIL':'PASS',fixtureRemoved:true,boots:[{run:{exitCode:0}}],version:input.library.version,sha256:input.library.sha256}));writeFileSync(join(allocated.reportDirectory,'result.json'),result);writeFileSync(join(allocated.reportDirectory,'first.log'),Buffer.alloc(65536,order));writeFileSync(join(allocated.reportDirectory,'first.png'),Buffer.from('Original image bytes'));
   const seal={id:input.id,completion:{wrapperPid:f.deadPid,nativePids:[f.deadPid],writerReleased:true,major:false}},done=await sealReformHousekeeping(f.root,seal,f.adapterDomain);await f.background.idle();assert.equal(done.enrolled,true);assert.equal(done.major,order===1);assert.equal((await sealReformHousekeeping(f.root,seal,f.adapterDomain)).replayed,true);assert.equal(f.preparation.ledger.status().reservations.length,0);rows.push({input,allocated,result});
  }
- for(const [i,row]of rows.entries()){assert.deepEqual(readFileSync(join(row.allocated.reportDirectory,'result.json')),row.result);assert.equal(existsSync(join(row.allocated.reportDirectory,'first.png')),true);assert.equal(existsSync(join(row.allocated.reportDirectory,'first.log')),i!==1);}
+ for(const [i,row]of rows.entries()){assert.deepEqual(readFileSync(join(row.allocated.reportDirectory,'result.json')),row.result);assert.equal(existsSync(join(row.allocated.reportDirectory,'first.png')),true);assert.equal(existsSync(join(row.allocated.reportDirectory,'first.log')),i!==1);const source=join(f.root,'incidents',row.input.id,'captures/provenance');for(const file of row.input.provenance.files)assert.deepEqual(readFileSync(join(source,file.name)),Buffer.from(file.dataBase64,'base64'));assert.equal(JSON.parse(readFileSync(join(source,'invocation.json'))).argv.at(-1),row.allocated.reportRoot);}
  assert.equal(f.preparation.family.status().state,'ready');assert.equal(f.background.status().state,'ready');assert.equal(f.preparation.family.config.enabled,true);assert.equal(f.preparation.family.saved.children.length,2);
  await assert.rejects(beginReformHousekeeping(f.root,rows[0].input,f.adapterDomain),{code:'FORBIDDEN'});
 });
 
 test('an unresolved native fixture stays protected with its exact reservation and seal retry',async t=>{
- const f=await fixture(t),input={id:randomUUID(),parent:f.config.parent,category:f.config.category,order:1,reportDirectory:'neoforge-26_3/minimum/client-points',library:{version:'0.5-dev17',sha256:'b'.repeat(64)},sourceRevision:'c'.repeat(40),question:'Observe native points',nextAction:'Inspect the original failure',maximumOutputBytes:1048576,recoveryBytes:0},allocated=await beginReformHousekeeping(f.root,input,f.adapterDomain);mkdirSync(allocated.reportDirectory,{recursive:true,mode:0o700});writeFileSync(join(allocated.reportDirectory,'result.json'),JSON.stringify({status:'PASS',fixtureRemoved:false,boots:[{}],version:input.library.version,sha256:input.library.sha256}));
+ const f=await fixture(t),input={id:randomUUID(),parent:f.config.parent,category:f.config.category,order:1,reportDirectory:'neoforge-26_3/minimum/client-points',library:{version:'0.5-dev17',sha256:'b'.repeat(64)},sourceRevision:'c'.repeat(40),dirtyInputDigests:[],provenance:sourceProvenance(),question:'Observe native points',nextAction:'Inspect the original failure',maximumOutputBytes:1048576,recoveryBytes:0},allocated=await beginReformHousekeeping(f.root,input,f.adapterDomain);mkdirSync(allocated.reportDirectory,{recursive:true,mode:0o700});writeFileSync(join(allocated.reportDirectory,'result.json'),JSON.stringify({status:'PASS',fixtureRemoved:false,boots:[{}],version:input.library.version,sha256:input.library.sha256}));
  const seal={id:input.id,completion:{wrapperPid:f.deadPid,nativePids:[f.deadPid],writerReleased:true,major:false}};await assert.rejects(sealReformHousekeeping(f.root,seal,f.adapterDomain),{code:'FORBIDDEN'});assert.equal(f.preparation.ledger.status().reservations.length,1);assert.equal(f.preparation.family.saved,undefined);await assert.rejects(beginReformHousekeeping(f.root,input,f.adapterDomain),{code:'FORBIDDEN'});
 });
 
@@ -88,14 +93,26 @@ test('changed original witnesses and changed enrollment bytes retain all full ou
 });
 
 test('a real coordination revision race preserves the refusal and refreshes only the rejected capacity request',async t=>{
- const f=await fixture(t),input={id:randomUUID(),parent:f.config.parent,category:f.config.category,order:1,reportDirectory:'neoforge-26_3/minimum/client-points',library:{version:'0.5-dev17',sha256:'b'.repeat(64)},sourceRevision:'c'.repeat(40),question:'Observe native points',nextAction:'Read original result',maximumOutputBytes:1048576,recoveryBytes:0};let raced=false;
+ const f=await fixture(t),input={id:randomUUID(),parent:f.config.parent,category:f.config.category,order:1,reportDirectory:'neoforge-26_3/minimum/client-points',library:{version:'0.5-dev17',sha256:'b'.repeat(64)},sourceRevision:'c'.repeat(40),dirtyInputDigests:[],provenance:sourceProvenance(),question:'Observe native points',nextAction:'Read original result',maximumOutputBytes:1048576,recoveryBytes:0};let raced=false;
  const domain=async(method,args)=>{if(method==='housekeeping.acquire'&&!raced){raced=true;const ledger=f.preparation.ensureLedger(),other=await f.preparation.acquire({kind:'capacity',expectedRevision:ledger.revision(),idempotencyKey:randomUUID(),holder:'Unrelated bounded foreground',bytes:1,recoveryBytes:0});f.preparation.release({kind:'capacity',expectedRevision:ledger.revision(),idempotencyKey:randomUUID(),reservation:other.reservation});}return f.adapterDomain(method,args);};
  const allocated=await beginReformHousekeeping(f.root,input,domain),state=JSON.parse(readFileSync(allocated.journalPath));assert.equal(state.steps.capacity.refusals.length,1);assert.equal(state.steps.capacity.refusals[0].code,'REVISION_CONFLICT');assert.ok(state.steps.capacity.input.expectedRevision>state.steps.capacity.refusals[0].input.expectedRevision);assert.equal(f.preparation.ledger.status().reservations.length,1);
 });
 
 test('a lost real capacity acknowledgment retries the original request without another reservation',async t=>{
- const f=await fixture(t),input={id:randomUUID(),parent:f.config.parent,category:f.config.category,order:1,reportDirectory:'neoforge-26_3/minimum/client-points',library:{version:'0.5-dev17',sha256:'b'.repeat(64)},sourceRevision:'c'.repeat(40),question:'Observe native points',nextAction:'Read original result',maximumOutputBytes:1048576,recoveryBytes:0};let lost=false;
+ const f=await fixture(t),input={id:randomUUID(),parent:f.config.parent,category:f.config.category,order:1,reportDirectory:'neoforge-26_3/minimum/client-points',library:{version:'0.5-dev17',sha256:'b'.repeat(64)},sourceRevision:'c'.repeat(40),dirtyInputDigests:[],provenance:sourceProvenance(),question:'Observe native points',nextAction:'Read original result',maximumOutputBytes:1048576,recoveryBytes:0};let lost=false;
  const domain=async(method,args)=>{const result=await f.adapterDomain(method,args);if(method==='housekeeping.acquire'&&!lost){lost=true;throw new DomainError('OUTCOME_UNKNOWN','Lost actual acquisition acknowledgment','reconcile');}return result;};
  await assert.rejects(beginReformHousekeeping(f.root,input,domain),{code:'OUTCOME_UNKNOWN'});const path=join(f.root,'runtime/housekeeping/reform-'+input.id+'.json'),before=JSON.parse(readFileSync(path)).steps.capacity.input;assert.equal(f.preparation.ledger.status().reservations.length,1);
  await beginReformHousekeeping(f.root,input,domain);const after=JSON.parse(readFileSync(path));assert.deepEqual(after.steps.capacity.input,before);assert.equal(after.steps.capacity.refusals,undefined);assert.equal(f.preparation.ledger.status().reservations.length,1);
+});
+
+test('missing dirty-source declaration and ambiguous original reports refuse before enrollment',async t=>{
+ const f=await fixture(t),input={id:randomUUID(),parent:f.config.parent,category:f.config.category,order:1,reportDirectory:'neoforge-26_3/minimum/client-points',library:{version:'0.5-dev17',sha256:'b'.repeat(64)},sourceRevision:'c'.repeat(40),provenance:sourceProvenance(),question:'Observe native points',nextAction:'Preserve source and original outcome',maximumOutputBytes:1048576,recoveryBytes:0};
+ await assert.rejects(beginReformHousekeeping(f.root,input,f.adapterDomain),{code:'INVALID_ARGUMENT'});assert.equal(f.preparation.ledger?.status().reservations.length??0,0);
+ input.dirtyInputDigests=['sha256:'+'d'.repeat(64)];const allocated=await beginReformHousekeeping(f.root,input,f.adapterDomain);mkdirSync(allocated.reportDirectory,{recursive:true,mode:0o700});const original='{"status":"FAIL","status":"PASS","fixtureRemoved":true,"boots":[{}],"version":"0.5-dev17","sha256":"'+input.library.sha256+'"}';writeFileSync(join(allocated.reportDirectory,'result.json'),original);
+ await assert.rejects(sealReformHousekeeping(f.root,{id:input.id,completion:{writerReleased:true,wrapperPid:f.deadPid,nativePids:[f.deadPid],major:false}},f.adapterDomain),{code:'INVALID_ARGUMENT'});assert.equal(readFileSync(join(allocated.reportDirectory,'result.json'),'utf8'),original);assert.equal(f.preparation.family.saved,undefined);assert.equal(f.preparation.ledger.status().reservations.length,1);
+});
+
+test('source provenance refuses changed bytes and credential-like source before allocating work',async t=>{
+ const f=await fixture(t),input={id:randomUUID(),parent:f.config.parent,category:f.config.category,order:1,reportDirectory:'neoforge-26_3/minimum/client-points',library:{version:'0.5-dev17',sha256:'b'.repeat(64)},sourceRevision:'c'.repeat(40),dirtyInputDigests:[],provenance:sourceProvenance(),question:'Observe native points',nextAction:'Read retained exact sources',maximumOutputBytes:1048576,recoveryBytes:0};input.provenance.files[0].digest='sha256:'+'0'.repeat(64);await assert.rejects(beginReformHousekeeping(f.root,input,f.adapterDomain),{code:'IDENTITY_CONFLICT'});assert.equal(f.preparation.ledger?.status().reservations.length??0,0);
+ const text=Buffer.from('access_token = "DO_NOT_PERSIST_THIS_TEST_ONLY_VALUE"');input.provenance.files[0]={name:'controller.py',dataBase64:text.toString('base64'),digest:bytesDigest(text)};await assert.rejects(beginReformHousekeeping(f.root,input,f.adapterDomain),{code:'FORBIDDEN'});assert.equal(existsSync(join(f.root,'runtime/housekeeping/reform-'+input.id+'.json')),false);
 });
