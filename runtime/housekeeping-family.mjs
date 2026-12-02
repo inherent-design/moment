@@ -39,7 +39,7 @@ export class HousekeepingFamily{
     const state=readPrivateJson(this.statePath,262144);
     if(state.formatVersion!==1||Object.keys(state).some(k=>!['formatVersion','configurationDigest','lastOrder','children','epoch','retiredCount','pending','admissionRevision'].includes(k))||!Number.isSafeInteger(state.lastOrder)||state.lastOrder< -1||!Number.isSafeInteger(state.retiredCount)||state.retiredCount<0||!Array.isArray(state.children)||state.children.length>7||typeof state.pending!=='boolean'||state.admissionRevision!==undefined&&(!Number.isSafeInteger(state.admissionRevision)||state.admissionRevision<0))fail('IDENTITY_CONFLICT','Unknown producer-family recovery state; preserve it');
     const ids=new Set();for(const row of state.children){
-     if(!row.input||!uuid.test(row.input.id)||row.identity!==digest(row.input)||ids.has(row.input.id)||Object.keys(row).some(k=>!['input','identity','result'].includes(k)))fail('IDENTITY_CONFLICT','Family child differs from its original admitted request');
+     if(!row||!row.input||!uuid.test(row.input.id)||row.identity!==digest(row.input)||ids.has(row.input.id)||Object.keys(row).some(k=>!['input','identity','result'].includes(k)))fail('IDENTITY_CONFLICT','Family child differs from its original admitted request');
      checkedSurface('HousekeepingVerifyInput',row.input,'IDENTITY_CONFLICT');captureTarget(row.input.parent);captureTarget(row.input.sharedInput.target);
      if(row.input.contextId!==row.input.parent.contextId)fail('IDENTITY_CONFLICT','Retained producer context differs from its exact parent');
      if(row.result){checkedSurface('HousekeepingVerifyResult',row.result,'IDENTITY_CONFLICT');if(!same(row.result.target,{...row.input.parent,incidentId:row.input.id})||!same(row.result.capture.target,row.result.target)||!same(row.result.package.target,row.result.target)||row.result.expectedDigest!==row.input.expectedDigest)fail('IDENTITY_CONFLICT','Retained producer result names another child');}
@@ -100,6 +100,17 @@ export class HousekeepingFamily{
   if(journal.producer.sourceDigest!==this.config.sourceDigest||journal.identity!==row.identity||!same(journal.result,{...result,replayed:false})||!journal.settlement?.writer||!journal.settlement?.source||!journal.settlement?.capacity)fail('IDENTITY_CONFLICT','Enrollment requires the actual settled built-in producer receipt');
   const normalized={...result,replayed:false};if(row.result){if(!same(row.result,normalized))fail('IDENTITY_CONFLICT','Original enrolled producer outcome changed');return;}
   row.result=normalized;this.saved.pending=true;this.save();
+ }
+ async refused(input,ledger){
+  const row=this.saved?.children.find(row=>row.input.id===input.id);if(!row)return;
+  this.assertCurrent();const journal=readPrivateJson(join(this.root,'runtime/housekeeping','verification-'+input.id+'.json'),1048576),actual=ledger.status();
+  if(row.identity!==digest(input)||row.result||journal.formatVersion!==1||journal.producer?.sourceDigest!==this.config.sourceDigest||journal.identity!==row.identity||!same(journal.input,input)||!journal.steps||!journal.refused||!['FORBIDDEN','NOT_FOUND','REVISION_CONFLICT','INVALID_ARGUMENT','LIMIT_EXCEEDED','CAPABILITY_UNAVAILABLE'].includes(journal.refused.code)||journal.steps.child||journal.result||journal.finished||[...actual.holders,...actual.reservations].some(item=>item.holder==='verification:'+input.id))fail('OUTCOME_UNKNOWN','A refused producer still has uncertain work or handles; preserve its family slot and exact journal','reconcile');
+  let absent=false;try{await this.domain('incident.get',{contextId:input.contextId,incidentId:input.id});}catch(error){if(error.code==='NOT_FOUND')absent=true;else throw error;}
+  if(!absent)fail('OUTCOME_UNKNOWN','The refused producer has an actual native child; retain its exact work','reconcile');
+  this.assertCurrent();const revision=this.saved.admissionRevision??0;if(revision===Number.MAX_SAFE_INTEGER)fail('LIMIT_EXCEEDED','Family admission revision is exhausted; preserve its current work');
+  // Keep the immutable failed request and monotonic order. Only its never-started
+  // working-frontier slot is released, never a child, payload, or native handle.
+  this.saved.children=this.saved.children.filter(item=>item!==row);this.saved.admissionRevision=revision+1;this.saved.pending=true;this.save();
  }
  async reconcileCompleted(){
   for(const row of this.saved.children.filter(row=>!row.result)){

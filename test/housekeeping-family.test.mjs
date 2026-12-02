@@ -14,6 +14,35 @@ import {nativeCapture} from '../runtime/capture-maintenance.mjs';
 
 const native={skip:process.platform!=='darwin',timeout:30000};
 
+test('repeated never-started capacity refusals retain exact failures without filling the working frontier',async t=>{
+ const f=await familyFixture(t);let first;
+ for(let order=1;order<=9;order++){
+  const input=f.input(order);input.recoveryBytes=Number.MAX_SAFE_INTEGER-input.maximumOutputBytes-2097152;first??=input;
+  await assert.rejects(f.run(input),{code:'LIMIT_EXCEEDED'});await f.background.idle();
+  const journal=JSON.parse(readFileSync(join(f.root,'runtime/housekeeping','verification-'+input.id+'.json')));
+  assert.ok(journal.refused);assert.equal(journal.steps.child,undefined);assert.equal(f.call('incident.get',{contextId:f.contextId,incidentId:input.id}).ok,false);
+  assert.equal(f.preparation.family.saved.children.length,0);assert.equal(f.preparation.ledger.status().reservations.length,0);
+ }
+ await assert.rejects(f.run(first),{code:'LIMIT_EXCEEDED'});assert.equal(f.preparation.family.saved.children.length,0);
+ const useful=await f.run(f.input(10));assert.equal(useful.matched,true);await f.background.idle();assert.equal(f.preparation.family.saved.children.length,1);
+});
+
+test('an ambiguous acquired capacity acknowledgment retains its family slot and exact reservation for retry',async t=>{
+ const f=await familyFixture(t),input=f.input(1),acquire=f.preparation.acquire.bind(f.preparation);let lost=false;
+ f.preparation.acquire=async request=>{const result=await acquire(request);if(request.kind==='capacity'&&!lost){lost=true;throw new DomainError('LIMIT_EXCEEDED','Injected lost acquisition acknowledgment','reconcile');}return result;};
+ await assert.rejects(f.run(input),{code:'LIMIT_EXCEEDED'});await f.background.idle();
+ const journal=JSON.parse(readFileSync(join(f.root,'runtime/housekeeping','verification-'+input.id+'.json')));assert.equal(journal.refused,undefined);assert.equal(f.preparation.family.saved.children.length,1);assert.equal(f.preparation.ledger.status().reservations.length,1);
+ f.preparation.acquire=acquire;assert.equal((await f.run(input)).matched,true);await f.background.idle();assert.equal(f.preparation.family.saved.children.length,1);assert.equal(f.preparation.ledger.status().reservations.length,0);
+});
+
+test('an ambiguous acquired source acknowledgment retains both actual handles and the original producer request',async t=>{
+ const f=await familyFixture(t),input=f.input(1),acquire=f.preparation.acquire.bind(f.preparation);let lost=false;
+ f.preparation.acquire=async request=>{const result=await acquire(request);if(request.kind==='artifacts'&&request.mode==='read'&&!lost){lost=true;throw new DomainError('CAPABILITY_UNAVAILABLE','Injected lost source acknowledgment','reconcile');}return result;};
+ await assert.rejects(f.run(input),{code:'CAPABILITY_UNAVAILABLE'});await f.background.idle();
+ const journal=JSON.parse(readFileSync(join(f.root,'runtime/housekeeping','verification-'+input.id+'.json')));assert.equal(journal.refused,undefined);assert.equal(f.preparation.family.saved.children.length,1);assert.equal(f.preparation.ledger.status().holders.length,1);assert.equal(f.preparation.ledger.status().reservations.length,1);
+ f.preparation.acquire=acquire;assert.equal((await f.run(input)).matched,true);await f.background.idle();assert.equal(f.preparation.ledger.status().holders.length,0);assert.equal(f.preparation.ledger.status().reservations.length,0);
+});
+
 test('standing enrollment admits only its native producer invocation and never adopts generic recorded experiments',async t=>{
  const f=await familyFixture(t);await f.background.idle();assert.equal(f.preparation.family.saved,undefined);assert.equal(f.background.saved,undefined);
  assert.equal(existsSync(f.preparation.family.statePath),false);assert.equal(f.preparation.family.route(),undefined);

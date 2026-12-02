@@ -43,6 +43,7 @@ export async function verifyHousekeeping(root,input,domain,coordinator){
   const journalPath=join(root,'runtime/housekeeping','verification-'+input.id+'.json');
   if(existsSync(journalPath)){
    const retained=readPrivateJson(journalPath,1048576);
+   if(retained.identity===identity&&retained.refused)await coordinator.family?.refused(input,coordinator.ensureLedger());
    if(retained.identity===identity&&!retained.refused&&!retained.result){error.retry='reconcile';error.details={target:{...input.parent,incidentId:input.id},journalPath,recovery:'Preserve this journal and exact reservations. Retry only the unchanged original verification request; do not start a replacement experiment.',cause:error.code??'NATIVE_IO_FAILURE'};}
   }
   if(!(error instanceof DomainError)){const wrapped=new DomainError('OUTCOME_UNKNOWN','Producer I/O did not finish; preserve its original work and inspect the exact journal','reconcile');wrapped.details=error.details??{cause:error.code??'NATIVE_IO_FAILURE'};throw wrapped;}
@@ -102,10 +103,19 @@ async function run(root,input,identity,domain,coordinator){
  const shared=await retainedCapture(root,input.sharedInput.target,domain);if(!shared)fail('NOT_FOUND','Shared input has no current capture disposition');
  const frontier=await captureFrontier(shared.manifest,domain),source=frontier.payloads.find(row=>row.id===input.sharedInput.payloadId);if(!source)fail('NOT_FOUND','Shared input is outside its admitted membership');
  if(source.kind==='tree'||core.captureProtection(source)||core.captureProtectedPath(source.path)||!['present','exact-shared'].includes(source.availability.kind)||source.bytes>input.maximumInputBytes)fail('FORBIDDEN','Verification requires an admitted bounded regular unprotected shared input');
- const reservation=await coord('capacity','acquire',{kind:'capacity',holder:'verification:'+input.id,bytes:input.maximumOutputBytes+metadataReservationBytes,recoveryBytes:input.recoveryBytes});
+ const held=()=>{const actual=coordinator.ensureLedger().status();return [...actual.holders,...actual.reservations].some(row=>row.holder==='verification:'+input.id);};
+ let reservation;
+ try{reservation=await coord('capacity','acquire',{kind:'capacity',holder:'verification:'+input.id,bytes:input.maximumOutputBytes+metadataReservationBytes,recoveryBytes:input.recoveryBytes});}
+ catch(error){
+  // A refusal is terminal only before child dispatch and with no actual handle.
+  // A lost acquisition acknowledgment can have the same error code; retain it.
+  if(error instanceof DomainError&&error.code==='LIMIT_EXCEEDED'&&!state.steps.child&&!held()){state.refused={code:error.code,message:'No experiment started; capacity admission refused. '+error.message};save();}
+  throw error;
+ }
  try{await coord('source','acquire',{kind:'artifacts',target:input.sharedInput.target,manifestDigest:shared.head.digest,payloadIds:[source.id],mode:'read',holder:'verification:'+input.id});}
  catch(error){
-  if(!state.steps.child&&['FORBIDDEN','NOT_FOUND','REVISION_CONFLICT','INVALID_ARGUMENT','LIMIT_EXCEEDED','CAPABILITY_UNAVAILABLE'].includes(error.code)){
+  const actual=coordinator.ensureLedger().status();
+  if(!state.steps.child&&!actual.holders.some(row=>row.holder==='verification:'+input.id)&&['FORBIDDEN','NOT_FOUND','REVISION_CONFLICT','INVALID_ARGUMENT','LIMIT_EXCEEDED','CAPABILITY_UNAVAILABLE'].includes(error.code)){
    await coord('refused-capacity-release','release',{kind:'capacity',reservation:reservation.reservation});state.refused={code:error.code,message:'No experiment started; source admission refused. '+error.message};save();
   }
   throw error;
