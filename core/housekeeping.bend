@@ -53,3 +53,8 @@ def capacity(available: Budget.Count, reservations: +List<Budget.Count>) -> Bool
 
 def acquire(held: Bool, writer: Bool, retiring: Bool, write: Bool) -> Bool:
   Bool.and(Bool.not(retiring), Bool.and(Bool.not(writer), Bool.not(Bool.and(write, held))))
+
+# Hysteresis reports pressure; it grants no retirement or task authority.
+def pressure(active: Bool, +available: Budget.Count, low: Budget.Count, target: Budget.Count) -> Bool:
+  Bool.pick(Bool, Budget.le(available, low), True{},
+    Bool.pick(Bool, Budget.le(target, available), False{}, active))

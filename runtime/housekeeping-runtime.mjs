@@ -47,8 +47,13 @@ export class HousekeepingRuntime{
  }
  change(method,input){return this.ledger[method]({expectedRevision:this.ledger.revision(),idempotencyKey:randomUUID(),...input});}
  ensureLedger(){return this.ledger??=new HousekeepingLedger(join(this.dir,'coordination.sqlite'),this.systemId);}
- acquire(input){return acquireHousekeeping(this.root,this.systemId,this.ensureLedger(),input,this.domain);}
- release(input){return releaseHousekeeping(this.ensureLedger(),input);}
+ async acquire(input){const result=await acquireHousekeeping(this.root,this.systemId,this.ensureLedger(),input,this.domain);this.onChange();return result;}
+ release(input){const result=releaseHousekeeping(this.ensureLedger(),input);this.onChange();return result;}
+ async runProducer(run){
+  if(this.closed)fail('CAPABILITY_UNAVAILABLE','The producer runtime is closing; preserve the selected work');
+  this.foreground??=new Set();const work=Promise.resolve().then(run);this.foreground.add(work);this.onChange();
+  try{return await work;}finally{this.foreground.delete(work);this.onChange();}
+ }
  unavailable(reason){this.config=undefined;this.state={state:'unavailable',reason};for(const w of this.watchers)w.close();this.watchers=[];this.onChange();}
  reload(){
   if(this.closed)return;this.generation=(this.generation??0)+1;for(const w of this.watchers)w.close();this.watchers=[];
@@ -110,6 +115,10 @@ export class HousekeepingRuntime{
   for(const selection of group.reviews){
    const item=frontier.entries.find(entry=>targetKey(entry.experiment.target)===targetKey(selection.target));
    if(!item){reviews.push({target:selection.target,error:'Current package is unavailable in the authorized frontier'});continue;}
+   const selected=selection.payloadIds.map(id=>item.payloads.find(payload=>payload.id===id));
+   if(selected.every(payload=>payload?.availability.kind==='intentionally-retired')){
+    reviews.push({target:selection.target,items:[],basis:[],unavailableSelections:selected.map(payload=>({id:payload.id,availability:payload.availability.kind,rawPresence:'unverified'}))});continue;
+   }
    const {contextRevision:_,...review}=await reviewCaptureRetention(this.root,{...selection,manifestDigest:item.experiment.manifestDigest,maximumBytes:65536},domain);reviews.push(review);for(const basis of review.basis)refs.push(basis.ref);
   }
   for(const entry of frontier.entries){refs.push(entry.source);for(const dependency of entry.experiment.resumption.dependencies)refs.push({systemId:dependency.target.systemId,contextId:dependency.target.contextId,id:dependency.target.incidentId});}
@@ -117,8 +126,11 @@ export class HousekeepingRuntime{
   return {inputDigest:digest({group,index,frontierGaps:frontier.gaps,reviews,authorities}),index,frontier,reviews,refs:unique};
  }
  proposal(group,observed){
-  const {index,frontier,reviews}=observed,proposal={formatVersion:1,kind:'housekeeping.consolidation-proposal/1',group:group.id,inputDigest:observed.inputDigest,coverage:index.complete,frontier:frontier.entries.map(entry=>({target:entry.experiment.target,manifestDigest:entry.experiment.manifestDigest,manifestRecord:{systemId:entry.manifest.target.systemId,contextId:entry.manifest.target.contextId,id:entry.manifest.id},packageRecord:entry.source,packageDigest:entry.sourceDigest,members:entry.payloads.length})),gaps:[...frontier.gaps,...index.gaps],items:[],omittedItems:group.reviews.flatMap(review=>review.payloadIds.map(id=>({target:review.target,id}))),limitations};
+  const {index,frontier,reviews}=observed,proposal={formatVersion:1,kind:'housekeeping.consolidation-proposal/1',group:group.id,inputDigest:observed.inputDigest,coverage:index.complete,frontier:frontier.entries.map(entry=>({target:entry.experiment.target,manifestDigest:entry.experiment.manifestDigest,manifestRecord:{systemId:entry.manifest.target.systemId,contextId:entry.manifest.target.contextId,id:entry.manifest.id},packageRecord:entry.source,packageDigest:entry.sourceDigest,members:entry.payloads.length})),gaps:[...frontier.gaps,...index.gaps],items:[],unavailableSelections:[],omittedItems:group.reviews.flatMap(review=>review.payloadIds.map(id=>({target:review.target,id}))),limitations};
   const fits=()=>Buffer.byteLength(canonical(proposal))<=65536;
+  for(const review of reviews)for(const row of review.unavailableSelections??[]){
+   const prior=proposal.omittedItems;proposal.omittedItems=prior.filter(ref=>!(ref.id===row.id&&targetKey(ref.target)===targetKey(review.target)));proposal.unavailableSelections.push({...row,target:review.target});if(!fits()){proposal.unavailableSelections.pop();proposal.omittedItems=prior;}
+  }
   for(const review of reviews)for(const row of review.items??[]){
    const item=index.items.find(item=>item.key===artifactKey(review.target,row.id));if(!item)continue;
    const eligible=candidate(row.decision),decision=core.housekeepingDecision({role:item.role,protected:item.protected,selected:item.selected,terminal:item.terminal,sealed:item.sealed,coverage:index.complete,required:item.required,readers:row.decision==='CaptureRetentionDeferConsumers',policy:row.decision!=='CaptureRetentionDeferPolicy',evidence:eligible,loss:eligible});
@@ -164,7 +176,7 @@ export class HousekeepingRuntime{
   if(proposalDigest&&!job)fail('INVALID_ARGUMENT','Select --job with its exact proposal digest');
   const jobs=this.ledger?this.ledger.db.prepare('SELECT id FROM preparations ORDER BY id').all().map(row=>{const value=this.ledger.readPreparation(row.id);return {id:row.id,phase:value.phase,...(value.proposal?{proposalDigest:value.proposal.digest}:{})};}):[];
   let unloaded=false;if(!this.ledger)try{lstatSync(join(this.dir,'coordination.sqlite'));unloaded=true;}catch(error){if(error.code!=='ENOENT')unloaded=true;}
-  const value={...this.state,...(this.ledger?{coordinationRevision:this.ledger.revision()}:{}),jobs,omittedFields:unloaded?['retainedJobs']:[],limitations};
+  const value={...this.state,...(this.ledger?{coordinationRevision:this.ledger.revision()}:{}),jobs,...(this.executionStatus?{execution:this.executionStatus()}:{}),omittedFields:unloaded?['retainedJobs']:[],limitations};
   if(job){
    if(!this.ledger)fail(unloaded?'CAPABILITY_UNAVAILABLE':'NOT_FOUND',unloaded?'Retained preparation is not loaded; inspect the reported configuration/custody fault':'No preparation is retained');
    if(admitted&&admitted.job!==job)fail('IDENTITY_CONFLICT','Preparation read admission names a different job');
@@ -173,9 +185,13 @@ export class HousekeepingRuntime{
    else if(proposal)value.proposal=proposal;
   }
   if(Buffer.byteLength(canonical(value))>maximumBytes){delete value.proposal;value.omittedFields.push('proposal');}
+  if(value.execution&&Buffer.byteLength(canonical(value))>maximumBytes){delete value.execution;value.omittedFields.push('execution');}
   const requiredBytes=Buffer.byteLength(canonical(value));if(requiredBytes>maximumBytes)failReadBudget('Preparation status metadata exceeds its budget',{operation:'housekeeping.status',maximumBytes,requiredBytes,maximumAllowedBytes:65536,recovery:{...(job?{job}:{}),maximumBytes:65536}});
   validateSurface('HousekeepingPreparationStatus',value);return value;
  }
  async idle(){while(this.scheduled||this.running){if(this.scheduled)await new Promise(resolve=>setImmediate(resolve));if(this.running)await this.running;}}
- async close(){this.closed=true;clearImmediate(this.scheduled);this.scheduled=undefined;this.configWatcher?.close();for(const w of this.watchers)w.close();if(this.running)await this.running;this.ledger?.close();}
+ close(){
+  if(this.closing)return this.closing;this.closed=true;clearImmediate(this.scheduled);this.scheduled=undefined;this.configWatcher?.close();for(const w of this.watchers)w.close();
+  return this.closing=(async()=>{if(this.running)await this.running;if(this.foreground?.size)await Promise.allSettled([...this.foreground]);this.ledger?.close();})();
+ }
 }

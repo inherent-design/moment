@@ -9,7 +9,7 @@ import {start,stop,cli} from './daemon-fixture.mjs';
 import {createClient} from '../runtime/client.mjs';
 import {issueCredential} from '../runtime/credentials.mjs';
 import {limits,incident} from './helpers.mjs';
-import {canonical,bytesDigest} from '../runtime/json.mjs';
+import {canonical,bytesDigest,digest} from '../runtime/json.mjs';
 
 test('actual CLI publishes and a fresh consumer retrieves original evidence without silent owner fallback',async t=>{
  const root=mkdtempSync(join(tmpdir(),'mhc-'));let child=await start(root);
@@ -60,4 +60,23 @@ test('actual CLI publishes and a fresh consumer retrieves original evidence with
  const forbiddenStatus=run(['housekeeping','status','--json'],{credential:delegate});assert.equal(forbiddenStatus.status,1);assert.equal(forbiddenStatus.error.code,'FORBIDDEN');
  const missingJob=run(['housekeeping','status','--proposal',prepared.value.proposal.digest,'--json']);assert.equal(missingJob.status,1);assert.equal(missingJob.error.code,'INVALID_ARGUMENT');
  const malformed=run(['housekeeping','read','--context',contextId,'--incident',incidentId,'--maximum-bytes','NaN','--json']);assert.equal(malformed.status,1);assert.equal(malformed.error.code,'INVALID_ARGUMENT');
+ const third={...continued,id:randomUUID(),idempotencyKey:randomUUID(),expectedRevision:(await call('context.get',{contextId})).revision,order:3};
+ assert.equal(run(['housekeeping','verify','--file',save('third.json',third),'--json']).status,0);
+ const oldTarget=negative.value.target,executionEvidence={sources:[negative.value.package.record],method:'Only owned isolated producer/consumer fixtures: superseded environment may retire; preserve original negative/report/source and latest2 working packages.',artifactDigests:[negative.value.capture.digest]};
+ const effectPolicy=save('execution-policy.json',{formatVersion:1,id:randomUUID(),revision:1,enabled:true,effects:['retire','recover'],scope:[oldTarget],kinds:['cache'],maximumFiles:2,maximumBytes:2097152,authority:executionEvidence,retention:[{target:oldTarget,manifestDigest:negative.value.capture.digest,payloads:['environment','scratch'].map(id=>({id,guarantee:'meaning',lossAcknowledged:true,limitations:['Historical scratch/workspace replay intentionally lost; the useful report, shared input and new bounded resumption remain.'],evidence:executionEvidence})),claims:[]}]});
+ const effectCustody=save('execution-custody.json',{formatVersion:1,id:randomUUID(),revision:1,policyDigest:bytesDigest(readFileSync(effectPolicy)),scope:[oldTarget],ownerPid:process.pid,participants:['Owned isolated CLI producer and disposition-aware test consumer'],confirmed:true,unknownWriters:[],exclusions:[],evidence:executionEvidence,consumers:{complete:true,readers:[]}});
+ const executionGroup={id:'owned-cli-environments',frontier:[target,negative.value.target,next.value.target,{...target,incidentId:third.id}],reviews:[{target:oldTarget,policyFile:effectPolicy,custodyFile:effectCustody,payloadIds:['environment','scratch']}]};
+ const currentPreparation=JSON.parse(readFileSync(join(root,'runtime/housekeeping-preparation.json')));currentPreparation.groups.push(executionGroup);save('runtime/housekeeping-preparation.json',currentPreparation);
+ save('runtime/housekeeping-execution.json',{formatVersion:1,enabled:true,groups:[{id:executionGroup.id,selectionDigest:digest(executionGroup)}],maximumBatchesPerHour:4,reconciliationMillis:60000,maximumFiles:2,maximumBytes:2097152,metadataReserveBytes:1048576,foregroundReserveBytes:0,recoveryBytes:0,lowWaterBytes:0,targetWaterBytes:0});
+ let executed;
+ for(let n=0;n<40;n++){executed=run(['housekeeping','status','--json']);if(['complete','recovery-required'].includes(executed.value?.execution?.jobs[0]?.phase))break;await new Promise(resolve=>setTimeout(resolve,100));}
+ if(executed.value?.execution?.jobs[0]?.phase!=='complete'){const path=executed.value?.execution?.jobs[0]?.journalPath;if(path){const journal=JSON.parse(readFileSync(path));console.log(JSON.stringify({executionFailure:{phase:journal.phase,error:journal.error,hasSource:!!journal.source,hasPlan:!!journal.plan,hasNativeReceipt:!!journal.nativeReceipt}}));}}
+ assert.equal(executed.value.execution.jobs[0].phase,'complete',JSON.stringify(executed));
+ const minimized=run(['captures','read','--context',contextId,'--incident',verification.id,'--payloads','["scratch","report"]','--json']);assert.equal(minimized.value.payloads.find(row=>row.id==='scratch').observation,'absent');assert.equal(minimized.value.payloads.find(row=>row.id==='scratch').declared.kind,'intentionally-retired');
+ const minimizedPackage=run(['housekeeping','read','--context',contextId,'--incident',verification.id,'--json']);assert.match(minimizedPackage.value.experiment.resumption.outcome,/mismatch/);assert.match(minimizedPackage.value.experiment.resumption.limitations.at(-1),/intentionally retired/);assert.equal(JSON.parse(readFileSync(join(root,'incidents',verification.id,'captures/report.json'))).matched,false);
+ assert.equal(run(['housekeeping','verify','--file',verifyFile,'--json']).value.replayed,true);assert.equal(readFileSync(join(dir,'input.txt'),'utf8'),shared);
+ const executionBeforeRestart=JSON.parse(readFileSync(join(root,'runtime/housekeeping/execution-state.json')));await stop(child);child=await start(root);
+ const afterRestart=run(['housekeeping','status','--json']);assert.equal(afterRestart.value.execution.jobs[0].phase,'complete');assert.equal(JSON.parse(readFileSync(join(root,'runtime/housekeeping/execution-state.json'))).budget.count,executionBeforeRestart.budget.count);
+ const afterAvailability=run(['captures','read','--context',contextId,'--incident',verification.id,'--payloads','["scratch","report"]','--json']);assert.equal(afterAvailability.value.generation,minimized.value.generation);assert.equal(afterAvailability.value.payloads.find(row=>row.id==='scratch').observation,'absent');
+ const fourth={...continued,id:randomUUID(),idempotencyKey:randomUUID(),expectedRevision:(await call('context.get',{contextId})).revision,order:4};assert.equal(run(['housekeeping','verify','--file',save('after-retirement.json',fourth),'--json']).value.matched,true);assert.equal(JSON.parse(readFileSync(join(root,'incidents',verification.id,'captures/report.json'))).matched,false);
 });

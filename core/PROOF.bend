@@ -1158,3 +1158,12 @@ def Laws.housekeeping_pin_is_an_independent_root():
 
 def Laws.housekeeping_mention_is_not_a_root():
   {==}
+
+def Laws.housekeeping_pressure_enters_at_low(active):
+  {==}
+
+def Laws.housekeeping_pressure_clears_at_target(active):
+  {==}
+
+def Laws.housekeeping_pressure_middle_preserves_state(active):
+  {==}

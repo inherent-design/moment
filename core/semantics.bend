@@ -34,6 +34,9 @@ def housekeeping_capacity(available: Budget.Count, reservations: +List<Budget.Co
 def housekeeping_acquire(held: Bool, writer: Bool, retiring: Bool, write: Bool) -> Bool:
   Housekeeping.acquire(held, writer, retiring, write)
 
+def housekeeping_pressure(active: Bool, available: Budget.Count, low: Budget.Count, target: Budget.Count) -> Bool:
+  Housekeeping.pressure(active, available, low, target)
+
 def execution_step(state: Run.State, action: Run.Action) -> Run.Step:
   Run.step(state, action)
 

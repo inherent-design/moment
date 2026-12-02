@@ -1,10 +1,14 @@
 import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
-import {mkdirSync,writeFileSync} from 'node:fs';
+import {mkdirSync,writeFileSync,readFileSync,realpathSync} from 'node:fs';
 import {join} from 'node:path';
 import {setup,incident} from './helpers.mjs';
 import {publishCapture} from '../runtime/captures.mjs';
-import {bytesDigest,DomainError} from '../runtime/json.mjs';
+import {bytesDigest,DomainError,canonical,digest} from '../runtime/json.mjs';
+import {HousekeepingRuntime} from '../runtime/housekeeping-runtime.mjs';
+import {HousekeepingEffects} from '../runtime/housekeeping-effects.mjs';
+import {verifyHousekeeping} from '../runtime/housekeeping-verifier.mjs';
+import {publishHousekeeping} from '../runtime/housekeeping-records.mjs';
 
 export async function housekeepingFixture(t){
  const f=setup(t),parent=f.write('incident.create',{id:randomUUID(),incident:{...incident,purpose:'Ongoing developer work; not finished by the child run'}}).value;
@@ -23,3 +27,18 @@ export async function housekeepingFixture(t){
  return {...f,domain,parent,target,dir,experiment,capture,input};
 }
 
+
+export async function housekeepingExecutionFixture(t){
+ const f=await housekeepingFixture(t),root=realpathSync(f.directory),domain=async(method,args)=>{const value=await f.domain(method,args);return method==='system.describe'?{...value,principalId:f.ownerId}:value;},preparation=new HousekeepingRuntime(root,f.systemId,domain,{watchFiles:false});t.after(()=>preparation.close());
+ const experiment=structuredClone(f.experiment);experiment.artifacts.find(row=>row.id==='input').role='shared-input';await publishHousekeeping(root,{...f.input(),experiment},domain);
+ const producerInput=order=>({id:randomUUID(),contextId:f.contextId,expectedRevision:f.store.read(f.contextId).context.revision,idempotencyKey:randomUUID(),parent:{...f.target,incidentId:f.parent.ref.id},sharedInput:{target:f.target,payloadId:'input'},expectedDigest:experiment.resumption.inputs[0].identity,category:'native-background-environments',order,question:'Observe the original bounded experiment, including its negative expectation.',nextAction:'Inspect the retained original report and prepare the next useful control.',maximumInputBytes:1048576,maximumOutputBytes:2097152,recoveryBytes:0,scratchBytes:65539});
+ const children=[];for(let order=1;order<=3;order++){const input=producerInput(order);if(order===1)input.expectedDigest='sha256:'+'0'.repeat(64);children.push(await verifyHousekeeping(root,input,domain,preparation));}
+ const target=children[0].target,evidence={sources:[children[0].package.record],method:'Owned isolated disposable environment classification; keep all original reports/shared input and the latest two working packages.',artifactDigests:[children[0].capture.digest]},policyFile=join(root,'execution-policy.json'),custodyFile=join(root,'execution-custody.json');
+ const policy={formatVersion:1,id:randomUUID(),revision:1,enabled:true,effects:['retire','recover'],scope:[target],kinds:['cache'],maximumFiles:2,maximumBytes:1048576,authority:evidence,retention:[{target,manifestDigest:children[0].capture.digest,payloads:['environment','scratch'].map(id=>({id,guarantee:'meaning',lossAcknowledged:true,limitations:['Old exact environment replay is intentionally unavailable; original negative/report/source and shared-input resumption remain.'],evidence})),claims:[]}]},custody={formatVersion:1,id:randomUUID(),revision:1,policyDigest:'',scope:[target],ownerPid:process.pid,participants:['Actual isolated writer and disposition-aware consumer'],confirmed:true,unknownWriters:[],exclusions:[],evidence,consumers:{complete:true,readers:[]}};
+ const save=()=>{writeFileSync(policyFile,canonical(policy),{mode:0o600});custody.policyDigest=bytesDigest(readFileSync(policyFile));writeFileSync(custodyFile,canonical(custody),{mode:0o600});};save();
+ const group={id:'qualified-owned-environments',frontier:[f.target,...children.map(row=>row.target)],reviews:[{target,policyFile,custodyFile,payloadIds:['environment','scratch']}]};
+ writeFileSync(preparation.configPath,canonical({formatVersion:1,enabled:true,maximumPreparationsPerHour:16,reconciliationMillis:60000,groups:[group]}),{mode:0o600});preparation.reload();await preparation.idle();
+ const status=preparation.status({job:group.id,maximumBytes:65536});assert.equal(status.jobs[0].phase,'prepared',JSON.stringify(status));
+ const input={id:randomUUID(),job:group.id,proposalDigest:status.proposal.digest,selectionDigest:digest(group),maximumFiles:2,maximumBytes:1048576,metadataReserveBytes:1048576,foregroundReserveBytes:0,recoveryBytes:0};
+ return {...f,root,domain,preparation,children,target,group,input,policy,custody,policyFile,custodyFile,save,producerInput,effects:new HousekeepingEffects(root,preparation,domain)};
+}

@@ -59,6 +59,26 @@ export interface HousekeepingPreparationStatus {
  jobs:{id:string; phase:string; proposalDigest?:Digest}[];
  proposal?:{digest:Digest; value:import('./index.js').Json};
  omittedFields:string[]; limitations:string[];
+ execution?:HousekeepingExecutionStatus;
+}
+
+/** Separate explicit execution scope; existing native effect policy/custody is
+ * still required. Digest binding prevents reuse of a preparation group name
+ * from silently enlarging a standing selection.
+ */
+export interface HousekeepingExecutionConfiguration {
+ formatVersion:1; enabled:boolean;
+ groups:{id:string; selectionDigest:Digest}[];
+ maximumBatchesPerHour:number; reconciliationMillis:number;
+ maximumFiles:number; maximumBytes:number; metadataReserveBytes:number;
+ foregroundReserveBytes:number; recoveryBytes:number;
+ lowWaterBytes:number; targetWaterBytes:number;
+}
+export interface HousekeepingExecutionStatus {
+ state:'disabled'|'ready'|'applying'|'waiting'|'yielded'|'budget'|'held'|'recovery-required'|'unavailable';
+ reason:string; pressure:boolean;
+ jobs:{id:string; phase:string; occurrenceId?:Id; journalPath?:string; reason?:string; errorCode?:string}[];
+ limitations:string[];
 }
 
 export interface HousekeepingLease {id:string; group:string; fence:number; mode:'read'|'write'; token:string; holder:string;}

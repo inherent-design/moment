@@ -737,5 +737,10 @@ export function housekeepingIndexRoot(role,selected,terminal,obligation){
  return coreBoolean(Core.housekeeping_index_root(codecText(role),selected,terminal,obligation));
 }
 export const housekeepingUseRoot=use=>coreBoolean(Core.housekeeping_use_root(codecText(use)));
+export function housekeepingPressure(facts){
+ const fields=['active','available','low','target'];
+ if(!facts||Object.keys(facts).length!==fields.length||Object.keys(facts).some(key=>!fields.includes(key))||typeof facts.active!=='boolean'||facts.low>facts.target)fail('INVALID_ARGUMENT','Pressure requires an observed prior state and ordered explicit watermarks');
+ return coreBoolean(Core.housekeeping_pressure(facts.active,count(facts.available),count(facts.low),count(facts.target)));
+}
 
 export const storageInitialization=(source,stage,intent,system,plan)=>coreBoolean(Core.storage_initialization(source===null,intent!==undefined,count(storageVersion(intent?.formatVersion)?intent.formatVersion:0),codecText(typeof intent?.component==='string'?intent.component:''),codecText(stage),codecText(typeof intent?.systemId==='string'?intent.systemId:''),codecText(system),codecText(typeof intent?.planDigest==='string'?intent.planDigest:''),codecText(plan)));

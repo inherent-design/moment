@@ -2045,6 +2045,19 @@ theorem hk_capacity_overflow_refuses : hkCapacity 9007199254740991 [900719925474
 #print axioms hk_reader_can_share
 #print axioms hk_capacity_overflow_refuses
 
+def hkPressure (active : Bool) (available low target : Nat) : Bool :=
+  if available ≤ low then true else if target ≤ available then false else active
+
+theorem hk_pressure_enters_low (active : Bool) (available low target : Nat) (h : available ≤ low) :
+  hkPressure active available low target = true := by simp [hkPressure, h]
+theorem hk_pressure_clears_target (active : Bool) (available low target : Nat) (h : low < available) (t : target ≤ available) :
+  hkPressure active available low target = false := by simp [hkPressure, Nat.not_le_of_lt h, t]
+theorem hk_pressure_middle_preserves (active : Bool) (available low target : Nat) (h : low < available) (t : available < target) :
+  hkPressure active available low target = active := by simp [hkPressure, Nat.not_le_of_lt h, Nat.not_le_of_lt t]
+#print axioms hk_pressure_enters_low
+#print axioms hk_pressure_clears_target
+#print axioms hk_pressure_middle_preserves
+
 end Moment
 
 def schLives : List (Moment.SchLife × String) := [(.active,"active"),(.completed,"completed"),(.cancelled,"cancelled")]
@@ -3329,6 +3342,13 @@ def housekeepingCases : IO Unit := do
   for available in [0,1,100,9007199254740991] do
     for (reservations,index) in [[],[0],[30,20,40],[30,20,51],[9007199254740991,1]].zipIdx do
       IO.println s!"case|hkCapacity|{available}|{index}|{Moment.hkCapacity available reservations}"
+  let quantities := [0,1,2,5,4294967295,4294967296,9007199254740990,9007199254740991]
+  for active in [false,true] do
+    for available in quantities do
+      for low in quantities do
+        for target in quantities do
+          if low ≤ target then
+            IO.println s!"case|hkPressure|{active}|{available}|{low}|{target}|{Moment.hkPressure active available low target}"
 
 def main : IO Unit := do
   housekeepingCases

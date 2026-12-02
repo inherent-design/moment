@@ -77,3 +77,12 @@ test('the actual producer registers scratch before writing and retains a small t
 test('scratch bytes cannot exceed the original output forecast before any experiment starts',async t=>{
  const f=await fixture(t),input=f.input({scratchBytes:1048576,maximumOutputBytes:1048576});await assert.rejects(verifyHousekeeping(f.directory,input,f.domain,f.coordinator),error=>error.code==='LIMIT_EXCEEDED');assert.equal(f.call('incident.get',{contextId:f.contextId,incidentId:input.id}).ok,false);
 });
+
+test('closing the runtime waits for tracked foreground yield and a fresh runtime resumes its exact original request',async t=>{
+ const f=await fixture(t),input=f.input({scratchBytes:1048576});let reached,release,blocked=false;
+ const reachedNative=new Promise(resolve=>{reached=resolve;}),gate=new Promise(resolve=>{release=resolve;}),domain=async(method,args)=>{const value=await f.domain(method,args);if(method==='graph.transact'&&!blocked){blocked=true;reached();await gate;}return value;};
+ const work=f.coordinator.runProducer(()=>verifyHousekeeping(f.directory,input,domain,f.coordinator));await reachedNative;assert.equal(f.coordinator.foreground.size,1);
+ const closing=f.coordinator.close();release();await assert.rejects(work,error=>error.code==='CAPABILITY_UNAVAILABLE'&&error.retry==='reconcile'&&error.details.journalPath.endsWith(input.id+'.json'));await closing;assert.equal(f.coordinator.foreground.size,0);
+ const next=new HousekeepingRuntime(f.directory,f.systemId,f.domain,{watchFiles:false});t.after(()=>next.close());assert.ok(next.ensureLedger().status().reservations.length);
+ const resumed=await next.runProducer(()=>verifyHousekeeping(f.directory,input,f.domain,next));assert.equal(resumed.matched,true);assert.equal(resumed.target.incidentId,input.id);assert.equal(next.ledger.status().holders.length,0);assert.equal(next.ledger.status().reservations.length,0);
+});

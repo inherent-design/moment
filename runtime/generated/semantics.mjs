@@ -3831,6 +3831,10 @@ function $housekeeping_acquire(_held_0, _writer_0, _retiring_0, _write_0) {
   return $Bool_and($$Bool_not(_retiring_0), $$Bool_and($$Bool_not(_writer_0), $$Bool_not($$Bool_and(_write_0, _held_0))));
 }
 
+function $housekeeping_pressure(_active_0, _available_0, _low_0, _target_0) {
+  return $Bool_pick($$accounting_le(_available_0, _low_0), true, $$Bool_pick($$accounting_le(_target_0, _available_0), false, _active_0));
+}
+
 function $housekeeping_decision_1(_role_0, _protected_0, _selected_0, _terminal_0, _sealed_0, _coverage_0, _required_0, _readers_0, _policy_0, _evidence_0, _loss_0) {
   return $housekeeping_decision(_role_0, _protected_0, _selected_0, _terminal_0, _sealed_0, _coverage_0, _required_0, _readers_0, _policy_0, _evidence_0, _loss_0);
 }
@@ -3853,6 +3857,10 @@ function $housekeeping_capacity_1(_available_0, _reservations_0) {
 
 function $housekeeping_acquire_1(_held_0, _writer_0, _retiring_0, _write_0) {
   return $housekeeping_acquire(_held_0, _writer_0, _retiring_0, _write_0);
+}
+
+function $housekeeping_pressure_1(_active_0, _available_0, _low_0, _target_0) {
+  return $housekeeping_pressure(_active_0, _available_0, _low_0, _target_0);
 }
 
 function $execution_step_1(_state_0, _action_0) {
@@ -6281,12 +6289,14 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "housekeeping:capacity_total": run_lib((a0,a1) => run_loop($housekeeping_capacity_total(a0,a1)), 2),
   "housekeeping:capacity": run_lib((a0,a1) => run_loop($housekeeping_capacity(a0,a1)), 2),
   "housekeeping:acquire": run_lib((a0,a1,a2,a3) => run_loop($housekeeping_acquire(a0,a1,a2,a3)), 4),
+  "housekeeping:pressure": run_lib((a0,a1,a2,a3) => run_loop($housekeeping_pressure(a0,a1,a2,a3)), 4),
   "housekeeping_decision": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10) => run_loop($housekeeping_decision_1(str_in(a0),a1,a2,a3,a4,a5,a6,a7,a8,a9,a10)), 11),
   "housekeeping_protected_role": run_lib((a0) => run_loop($housekeeping_protected_role_1(str_in(a0))), 1),
   "housekeeping_index_root": run_lib((a0,a1,a2,a3) => run_loop($housekeeping_index_root_1(str_in(a0),a1,a2,a3)), 4),
   "housekeeping_use_root": run_lib((a0) => run_loop($housekeeping_use_root_1(str_in(a0))), 1),
   "housekeeping_capacity": run_lib((a0,a1) => run_loop($housekeeping_capacity_1(a0,a1)), 2),
   "housekeeping_acquire": run_lib((a0,a1,a2,a3) => run_loop($housekeeping_acquire_1(a0,a1,a2,a3)), 4),
+  "housekeeping_pressure": run_lib((a0,a1,a2,a3) => run_loop($housekeeping_pressure_1(a0,a1,a2,a3)), 4),
   "execution_step": run_lib((a0,a1) => run_loop($execution_step_1(a0,a1)), 2),
   "execution_terminal": run_lib((a0) => run_loop($execution_terminal_1(a0)), 1),
   "topology_check": run_lib((a0,a1,a2,a3,a4,a5,a6) => run_loop($topology_check_1(a0,a1,a2,a3,a4,a5,a6)), 7),

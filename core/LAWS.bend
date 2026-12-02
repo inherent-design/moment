@@ -1345,3 +1345,15 @@ law housekeeping_pin_is_an_independent_root:
 
 law housekeeping_mention_is_not_a_root:
   {Core.housekeeping_use_root("mention") == False{} : Bool}
+
+law housekeeping_pressure_enters_at_low:
+  for active: Bool
+  {Core.housekeeping_pressure(active, Budget.BudgetCount{0, 10}, Budget.BudgetCount{0, 10}, Budget.BudgetCount{0, 20}) == True{} : Bool}
+
+law housekeeping_pressure_clears_at_target:
+  for active: Bool
+  {Core.housekeeping_pressure(active, Budget.BudgetCount{0, 20}, Budget.BudgetCount{0, 10}, Budget.BudgetCount{0, 20}) == False{} : Bool}
+
+law housekeeping_pressure_middle_preserves_state:
+  for active: Bool
+  {Core.housekeeping_pressure(active, Budget.BudgetCount{0, 15}, Budget.BudgetCount{0, 10}, Budget.BudgetCount{0, 20}) == active : Bool}

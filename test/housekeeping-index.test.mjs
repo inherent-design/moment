@@ -2,8 +2,19 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {buildHousekeepingIndex,artifactKey} from '../runtime/housekeeping-index.mjs';
-import {housekeepingDecision,housekeepingCapacity,housekeepingAcquire} from '../runtime/semantic-core.mjs';
+import {housekeepingDecision,housekeepingCapacity,housekeepingAcquire,housekeepingPressure} from '../runtime/semantic-core.mjs';
 import {digest} from '../runtime/json.mjs';
+
+test('executed pressure hysteresis retains its middle state with exact large counters and rejects malformed observations',()=>{
+ for(const active of [false,true]){
+  assert.equal(housekeepingPressure({active,available:10,low:10,target:20}),true);
+  assert.equal(housekeepingPressure({active,available:20,low:10,target:20}),false);
+  assert.equal(housekeepingPressure({active,available:15,low:10,target:20}),active);
+  assert.equal(housekeepingPressure({active,available:4294967297,low:4294967296,target:4294967298}),active);
+  assert.equal(housekeepingPressure({active,available:Number.MAX_SAFE_INTEGER,low:Number.MAX_SAFE_INTEGER-1,target:Number.MAX_SAFE_INTEGER}),false);
+ }
+ for(const changed of [{active:1},{available:-1},{low:21},{target:Number.MAX_SAFE_INTEGER+1},{extra:true}])assert.throws(()=>housekeepingPressure({active:false,available:15,low:10,target:20,...changed}),error=>error.code==='INVALID_ARGUMENT');
+});
 
 const systemId=randomUUID(),contextId=randomUUID(),projectId=randomUUID();
 const fixture=(order,{current=false,state='completed',role='environment',dependencies=[],parent}={})=>{
