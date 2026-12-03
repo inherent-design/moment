@@ -9,7 +9,7 @@ import {housekeepingFixture} from './housekeeping-fixture.mjs';
 import {incident} from './helpers.mjs';
 import {publishCapture,captureRead,retainedCapture} from '../runtime/captures.mjs';
 import {publishHousekeeping} from '../runtime/housekeeping-records.mjs';
-import {canonical,bytesDigest,DomainError} from '../runtime/json.mjs';
+import {canonical,bytesDigest,digest,DomainError} from '../runtime/json.mjs';
 import {catalogIdentity} from '../runtime/bindings.mjs';
 import {beginReformHousekeeping,sealReformHousekeeping} from '../runtime/reform-housekeeping.mjs';
 import * as reform from '../runtime/reform-housekeeping.mjs';
@@ -19,10 +19,16 @@ function sourceProvenance(){
  return {secretsExcluded:true,files:[file('controller.py','# Exact ignored normal controller\n'),file('helper.py','# Exact ignored native helper\n')],invocation:{argv:['/qualified/python3','controller.py','@moment-report-root'],environment:{JAVA_HOME:'/qualified/jdk25'}}};
 }
 
-async function fixture(t){
+async function fixture(t,{crossContext=false}={}){
  const f=await housekeepingFixture(t),domain=async(method,args)=>{const value=await f.domain(method,args);return method==='system.describe'?{...value,principalId:f.ownerId}:value;},root=realpathSync(f.directory);
+ let producerParent=f.parent;
+ if(crossContext){
+  const contextId=randomUUID();await domain('context.create',{...f.create,id:contextId,idempotencyKey:randomUUID()});
+  producerParent=await domain('incident.create',{contextId,expectedRevision:(await domain('context.get',{contextId})).revision,idempotencyKey:randomUUID(),id:randomUUID(),incident:{...incident,purpose:'Independent producer context'}});
+ }
  mkdirSync(join(root,'runtime'),{recursive:true,mode:0o700});
  const config={formatVersion:1,enabled:true,id:randomUUID(),principalId:f.ownerId,sourceDigest:catalogIdentity.sourceDigest,producer:'reform.native-platform/1',parent:{...f.target,incidentId:f.parent.ref.id},category:'owned-native-platform',maximumPreparationsPerHour:128,maximumBatchesPerHour:128,reconciliationMillis:60000,maximumFiles:2,maximumBytes:1048576,maximumWitnessBytes:1048576,metadataReserveBytes:1048576,foregroundReserveBytes:0,recoveryBytes:0,lowWaterBytes:0,targetWaterBytes:0,loss:{acknowledged:true,limitations:['Superseded successful full logs may retire; keep every result/image and all major negatives.']},authority:{sources:[f.capture.record],method:'Isolated owner selects a real native producer protocol, independent sealed run roles and exact resource/consumer commitments.',artifactDigests:[f.capture.digest]},consumers:{complete:true,dispositionAware:true,externalWriters:false,participants:['Owned native producer wrapper and disposition-aware report reader']}};
+ config.parent={systemId:f.systemId,contextId:producerParent.ref.contextId,incidentId:producerParent.ref.id};
  writeFileSync(join(root,'runtime/housekeeping-producer.json'),canonical(config),{mode:0o600});
  const preparation=new HousekeepingRuntime(root,f.systemId,domain,{watchFiles:false}),background=new HousekeepingBackground(root,preparation,domain,{watchFiles:false});preparation.onChange=()=>background.wake();t.after(async()=>{await background.close();await preparation.close();});
  let deadPid;for(const pid of [2147483647,2147483646])try{process.kill(pid,0);}catch(e){if(e.code==='ESRCH'){deadPid=pid;break;}}assert.ok(deadPid);
@@ -161,4 +167,87 @@ test('missing dirty-source declaration and ambiguous original reports refuse bef
 test('source provenance refuses changed bytes and credential-like source before allocating work',async t=>{
  const f=await fixture(t),input={id:randomUUID(),parent:f.config.parent,category:f.config.category,order:1,reportDirectory:'neoforge-26_3/minimum/client-points',library:{version:'0.5-dev17',sha256:'b'.repeat(64)},sourceRevision:'c'.repeat(40),dirtyInputDigests:[],provenance:sourceProvenance(),question:'Observe native points',nextAction:'Read retained exact sources',maximumOutputBytes:1048576,recoveryBytes:0};input.provenance.files[0].digest='sha256:'+'0'.repeat(64);await assert.rejects(beginReformHousekeeping(f.root,input,f.adapterDomain),{code:'IDENTITY_CONFLICT'});assert.equal(f.preparation.ledger?.status().reservations.length??0,0);
  const text=Buffer.from('access_token = "DO_NOT_PERSIST_THIS_TEST_ONLY_VALUE"');input.provenance.files[0]={name:'controller.py',dataBase64:text.toString('base64'),digest:bytesDigest(text)};await assert.rejects(beginReformHousekeeping(f.root,input,f.adapterDomain),{code:'FORBIDDEN'});assert.equal(existsSync(join(f.root,'runtime/housekeeping/reform-'+input.id+'.json')),false);
+});
+
+
+test('native allocation retains cross-context authority without using foreign graph assertion sources',async t=>{
+ const f=await fixture(t,{crossContext:true}),input={id:randomUUID(),parent:f.config.parent,category:f.config.category,order:1,reportDirectory:'neoforge-26_3/minimum/client-points',library:{version:'0.5-dev25',sha256:'b'.repeat(64)},sourceRevision:'c'.repeat(40),dirtyInputDigests:[],provenance:sourceProvenance(),question:'Observe native output in its own context',nextAction:'Read the actual original outcome',maximumOutputBytes:1048576,recoveryBytes:0};
+ const allocated=await beginReformHousekeeping(f.root,input,f.adapterDomain),capture=await retainedCapture(f.root,allocated.target,f.domain);
+ assert.equal(capture.manifest.evidence.sources.every(ref=>ref.contextId===input.parent.contextId),true);
+ assert.ok(capture.manifest.provenance.environment.some(row=>row.includes(f.capture.record.id)&&row.includes(f.contextId)));
+ const abort={id:input.id,reason:'No native was launched in this isolated allocation control',termination:{kind:'not-started',writerReleased:true,fixtureRemoved:true,desktopReleased:true}};
+ assert.equal((await reform.abortReformHousekeeping(f.root,abort,f.adapterDomain)).cancelled,true);
+ assert.equal(f.preparation.ledger.status().reservations.length,0);
+});
+
+
+// Construct the persisted d54 protocol, then exercise its actual kernel refusal.
+// Only isolated fixture journals are changed; production recovery must retain them.
+async function refusedLegacyAllocation(f,input){
+ const interrupted=async(method,args)=>{
+  if(method==='graph.transact'&&args.changes.some(c=>c.kind==='record.put'&&c.record.schema.name==='local.capture-manifest'))throw new DomainError('OUTCOME_UNKNOWN','Fixture stopped before the original record dispatch','reconcile');
+  return f.adapterDomain(method,args);
+ };
+ await assert.rejects(beginReformHousekeeping(f.root,input,interrupted),{code:'OUTCOME_UNKNOWN'});
+ const path=join(f.root,'runtime/housekeeping/reform-'+input.id+'.json'),state=JSON.parse(readFileSync(path)),allocation=state.steps.allocation;
+ allocation.input.manifest.evidence=structuredClone(f.config.authority);
+ allocation.input.manifest.provenance.environment=allocation.input.manifest.provenance.environment.filter(row=>!row.startsWith('Original standing producer authority observation: '));
+ allocation.requestDigest=digest(allocation.input);
+ const publicationPath=join(f.root,'incidents',input.id,'captures/retention/publication-'+digest({contextId:input.parent.contextId,idempotencyKey:allocation.input.idempotencyKey}).slice(7)+'.json'),publication=JSON.parse(readFileSync(publicationPath));
+ publication.input=structuredClone(allocation.input);publication.identity=digest(publication.input);
+ for(const change of publication.steps.record.request.changes){if(change.kind==='record.put')change.record.value=structuredClone(allocation.input.manifest);else change.assertion.evidence=structuredClone(f.config.authority);}
+ writeFileSync(path,canonical(state),{mode:0o600});writeFileSync(publicationPath,canonical(publication),{mode:0o600});
+ await assert.rejects(publishCapture(f.root,allocation.input,f.adapterDomain),{code:'NOT_FOUND',message:'Reference is not in this context'});
+ return {path,original:structuredClone(allocation),publicationPath,publicationBytes:readFileSync(publicationPath)};
+}
+function crossContextInput(f){return {id:randomUUID(),parent:f.config.parent,category:f.config.category,order:1,reportDirectory:'neoforge-26_3/minimum/client-points',library:{version:'0.5-dev25',sha256:'b'.repeat(64)},sourceRevision:'c'.repeat(40),dirtyInputDigests:[],provenance:sourceProvenance(),question:'Observe the actual independent native outcome',nextAction:'Preserve the original refusal and settle its exact attempt',maximumOutputBytes:1048576,recoveryBytes:0};}
+
+test('legacy cross-context allocation reconciles its exact child and capacity, preserving refused requests and lost acknowledgments',async t=>{
+ const f=await fixture(t,{crossContext:true}),input=crossContextInput(f),legacy=await refusedLegacyAllocation(f,input),reservation=structuredClone(f.preparation.ledger.status().reservations);
+ await f.domain('incident.create',{contextId:input.parent.contextId,expectedRevision:(await f.domain('context.get',{contextId:input.parent.contextId})).revision,idempotencyKey:randomUUID(),id:randomUUID(),incident:{...incident,purpose:'Unrelated foreground work advanced the shared context'}});
+ // An unknown outcome cannot authorize a successor, even when this test knows
+ // that its injected dispatch did not commit.
+ const unknown=async(method,args)=>{
+  if(method==='graph.transact'&&args.idempotencyKey===input.id+':allocation:record')throw new DomainError('OUTCOME_UNKNOWN','Original acknowledgment unavailable','reconcile');
+  return f.adapterDomain(method,args);
+ };
+ await assert.rejects(beginReformHousekeeping(f.root,input,unknown),{code:'OUTCOME_UNKNOWN'});
+ assert.equal(JSON.parse(readFileSync(legacy.path)).steps.allocationRepair,undefined);assert.equal(canonical(f.preparation.ledger.status().reservations),canonical(reservation));
+ let lost=false,lostLock;
+ const lockPath=join(f.root,'incidents',input.id,'captures/retention/scope.lock');
+ const domain=async(method,args)=>{
+  const result=await f.adapterDomain(method,args);
+  if(!lost&&method==='graph.transact'&&args.idempotencyKey===input.id+':allocation-local-evidence:record'){lost=true;lostLock=JSON.parse(readFileSync(lockPath));throw new DomainError('OUTCOME_UNKNOWN','Successor record committed before its acknowledgment was lost','reconcile');}
+  return result;
+ };
+ await assert.rejects(beginReformHousekeeping(f.root,input,domain),{code:'OUTCOME_UNKNOWN'});
+ const successor=structuredClone(JSON.parse(readFileSync(legacy.path)).steps.allocationRepair.input);
+ assert.equal(lostLock.operationDigest,digest(successor),'A retired repair lock must identify the exact saved successor request');
+ writeFileSync(lockPath,canonical({...lostLock,pid:f.deadPid}),{mode:0o600});
+ const allocated=await beginReformHousekeeping(f.root,input,domain),state=JSON.parse(readFileSync(legacy.path));
+ assert.deepEqual(state.steps.allocation,legacy.original);assert.deepEqual(readFileSync(legacy.publicationPath),legacy.publicationBytes);assert.deepEqual(state.steps.allocationRepair.input,successor);assert.equal(canonical(f.preparation.ledger.status().reservations),canonical(reservation));
+ assert.equal(allocated.target.incidentId,input.id);assert.equal((await retainedCapture(f.root,allocated.target,f.domain)).manifest.generation,1);
+ const abort={id:input.id,reason:'Original native launch never started; context-scope refusal is retained',termination:{kind:'not-started',writerReleased:true,fixtureRemoved:true,desktopReleased:true}};
+ assert.equal((await reform.abortReformHousekeeping(f.root,abort,f.adapterDomain)).cancelled,true);assert.equal(f.preparation.ledger.status().reservations.length,0);
+ assert.equal((await f.domain('incident.get',{contextId:input.parent.contextId,incidentId:input.id})).value.status,'cancelled');
+ assert.equal(existsSync(join(allocated.reportDirectory,'result.json')),false);assert.deepEqual(JSON.parse(readFileSync(legacy.path)).steps.allocation,legacy.original);
+});
+
+test('legacy recovery holds changed child meaning and fresh allocation refuses unavailable cross-context evidence before capacity',async t=>{
+ const f=await fixture(t,{crossContext:true}),input=crossContextInput(f),legacy=await refusedLegacyAllocation(f,input),before=JSON.parse(readFileSync(legacy.path));
+ const child=await f.domain('incident.get',{contextId:input.parent.contextId,incidentId:input.id});
+ await f.domain('incident.update',{contextId:input.parent.contextId,expectedRevision:(await f.domain('context.get',{contextId:input.parent.contextId})).revision,idempotencyKey:randomUUID(),incidentId:input.id,incident:{...child.value,purpose:'New owner meaning must not be overwritten'},evidence:{sources:[],method:'Actual isolated owner changes the child meaning',artifactDigests:[]}});
+ await assert.rejects(beginReformHousekeeping(f.root,input,f.adapterDomain),{code:'REVISION_CONFLICT'});assert.deepEqual(JSON.parse(readFileSync(legacy.path)),before);assert.equal(f.preparation.ledger.status().reservations.length,1);
+ const g=await fixture(t,{crossContext:true}),other=crossContextInput(g);g.config.authority.sources[0].id=randomUUID();writeFileSync(join(g.root,'runtime/housekeeping-producer.json'),canonical(g.config),{mode:0o600});g.preparation.reload();
+ await assert.rejects(beginReformHousekeeping(g.root,other,g.adapterDomain),{code:'NOT_FOUND'});assert.equal(g.preparation.ledger?.status().reservations.length??0,0);
+});
+
+
+test('legacy recovery refuses an existing unasserted allocation record without releasing its reservation',async t=>{
+ const f=await fixture(t,{crossContext:true}),input=crossContextInput(f),legacy=await refusedLegacyAllocation(f,input),record={id:legacy.original.input.manifest.id,kind:'atom',schema:(await import('../runtime/captures.mjs')).captureSchema(legacy.original.input.manifest),value:legacy.original.input.manifest};
+ await f.domain('graph.transact',{contextId:input.parent.contextId,expectedRevision:(await f.domain('context.get',{contextId:input.parent.contextId})).revision,idempotencyKey:randomUUID(),changes:[{kind:'record.put',record}]});
+ const beforeRecords=canonical(f.store.read(input.parent.contextId).records);
+ await assert.rejects(beginReformHousekeeping(f.root,input,f.adapterDomain),{code:'CAPABILITY_UNAVAILABLE'});
+ assert.equal(JSON.parse(readFileSync(legacy.path)).steps.allocationRepair.result,undefined);assert.equal(canonical(f.store.read(input.parent.contextId).records),beforeRecords);assert.equal(f.preparation.ledger.status().reservations.length,1);
+ assert.deepEqual(JSON.parse(readFileSync(legacy.path)).steps.allocation,legacy.original);
 });
