@@ -152,7 +152,7 @@ export async function sealReformHousekeeping(root,input,domain){
  const packaged=await step('package','housekeeping.record',async()=>({contextId:target.contextId,expectedRevision:(await domain('context.get',{contextId:target.contextId})).revision,idempotencyKey:input.id+':package',id:state.ids[2],experiment}),args=>publishHousekeeping(root,args,domain));
  await native('terminal','incident.update',{incidentId:input.id,incident:{...state.steps.child.input.incident,status:'completed',continuation:[packaged.record,packaged.history]},evidence:experiment.evidence});
  const reservation=state.steps.capacity?.result?.reservation;if(!reservation)fail('IDENTITY_CONFLICT','Native allocation lacks its exact capacity receipt');
- await step('release','housekeeping.release',async()=>({kind:'capacity',expectedRevision:(await domain('housekeeping.status',{maximumBytes:16384})).coordinationRevision,idempotencyKey:input.id+':release',reservation}),args=>domain('housekeeping.release',args));
+ await step('release','housekeeping.release',async()=>({kind:'capacity',expectedRevision:(await domain('housekeeping.status',{maximumBytes:16384})).coordinationRevision??0,idempotencyKey:input.id+':release',reservation}),args=>domain('housekeeping.release',args));
  const enrolled=await step('enroll','housekeeping.enroll',()=>({...enrollmentShape,record:packaged.record,manifestDigest:captured.digest,completion:{...input.completion,major:state.sealed.major}}),args=>domain('housekeeping.enroll',args));
  state.finished={target,record:packaged.record,enrolled:enrolled.enrolled,major:state.sealed.major,replayed:false};save();return state.finished;
 }
@@ -205,6 +205,6 @@ export async function abortReformHousekeeping(root,input,domain){
  const packaged=await step('abortPackage','housekeeping.record',async()=>({contextId:target.contextId,expectedRevision:(await domain('context.get',{contextId:target.contextId})).revision,idempotencyKey:input.id+':abort-package',id:state.ids[2],experiment}),args=>publishHousekeeping(root,args,domain));
  if(!state.steps.abortTerminal){const current=await domain('incident.get',{contextId:target.contextId,incidentId:input.id});if(!same(current.value,{...state.steps.child.input.incident,continuation:[packaged.record,packaged.history]}))fail('REVISION_CONFLICT','Child meaning changed after abort publication; preserve exact settlement');}
  await native('abortTerminal','incident.update',{incidentId:input.id,incident:{...state.steps.child.input.incident,status:'cancelled',continuation:[packaged.record,packaged.history]},evidence:experiment.evidence});
- await step('abortRelease','housekeeping.release',async()=>({kind:'capacity',expectedRevision:(await domain('housekeeping.status',{maximumBytes:16384})).coordinationRevision,idempotencyKey:input.id+':abort-release',reservation:state.steps.capacity.result.reservation}),args=>domain('housekeeping.release',args));
+ await step('abortRelease','housekeeping.release',async()=>({kind:'capacity',expectedRevision:(await domain('housekeeping.status',{maximumBytes:16384})).coordinationRevision??0,idempotencyKey:input.id+':abort-release',reservation:state.steps.capacity.result.reservation}),args=>domain('housekeeping.release',args));
  state.abortFinished={target,record:packaged.record,cancelled:true,enrolled:false,replayed:false};save();return state.abortFinished;
 }

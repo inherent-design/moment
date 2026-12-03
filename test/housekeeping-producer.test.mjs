@@ -251,3 +251,18 @@ test('legacy recovery refuses an existing unasserted allocation record without r
  assert.equal(JSON.parse(readFileSync(legacy.path)).steps.allocationRepair.result,undefined);assert.equal(canonical(f.store.read(input.parent.contextId).records),beforeRecords);assert.equal(f.preparation.ledger.status().reservations.length,1);
  assert.deepEqual(JSON.parse(readFileSync(legacy.path)).steps.allocation,legacy.original);
 });
+
+
+for(const settlement of ['seal','abort'])test('cold component restart settles an existing native '+settlement+' without a new acquisition',async t=>{
+ const f=await fixture(t,{crossContext:true}),input=crossContextInput(f),allocated=await beginReformHousekeeping(f.root,input,f.adapterDomain);
+ if(settlement==='seal'){
+  mkdirSync(allocated.reportDirectory,{recursive:true,mode:0o700});writeFileSync(join(allocated.reportDirectory,'result.json'),JSON.stringify({status:'PASS',fixtureRemoved:true,boots:[{}],version:input.library.version,sha256:input.library.sha256}));
+ }
+ await f.background.close();await f.preparation.close();
+ const cold=new HousekeepingRuntime(f.root,f.systemId,f.domain,{watchFiles:false});t.after(()=>cold.close());
+ const status=cold.status({maximumBytes:16384});assert.equal(status.coordinationRevision,undefined);assert.ok(status.omittedFields.includes('retainedJobs'));
+ const domain=async(method,args)=>method==='housekeeping.status'?cold.status(args):method==='housekeeping.acquire'?cold.acquire(args):method==='housekeeping.release'?cold.release(args):method==='housekeeping.enroll'?cold.enroll(args):f.domain(method,args);
+ const result=settlement==='seal'?await sealReformHousekeeping(f.root,{id:input.id,completion:{writerReleased:true,wrapperPid:f.deadPid,nativePids:[],major:true}},domain):await reform.abortReformHousekeeping(f.root,{id:input.id,reason:'Launch did not start before the actual component restart',termination:{kind:'not-started',writerReleased:true,fixtureRemoved:true,desktopReleased:true}},domain);
+ const state=JSON.parse(readFileSync(allocated.journalPath)),release=state.steps[settlement==='seal'?'release':'abortRelease'];
+ assert.ok(release.result);assert.equal(release.refusals.length,1);assert.equal(release.refusals[0].input.expectedRevision,0);assert.equal(release.refusals[0].code,'REVISION_CONFLICT');assert.equal(cold.ledger.status().reservations.length,0);assert.equal(settlement==='seal'?result.enrolled:result.cancelled,true);
+});
