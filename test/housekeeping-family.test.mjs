@@ -14,6 +14,34 @@ import {nativeCapture} from '../runtime/capture-maintenance.mjs';
 
 const native={skip:process.platform!=='darwin',timeout:30000};
 
+test('cold pending family loads retained foreground capacity before refreshing its epoch',async t=>{
+ const f=await familyFixture(t);await f.background.close();
+ await f.run(f.input(1));
+ const hold=await f.preparation.acquire({kind:'capacity',holder:'foreground:retained-terminal',bytes:65536,recoveryBytes:0,expectedRevision:f.preparation.ledger.revision(),idempotencyKey:randomUUID()});
+ const before=readFileSync(f.preparation.family.statePath,'utf8');await f.preparation.close();
+ const preparation=new HousekeepingRuntime(f.root,f.systemId,f.domain,{watchFiles:false});
+ assert.equal(preparation.ledger,undefined,'No epoch routing has loaded the persisted coordination ledger yet');
+ const background=new HousekeepingBackground(f.root,preparation,f.domain,{watchFiles:false});preparation.onChange=()=>background.wake();t.after(async()=>{await background.close();await preparation.close();});
+ await background.idle();
+ assert.equal(readFileSync(preparation.family.statePath,'utf8'),before,'Foreground capacity must preserve the pending family and original epoch');
+ assert.deepEqual(preparation.ledger.status().reservations.map(row=>row.id),[hold.reservation.id]);
+ preparation.release({kind:'capacity',reservation:hold.reservation,expectedRevision:preparation.ledger.revision(),idempotencyKey:randomUUID()});await background.idle();
+ assert.equal(preparation.family.saved.pending,false);assert.equal(preparation.family.saved.children.length,1);assert.equal(preparation.ledger.status().reservations.length,0);
+});
+
+test('cold pending family preserves unfinished coordination before any epoch refresh',async t=>{
+ const f=await familyFixture(t);await f.background.close();await f.run(f.input(1));
+ f.preparation.change('define',{group:'retained-operation',basis:'original-basis'});
+ f.preparation.change('begin',{operationDigest:'unfinished-operation',groups:[{group:'retained-operation',basis:'original-basis'}]});
+ const before=readFileSync(f.preparation.family.statePath,'utf8');await f.preparation.close();
+ const preparation=new HousekeepingRuntime(f.root,f.systemId,f.domain,{watchFiles:false});assert.equal(preparation.ledger,undefined);
+ const background=new HousekeepingBackground(f.root,preparation,f.domain,{watchFiles:false});t.after(async()=>{await background.close();await preparation.close();});
+ await background.idle();assert.equal(readFileSync(preparation.family.statePath,'utf8'),before);assert.equal(background.status().reason,'OUTCOME_UNKNOWN');
+ assert.equal(preparation.ledger.readOperation('unfinished-operation').phase,'prepared');
+ preparation.change('cancel',{operationDigest:'unfinished-operation'});background.reload();await background.idle();
+ assert.equal(preparation.family.saved.pending,false);assert.notEqual(background.status().state,'unavailable');
+});
+
 test('repeated never-started capacity refusals retain exact failures without filling the working frontier',async t=>{
  const f=await familyFixture(t);let first;
  for(let order=1;order<=9;order++){

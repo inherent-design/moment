@@ -62,6 +62,9 @@ export class HousekeepingBackground{
   const seen=new Set();
   while(!this.closed&&(this.config?.enabled||this.preparation.family?.needsRefresh())){
    try{
+    // Cold pending families may have no epoch route yet. Load persisted holds
+    // before checking foreground work or unfinished cutover operations.
+    if(this.preparation.family?.needsRefresh())this.preparation.ensureLedger();
     if(this.preparation.family?.needsRefresh()&&!Object.values(this.saved?.jobs??{}).some(job=>job.current)&&!this.foreground()){
      if(this.preparation.ledger?.status().operations.some(row=>!['complete','cancelled'].includes(row.phase)))fail('OUTCOME_UNKNOWN','An existing coordination operation must settle before a family epoch can change');
      await this.preparation.idle();
