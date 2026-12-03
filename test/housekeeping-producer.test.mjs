@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync,writeFileSync,mkdirSync,existsSync,realpathSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync,existsSync,realpathSync,symlinkSync,linkSync} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {HousekeepingRuntime} from '../runtime/housekeeping-runtime.mjs';
@@ -265,4 +265,72 @@ for(const settlement of ['seal','abort'])test('cold component restart settles an
  const result=settlement==='seal'?await sealReformHousekeeping(f.root,{id:input.id,completion:{writerReleased:true,wrapperPid:f.deadPid,nativePids:[],major:true}},domain):await reform.abortReformHousekeeping(f.root,{id:input.id,reason:'Launch did not start before the actual component restart',termination:{kind:'not-started',writerReleased:true,fixtureRemoved:true,desktopReleased:true}},domain);
  const state=JSON.parse(readFileSync(allocated.journalPath)),release=state.steps[settlement==='seal'?'release':'abortRelease'];
  assert.ok(release.result);assert.equal(release.refusals.length,1);assert.equal(release.refusals[0].input.expectedRevision,0);assert.equal(release.refusals[0].code,'REVISION_CONFLICT');assert.equal(cold.ledger.status().reservations.length,0);assert.equal(settlement==='seal'?result.enrolled:result.cancelled,true);
+});
+
+function branchAbortInput(f){
+ return {id:randomUUID(),parent:f.config.parent,category:f.config.category,order:1,reportDirectory:'neoforge-1_21_1/minimum/client-time-transport',library:{version:'0.5-dev34',sha256:'b'.repeat(64)},sourceRevision:'c'.repeat(40),dirtyInputDigests:[],provenance:sourceProvenance(),question:'Retain the actual review feedback attempt',nextAction:'Correct the report branch before another independent run',maximumOutputBytes:1048576,recoveryBytes:0};
+}
+function branchAbortRequest(f,input){
+ return {id:input.id,reason:'The controller wrote its original reports to the wrong sibling branch; native acceptance remains unqualified',reportDirectory:'neoforge-1_21_1/minimum/client-review-feedback',termination:{kind:'terminal',wrapperPid:f.deadPid,nativePids:[],writerReleased:true,fixtureRemoved:true,desktopReleased:true}};
+}
+function branchOutput(a,request){
+ const directory=join(a.reportRoot,request.reportDirectory);mkdirSync(directory,{recursive:true,mode:0o700});
+ const result=Buffer.from('{"status":"FAIL","boots":[{"run":{"exitCode":0}}],"fixtureRemoved":true}');
+ writeFileSync(join(directory,'result.json'),result);writeFileSync(join(directory,'first.log'),'Original wrong-branch diagnostic');return {directory,result};
+}
+
+test('terminal abort explicitly retains a sole sibling report branch without rewriting its allocation',async t=>{
+ const f=await fixture(t),input=branchAbortInput(f),a=await beginReformHousekeeping(f.root,input,f.adapterDomain),request=branchAbortRequest(f,input),raw=branchOutput(a,request),original=JSON.parse(readFileSync(a.journalPath));
+ const {reportDirectory,...defaultRequest}=request;
+ await assert.rejects(reform.abortReformHousekeeping(f.root,defaultRequest,f.adapterDomain),{code:'FORBIDDEN'});
+ assert.equal(JSON.parse(readFileSync(a.journalPath)).abortion,undefined);assert.equal(f.preparation.ledger.status().reservations.length,1);
+ const done=await reform.abortReformHousekeeping(f.root,request,f.adapterDomain);
+ assert.equal(done.cancelled,true);assert.equal(done.enrolled,false);assert.equal(f.preparation.ledger.status().reservations.length,0);assert.equal(f.preparation.producerFamily.saved,undefined);
+ const state=JSON.parse(readFileSync(a.journalPath));assert.deepEqual(state.input,original.input);assert.deepEqual(state.steps.allocation,original.steps.allocation);assert.deepEqual(state.abortion,request);
+ assert.deepEqual(readFileSync(join(raw.directory,'result.json')),raw.result);assert.equal(existsSync(a.reportDirectory),false);
+ const capsule=await retainedCapture(f.root,a.target,f.domain),summary=JSON.parse(readFileSync(join(f.root,'incidents',input.id,'captures/abort.json')));
+ assert.equal(summary.originalReportDirectory,input.reportDirectory);assert.equal(summary.reportDirectory,request.reportDirectory);
+ assert.equal(capsule.manifest.run.state,'cancelled');assert.ok(capsule.manifest.payloads.some(p=>p.path==='captures/native/'+request.reportDirectory+'/result.json'&&p.digest===bytesDigest(raw.result)));
+ assert.equal(capsule.manifest.payloads.some(p=>p.path.startsWith('captures/native/'+input.reportDirectory+'/')),false);
+ assert.equal((await reform.abortReformHousekeeping(f.root,request,f.adapterDomain)).replayed,true);
+ await assert.rejects(reform.abortReformHousekeeping(f.root,{...request,reportDirectory:'neoforge-1_21_1/minimum/different'},f.adapterDomain),{code:'IDENTITY_CONFLICT'});
+});
+
+test('sibling abort selection rejects invalid, foreign and not-started scope before publication',async t=>{
+ const f=await fixture(t),input=branchAbortInput(f),a=await beginReformHousekeeping(f.root,input,f.adapterDomain),request=branchAbortRequest(f,input),raw=branchOutput(a,request);
+ for(const reportDirectory of ['../escape/minimum','/absolute/minimum/client','neoforge-1_21_1/other/client-review-feedback','fabric-26_3/minimum/client-review-feedback']){
+  await assert.rejects(reform.abortReformHousekeeping(f.root,{...request,reportDirectory},f.adapterDomain),e=>['INVALID_ARGUMENT','FORBIDDEN'].includes(e.code));
+ }
+ await assert.rejects(reform.abortReformHousekeeping(f.root,{...request,termination:{kind:'not-started',writerReleased:true,fixtureRemoved:true,desktopReleased:true}},f.adapterDomain),{code:'INVALID_ARGUMENT'});
+ await assert.rejects(reform.abortReformHousekeeping(f.root,{...request,termination:{...request.termination,wrapperPid:process.pid}},f.adapterDomain),{code:'CAPABILITY_UNAVAILABLE'});
+ assert.equal(f.preparation.ledger.status().reservations.length,1);assert.equal(JSON.parse(readFileSync(a.journalPath)).abortion,undefined);assert.deepEqual(readFileSync(join(raw.directory,'result.json')),raw.result);
+});
+
+test('explicit sibling selection still holds every unselected branch and non-independent witness',async t=>{
+ const f=await fixture(t),input=branchAbortInput(f),a=await beginReformHousekeeping(f.root,input,f.adapterDomain),request=branchAbortRequest(f,input),raw=branchOutput(a,request);
+ mkdirSync(a.reportDirectory,{recursive:true,mode:0o700});writeFileSync(join(a.reportDirectory,'keep.log'),'Unselected original branch remains protected');
+ await assert.rejects(reform.abortReformHousekeeping(f.root,request,f.adapterDomain),{code:'FORBIDDEN'});
+ assert.equal(f.preparation.ledger.status().reservations.length,1);assert.deepEqual(readFileSync(join(raw.directory,'result.json')),raw.result);assert.equal(JSON.parse(readFileSync(a.journalPath)).abortion,undefined);
+ for(const kind of ['symlink','hardlink']){
+  const b=await beginReformHousekeeping(f.root,{...input,id:randomUUID(),order:kind==='symlink'?2:3},f.adapterDomain),r={...request,id:b.target.incidentId},directory=join(b.reportRoot,r.reportDirectory);mkdirSync(directory,{recursive:true,mode:0o700});
+  const external=join(f.root,'owned-external-'+kind);writeFileSync(external,'Keep original external data');
+  (kind==='symlink'?symlinkSync:linkSync)(external,join(directory,'first.log'));
+  await assert.rejects(reform.abortReformHousekeeping(f.root,r,f.adapterDomain));
+  assert.equal(JSON.parse(readFileSync(b.journalPath)).abortion,undefined);assert.equal(readFileSync(external,'utf8'),'Keep original external data');
+ }
+});
+
+test('sibling abort reconciles an unchanged unknown acknowledgment and refuses new unclassified output',async t=>{
+ const f=await fixture(t),input=branchAbortInput(f),a=await beginReformHousekeeping(f.root,input,f.adapterDomain),request=branchAbortRequest(f,input);branchOutput(a,request);
+ let interrupted=false;const domain=async(method,args)=>{
+  if(method==='housekeeping.release'&&!interrupted){interrupted=true;throw new DomainError('OUTCOME_UNKNOWN','Fixture loses transport before release dispatch','reconcile');}
+  return f.adapterDomain(method,args);
+ };
+ await assert.rejects(reform.abortReformHousekeeping(f.root,request,domain),{code:'OUTCOME_UNKNOWN'});
+ const state=JSON.parse(readFileSync(a.journalPath)),release=state.steps.abortRelease.input;assert.equal(f.preparation.ledger.status().reservations.length,1);
+ const done=await reform.abortReformHousekeeping(f.root,request,domain);assert.equal(done.cancelled,true);assert.deepEqual(JSON.parse(readFileSync(a.journalPath)).steps.abortRelease.input,release);assert.equal(f.preparation.ledger.status().reservations.length,0);
+ const b=await beginReformHousekeeping(f.root,{...input,id:randomUUID(),order:2},f.adapterDomain),r={...request,id:b.target.incidentId},raw=branchOutput(b,r);interrupted=false;
+ await assert.rejects(reform.abortReformHousekeeping(f.root,r,domain),{code:'OUTCOME_UNKNOWN'});writeFileSync(join(raw.directory,'new.log'),'Unclassified output arriving after snapshot must stay held');
+ const before=readFileSync(b.journalPath);await assert.rejects(reform.abortReformHousekeeping(f.root,r,domain),{code:'IDENTITY_CONFLICT'});
+ assert.deepEqual(readFileSync(b.journalPath),before);assert.equal(f.preparation.ledger.status().reservations.length,1);assert.equal(readFileSync(join(raw.directory,'new.log'),'utf8'),'Unclassified output arriving after snapshot must stay held');
 });

@@ -157,13 +157,29 @@ export async function sealReformHousekeeping(root,input,domain){
  state.finished={target,record:packaged.record,enrolled:enrolled.enrolled,major:state.sealed.major,replayed:false};save();return state.finished;
 }
 
+function abortReports(root,target,reportDirectory){
+ let directory=payloadPath(root,target,'captures/native');
+ for(const part of reportDirectory.split('/')){
+  const names=readdirSync(directory);if(!names.length)return [];
+  if(names.length!==1||names[0]!==part)fail('FORBIDDEN','Unclassified output outside the exact report branch; retain the allocation');
+  directory=join(directory,part);const stat=lstatSync(directory);
+  if(!stat.isDirectory()||stat.isSymbolicLink())fail('FORBIDDEN','Report branch is not an independent directory');
+ }
+ const names=readdirSync(directory).sort();if(names.length>63)fail('LIMIT_EXCEEDED','Abort retains at most63 original report files plus its settlement witness');
+ return names.map(name=>{
+  if(!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(name))fail('FORBIDDEN','Unclassified native report leaf; retain original output');
+  return 'captures/native/'+reportDirectory+'/'+name;
+ });
+}
 /** Settle an allocated attempt which never produced a sealable native result.
  * This retains all bytes and never enrolls the failed attempt for retirement. */
 export async function abortReformHousekeeping(root,input,domain){
- const end=input?.termination;
- if(!input||Object.keys(input).sort().join(',')!=='id,reason,termination'||!uuid.test(input.id)||typeof input.reason!=='string'||!input.reason.trim()||Buffer.byteLength(input.reason)>4096||!end||!['not-started','terminal'].includes(end.kind)||end.writerReleased!==true||end.fixtureRemoved!==true||end.desktopReleased!==true||Object.keys(end).sort().join(',')!==(end.kind==='terminal'?'desktopReleased,fixtureRemoved,kind,nativePids,wrapperPid,writerReleased':'desktopReleased,fixtureRemoved,kind,writerReleased'))fail('INVALID_ARGUMENT','Select the original allocation, truthful failure reason and explicit released writer/fixture/desktop termination');
+ const end=input?.termination,alternative=Object.hasOwn(input??{},'reportDirectory');
+ if(!input||Object.keys(input).sort().join(',')!==(alternative?'id,reason,reportDirectory,termination':'id,reason,termination')||!uuid.test(input.id)||typeof input.reason!=='string'||!input.reason.trim()||Buffer.byteLength(input.reason)>4096||!end||!['not-started','terminal'].includes(end.kind)||end.writerReleased!==true||end.fixtureRemoved!==true||end.desktopReleased!==true||Object.keys(end).sort().join(',')!==(end.kind==='terminal'?'desktopReleased,fixtureRemoved,kind,nativePids,wrapperPid,writerReleased':'desktopReleased,fixtureRemoved,kind,writerReleased')||alternative&&(end.kind!=='terminal'||typeof input.reportDirectory!=='string'||input.reportDirectory.length>767||!/^([a-z0-9][a-z0-9_-]*\/){2}[a-z0-9][a-z0-9_-]*$/.test(input.reportDirectory)))fail('INVALID_ARGUMENT','Select the original allocation, truthful failure reason and explicit released writer/fixture/desktop termination; an actual report branch requires terminal evidence');
  const retained=journal(root,input.id),state=retained.state;checkedState(state,input.id);
  if(state.abortion&&!same(state.abortion,input))fail('IDENTITY_CONFLICT','Retry the unchanged original abort request');
+ const reportDirectory=input.reportDirectory??state.input.reportDirectory;
+ if(reportDirectory.split('/').slice(0,2).join('/')!==state.input.reportDirectory.split('/').slice(0,2).join('/'))fail('FORBIDDEN','Select only the actual report branch within the original allocated target and scene');
  if(state.finished||state.sealed||['capture','package','terminal','release','enroll'].some(name=>state.steps[name]))fail('FORBIDDEN','Native sealing has begun publication; reconcile its original seal instead of aborting');
  const config=readPrivateJson(join(root,'runtime/housekeeping-producer.json'),32768);validateSurface('HousekeepingProducerConfiguration',config);
  const description=await domain('system.describe',{protocolVersion:'0.1'});
@@ -176,21 +192,19 @@ export async function abortReformHousekeeping(root,input,domain){
  if(state.completion&&(end.kind!=='terminal'||state.completion.wrapperPid!==end.wrapperPid||!same(state.completion.nativePids,end.nativePids)))fail('IDENTITY_CONFLICT','Abort termination must retain the actual processes from the refused seal');
  if(!state.steps.capacity?.result?.reservation||!state.steps.child?.result||!allocationState(state)?.result)fail('CAPABILITY_UNAVAILABLE','Reconcile the unchanged original begin before settling an incomplete allocation');
  const {save,step,native}=session(root,state,retained.path,domain),target={...state.input.parent,incidentId:input.id};
+ if(!state.abortSnapshot){const child=await domain('incident.get',{contextId:target.contextId,incidentId:input.id});if(!same(child.value,state.steps.child.input.incident))fail('REVISION_CONFLICT','Allocated child changed; retain its exact reservation and current meaning');}
+ const reportPaths=abortReports(root,target,reportDirectory);
+ if(alternative&&!reportPaths.length)fail('NOT_FOUND','The selected actual report branch has no original reports; retain the allocation');
+ if(end.kind==='not-started'&&reportPaths.length)fail('FORBIDDEN','Retain unexpected output; a not-started assertion requires no report files');
+ if(state.abortSnapshot&&!same(reportPaths,state.abortSnapshot.manifest.payloads.filter(p=>p.path.startsWith('captures/native/')).map(p=>p.path)))fail('IDENTITY_CONFLICT','Abort report membership changed; retain the exact settlement and every original output');
  if(!state.abortSnapshot){
-  const child=await domain('incident.get',{contextId:target.contextId,incidentId:input.id});if(!same(child.value,state.steps.child.input.incident))fail('REVISION_CONFLICT','Allocated child changed; retain its exact reservation and current meaning');
   const original=allocationState(state).input.manifest,payloads=structuredClone(original.payloads),artifacts=payloads.map(p=>({id:p.id,role:'source'}));let bytes=0;
   for(const p of payloads){const observed=observedFile(payloadPath(root,target,p.path),p.bytes);if(observed.bytes!==p.bytes||observed.digest!==p.digest)fail('IDENTITY_CONFLICT','Original producer source changed; retain the attempt');bytes+=p.bytes;}
-  // Enumerate only the allocated report branch; unknown sibling output or a
-  // non-regular leaf is a hold, never an excuse to release unrecorded evidence.
-  let directory=payloadPath(root,target,'captures/native'),complete=true;
-  for(const part of state.input.reportDirectory.split('/')){const names=readdirSync(directory);if(!names.length){complete=false;break;}if(names.length!==1||names[0]!==part)fail('FORBIDDEN','Unclassified output outside the exact report branch; retain the allocation');directory=join(directory,part);const stat=lstatSync(directory);if(!stat.isDirectory()||stat.isSymbolicLink())fail('FORBIDDEN','Report branch is not an independent directory');}
-  const names=complete?readdirSync(directory).sort():[];if(names.length>63)fail('LIMIT_EXCEEDED','Abort retains at most63 original report files plus its settlement witness');if(end.kind==='not-started'&&names.length)fail('FORBIDDEN','Retain unexpected output; a not-started assertion requires no report files');
-  for(const [i,name]of names.entries()){
-   if(!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(name))fail('FORBIDDEN','Unclassified native report leaf; retain original output');
-   const path='captures/native/'+state.input.reportDirectory+'/'+name,observed=observedFile(payloadPath(root,target,path),state.input.maximumOutputBytes-bytes),id='aborted-output-'+i;bytes+=observed.bytes;
+  for(const [i,path]of reportPaths.entries()){
+   const observed=observedFile(payloadPath(root,target,path),state.input.maximumOutputBytes-bytes),id='aborted-output-'+i;bytes+=observed.bytes;
    payloads.push({id,path,kind:'observation',...observed,pins:[],dependencies:[],requiredBy:['attempt-settlement'],availability:{kind:'present'}});artifacts.push({id,role:'witness'});
   }
-  const outcome='Attempt cancelled without native outcome qualification: '+input.reason,summary={status:'ABORTED',reason:input.reason,termination:end,library:state.input.library,sourceRevision:state.input.sourceRevision,limitations:['No successful or completed native boot is fabricated or inferred; original output retains its own observations.','All observed partial output and original source remain required witnesses; no failed output is enrolled for retirement.']},body=Buffer.from(canonical(summary)+'\n'),path='captures/abort.json',selected=payloadPath(root,target,path);
+  const outcome='Attempt cancelled without native outcome qualification: '+input.reason,summary={status:'ABORTED',reason:input.reason,termination:end,library:state.input.library,sourceRevision:state.input.sourceRevision,...(alternative?{originalReportDirectory:state.input.reportDirectory,reportDirectory}:{}),limitations:['No successful or completed native boot is fabricated or inferred; original output retains its own observations.','All observed partial output and original source remain required witnesses; no failed output is enrolled for retirement.']},body=Buffer.from(canonical(summary)+'\n'),path='captures/abort.json',selected=payloadPath(root,target,path);
   if(bytes+body.length>state.input.maximumOutputBytes)fail('LIMIT_EXCEEDED','Abort evidence exceeds original output forecast; retain exact reservation');
   state.abortion=structuredClone(input);save();
   if(existsSync(selected)){if(!readPrivateBytes(selected,16384).equals(body))fail('IDENTITY_CONFLICT','Original abort summary differs');}else publishPrivate(selected,body);
