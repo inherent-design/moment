@@ -312,3 +312,16 @@ test('exact restoration reserves staging independently of available free space b
  const f=await fixture(t);Object.assign(f.policy,{formatVersion:2,work:[],capacity:{minimumFreeBytes:0,maximumScratchBytes:0}});f.save();const plan=await planCaptureLifecycle(f.root,f.request,f.domain);assert.equal(plan.items.length,1);
  await assert.rejects(applyCaptureLifecycle(f.root,plan,f.domain),/staging.*scratch/);assert.deepEqual(readFileSync(join(f.dir,'retire.jar')),f.bytes);assert.deepEqual(readFileSync(join(f.dir,'survivor.jar')),f.bytes);
 });
+
+test('task-world release does not silently admit unqualified exact restoration staging',native,async t=>{
+ const f=await worldFixture(t);for(const row of f.policy.retention[0].payloads)row.guarantee='exact';f.save();let inspections=0;
+ const plan=await planCaptureLifecycle(f.root,{...f.request,selections:[{targetId:'world-0',sourceId:'survivor'}]},f.domain,async()=>{inspections++;throw Error('Exact world source must not be inspected');});
+ assert.equal(plan.items.length,0);assert.equal(inspections,0);assert.match(plan.deferred[0].reason,/meaning retirement only/);assert.ok(existsSync(f.world+'/level.dat'));
+});
+
+test('a policy-bound native watchdog preserves the owning admission callback and refuses unbounded values',native,async t=>{
+ const f=await fixture(t,'meaning');Object.assign(f.policy,{formatVersion:2,work:[],nativeTimeoutMillis:120000});f.save();const observed=[];
+ const backend=(operation,input,options)=>{assert.equal(options.timeoutMillis,120000);if(operation==='lifecycle-one')assert.equal(typeof options.authorize,'function');observed.push(operation);return nativeCapture(operation,input,options);};
+ const plan=await planCaptureLifecycle(f.root,f.request,f.domain,backend);await applyCaptureLifecycle(f.root,plan,f.domain,{backend});assert.ok(observed.includes('inspect'));assert.ok(observed.includes('lifecycle-one'));
+ f.policy.nativeTimeoutMillis=120001;f.save();await assert.rejects(planCaptureLifecycle(f.root,f.request,f.domain),{code:'INVALID_ARGUMENT'});
+});

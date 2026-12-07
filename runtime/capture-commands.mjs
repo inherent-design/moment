@@ -8,7 +8,7 @@ import {createManaged} from './managed.mjs';
 import {readJsonInput} from './input.mjs';
 import {readPrivateJson,publishPrivate} from './private-files.mjs';
 import {canonical,DomainError,fail} from './json.mjs';
-import {publishCapture} from './captures.mjs';
+import {publishCapture,captureRead} from './captures.mjs';
 import {planCaptureMaintenance,applyCaptureMaintenance} from './capture-maintenance.mjs';
 import {reviewCaptureRetention} from './capture-retention.mjs';
 import {planCaptureLifecycle,applyCaptureLifecycle,planCaptureRecovery} from './capture-lifecycle.mjs';
@@ -18,21 +18,35 @@ import {parseJson} from './wire.mjs';
 import {validateSurface} from './bindings.mjs';
 import {readCaptureAssessment} from './capture-assessment.mjs';
 
-const help='moment captures read --context ID --incident ID [--payloads JSON] [--membership JSON] [--include-lifecycle] [--include-history] [--historical JSON] [--maximum-bytes N] [--json]\nmoment captures assessments --context ID --incident ID [--json]\nmoment captures record --file PUBLICATION [--json]\nmoment captures review --file REVIEW [--json]\nmoment captures plan --file REQUEST [--out PLAN] [--json]\nmoment captures apply|reconcile --file PLAN [--json]\nworld-snapshot --file REQUEST --out INVENTORY reads one declared task world; it performs no payload effect. Compaction (version4) removes already-retired foreground declarations, never payload bytes. Review is read-only. Plan accepts exact sharing, classified retirement/materialization, or fresh recovery. Effects require explicit operator policy and current custody. Recovery uses reconcile with the original plan and fresh admission. No generic orphan prune.';
+const help='moment captures read --context ID --incident ID [--payloads JSON] [--membership JSON] [--include-lifecycle] [--include-history] [--historical JSON] [--maximum-bytes N] [--json]\nmoment captures assessments --context ID --incident ID [--json]\nmoment captures record --file PUBLICATION [--json]\nmoment captures review --file REVIEW [--json]\nmoment captures plan --file REQUEST [--out PLAN] [--json]\nmoment captures apply|reconcile --file PLAN [--json]\nworld-snapshot --file REQUEST --out INVENTORY reads one declared task world; it performs no payload effect. --host-catalog JSON selects an existing qualified host without starting or changing it; admission still requires actual capabilities. Compaction (version4) removes already-retired foreground declarations, never payload bytes. Review is read-only. Plan accepts exact sharing, classified retirement/materialization, or fresh recovery. Effects require explicit operator policy and current custody. Recovery uses reconcile with the original plan and fresh admission. No generic orphan prune.';
 export async function runCaptureCommand(args){
   try{
     if(!args.length||args[0]==='--help'){console.log(help);return true;}
-    const [operation,...rest]=args,{options,positionals}=argumentsFor(rest,['--file','--out','--context','--incident','--payloads','--membership','--historical','--maximum-bytes'],['--json','--include-lifecycle','--include-history']);
+    const [operation,...rest]=args,{options,positionals}=argumentsFor(rest,['--file','--out','--context','--incident','--payloads','--membership','--historical','--maximum-bytes','--host-catalog'],['--json','--include-lifecycle','--include-history']);
     const allowed={'world-snapshot':['--file','--out','--json'],assessments:['--context','--incident','--json'],read:['--context','--incident','--payloads','--membership','--historical','--maximum-bytes','--include-lifecycle','--include-history','--json'],record:['--file','--json'],review:['--file','--json'],plan:['--file','--out','--json'],apply:['--file','--json'],reconcile:['--file','--json']};
-    if(positionals.length||!allowed[operation]||Object.keys(options).some(k=>!allowed[operation].includes(k)))fail('INVALID_ARGUMENT',help);
+    if(positionals.length||!allowed[operation]||Object.keys(options).some(k=>k!=='--host-catalog'&&!allowed[operation].includes(k)))fail('INVALID_ARGUMENT',help);
     const home=inspectHome();if(!home.registry)fail('NOT_FOUND','Select the initialized existing Moment home');
+    const host=options['--host-catalog']?parseJson(options['--host-catalog']):undefined;
+    if(host)validateSurface('CatalogIdentity',host);
+    const selectedService=createService({root:home.root,...(host?{expectedCatalog:host}:{})}),service=host?{ensure:async()=>{
+      const state=await selectedService.inspect();
+      return state.state==='ready'&&canonical(state.catalog)===canonical(host)?{ok:true,value:state}:{ok:false,error:{code:'CAPABILITY_UNAVAILABLE',message:'Selected existing host catalog is unavailable or differs; no service was started or changed',retry:'reconcile',details:state}};
+    }}:selectedService;
     if(operation==='read'){
       if(!options['--context']||!options['--incident'])fail('INVALID_ARGUMENT','Select --context and --incident');
-      const result=await createManaged({root:home.root}).call('captures.read',{target:{systemId:home.registry.systemId,contextId:options['--context'],incidentId:options['--incident']},...(options['--payloads']?{payloadIds:parseJson(options['--payloads'])}:{}),...(options['--membership']?{membership:parseJson(options['--membership'])}:{}),...(options['--include-lifecycle']?{includeLifecycle:true}:{}),...(options['--include-history']?{includeHistory:true}:{}),...(options['--historical']?{historical:parseJson(options['--historical'])}:{}),...(options['--maximum-bytes']?{maximumBytes:Number(options['--maximum-bytes'])}:{})});
+      const input={target:{systemId:home.registry.systemId,contextId:options['--context'],incidentId:options['--incident']},...(options['--payloads']?{payloadIds:parseJson(options['--payloads'])}:{}),...(options['--membership']?{membership:parseJson(options['--membership'])}:{}),...(options['--include-lifecycle']?{includeLifecycle:true}:{}),...(options['--include-history']?{includeHistory:true}:{}),...(options['--historical']?{historical:parseJson(options['--historical'])}:{}),...(options['--maximum-bytes']?{maximumBytes:Number(options['--maximum-bytes'])}:{})};
+      let result;
+      if(host){
+        const ready=await service.ensure();if(!ready.ok)throw Object.assign(new DomainError(ready.error.code,ready.error.message,ready.error.retry),{details:ready.error.details});
+        const client=createClient(home.root),domain=async(method,args)=>{const reply=await client.call(method,args);if(!reply.ok)throw Object.assign(new DomainError(reply.error.code,reply.error.message,reply.error.retry),{details:reply.error.details});return reply.value;};
+        const description=await domain('system.describe',{protocolVersion:'0.1'});
+        if(!description.principalId||canonical(description.catalog)!==canonical(host))fail('UNSUPPORTED_VERSION','Selected existing host cannot supply authenticated catalog attribution');
+        result={ok:true,value:await captureRead(home.root,input,domain)};
+      }else result=await createManaged({root:home.root,service}).call('captures.read',input);
       console.log(JSON.stringify(result));if(!result.ok)process.exitCode=1;return true;
     }
     if(operation!=='assessments'&&!options['--file'])fail('INVALID_ARGUMENT','Select the exact reviewed JSON input through --file');
-    const ready=await createService({root:home.root}).ensure();if(!ready.ok)throw Object.assign(new DomainError(ready.error.code,ready.error.message,ready.error.retry),{details:ready.error.details});
+    const ready=await service.ensure();if(!ready.ok)throw Object.assign(new DomainError(ready.error.code,ready.error.message,ready.error.retry),{details:ready.error.details});
     const client=createClient(home.root),domain=async(method,input)=>{const r=await client.call(method,input);if(!r.ok)throw Object.assign(new DomainError(r.error.code,r.error.message,r.error.retry),{details:r.error.details});return r.value;};
     const description=await domain('system.describe',{protocolVersion:'0.1'}),owner=readPrivateJson(join(home.root,'runtime/owner.json'));
     if(description.principalId!==owner.principalId)fail('FORBIDDEN','Capture publication/maintenance requires the selected local operator; no owner fallback');

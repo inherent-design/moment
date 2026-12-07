@@ -247,6 +247,10 @@ def world_readers(root):
 
 def task_world_guard(request):
     for world in request.get('worlds', []):
+        if request.get('plan'):
+            require(all(not Path(row['target']).is_relative_to(Path(world['root'])) or
+                        request['plan']['operation'] == 'retire' and row['guarantee'] == 'meaning'
+                        for row in request['plan']['items']), 'Exact world staging is not admitted')
         raw = read_private(world['snapshotFile'], 2097152)
         require('sha256:' + hashlib.sha256(raw).hexdigest() == world['snapshotDigest'], 'World inventory binding changed')
         saved, root = decode(raw), Path(world['root'])

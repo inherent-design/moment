@@ -26,7 +26,7 @@ export async function snapshotCaptureWorld(root,input,domain){
    if(!found.items.some(item=>canonical(item.record.ref)===canonical(ref)))fail('FORBIDDEN','World creator, terminal or custody evidence is unavailable');
   }
  }
- const snapshot=await nativeCapture('inspect-world',{paths:[payloadPath(root,input.target,world.root,manifest)],roots:captureRoots(root,input.target,manifest),protectedPaths:files.custody.exclusions.map(path=>payloadPath(root,input.target,path,manifest))});
+ const snapshot=await nativeCapture('inspect-world',{paths:[payloadPath(root,input.target,world.root,manifest)],roots:captureRoots(root,input.target,manifest),protectedPaths:files.custody.exclusions.map(path=>payloadPath(root,input.target,path,manifest))},{timeoutMillis:files.policy.nativeTimeoutMillis??30000});
  const after=currentCaptureFiles(input.policyFile,input.custodyFile);
  if(after.policyDigest!==files.policyDigest||after.custodyDigest!==files.custodyDigest||(await retainedCapture(root,input.target,domain))?.head.digest!==input.manifestDigest)fail('REVISION_CONFLICT','World census custody changed during observation','refresh');
  return snapshot;

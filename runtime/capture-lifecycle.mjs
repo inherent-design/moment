@@ -119,6 +119,7 @@ export async function planCaptureLifecycle(root,request,domain,backend=nativeCap
   const targetPath=payloadPath(root,request.target,target.path,retained.manifest),decision=review?.items.find(item=>item.id===target.id);
   const reference=target.availability.kind==='referenced'?target.availability:undefined;
   const guarantee=request.operation==='materialize'?'exact':decision.guarantee;
+  if(world&&(request.operation!=='retire'||guarantee!=='meaning')){reject('Task-world admission supports explicit meaning retirement only; exact world staging is not qualified');continue;}
   if(request.operation==='retire'&&!['CaptureRetentionDeferRecovery','CaptureRetentionCandidateExact','CaptureRetentionCandidateMeaning'].includes(decision.decision)){reject(decision.decision);continue;}
   if(!['exact','meaning'].includes(guarantee)){reject('Reconstruction is not a qualified restoration protocol');continue;}
   if(request.operation==='materialize'&&!reference){reject('No admitted exact recovery reference');continue;}
@@ -137,7 +138,7 @@ export async function planCaptureLifecycle(root,request,domain,backend=nativeCap
     await recoveryEvidence(domain,request.target,target);
    }
    const worlds=captureWorlds(root,request.target,retained.manifest,entries,policy,[target.id]);
-   const observations=await backend('inspect',{paths,roots,protectedPaths,maximumBytes:policy.maximumBytes,...(worlds.length?{worlds}:{})}),before=request.operation==='materialize'?reference.before:observations[0],source_before=source?observations[request.operation==='materialize'?0:1]:undefined;
+   const observations=await backend('inspect',{paths,roots,protectedPaths,maximumBytes:policy.maximumBytes,...(worlds.length?{worlds}:{})},{timeoutMillis:policy.nativeTimeoutMillis??30000}),before=request.operation==='materialize'?reference.before:observations[0],source_before=source?observations[request.operation==='materialize'?0:1]:undefined;
    if(request.operation==='retire'&&source_before&&(source_before.dev!==before.dev||source_before.ino===before.ino))fail('IDENTITY_CONFLICT','An independent same-volume recovery source is required');
    if(core.captureObservedPair(source??target,target,source_before??before,before)!=='CapturePairReady')fail('IDENTITY_CONFLICT','Lifecycle bytes or qualified preservation metadata differ');
    items.push({target:targetPath,targetId:target.id,before,guarantee,...(source?{source:payloadPath(root,request.target,source.path,retained.manifest),sourceId:source.id,source_before}:{})});bytes+=target.bytes;
@@ -271,7 +272,7 @@ async function applyLifecycle(root,plan,domain,{backend=nativeCapture,reconcile=
   if(!state.effects){
    const effects=[];
    for(const [index,row]of plan.items.entries()){
-    const now=await check(index,{phase:'preflight'}),worlds=captureWorlds(root,plan.target,now.retained.manifest,now.frontier.payloads,now.policy,plan.items.map(row=>row.targetId)),result=await backend('lifecycle-one',{plan,planDigest:identity,index,journalPath,scopeLock:join(dir,'scope.lock'),controllerPid:process.pid,maximumBytes:now.policy.maximumBytes,reconcile,...(worlds.length?{worlds}:{}),...(recovery?{recoveryAdmission:recovery}:{})},{authorize:message=>check(index,message)});
+    const now=await check(index,{phase:'preflight'}),worlds=captureWorlds(root,plan.target,now.retained.manifest,now.frontier.payloads,now.policy,plan.items.map(row=>row.targetId)),result=await backend('lifecycle-one',{plan,planDigest:identity,index,journalPath,scopeLock:join(dir,'scope.lock'),controllerPid:process.pid,maximumBytes:now.policy.maximumBytes,reconcile,...(worlds.length?{worlds}:{}),...(recovery?{recoveryAdmission:recovery}:{})},{authorize:message=>check(index,message),timeoutMillis:now.policy.nativeTimeoutMillis??30000});
     effects.push({id:row.targetId,guarantee:row.guarantee,proof:result.proof,...(result.rawAbsenceObserved?{rawAbsenceObserved:true}:{}),...(result.after?{after:result.after}:{})});
    }
    const observed=nativeEffects(plan,identity,journalPath);if(!same(effects,observed))fail('IDENTITY_CONFLICT','Native response differs from its durable effect evidence');

@@ -116,6 +116,8 @@ export interface CaptureWorkPolicy {
   namespaces?:{target:CaptureTarget; manifestDigest:Digest; path:string; evidence:Evidence}[];
   /** Per-operation reserve, not a host quota or permission to reclaim held bytes. */
   capacity?:{minimumFreeBytes:number; maximumScratchBytes:number};
+  /** Finite owned-adapter watchdog, 30000–120000ms; not a retry grant. */
+  nativeTimeoutMillis?:number;
   /** Frozen metadata inventory is private and bound to the exact disposition. */
   worlds?:{target:CaptureTarget; manifestDigest:Digest; id:string; role:'current'|'fallback'|'recovery'|'released'|'unknown';
     lossAcknowledged:boolean; snapshot?:{file:string; digest:Digest}; evidence:Evidence}[];

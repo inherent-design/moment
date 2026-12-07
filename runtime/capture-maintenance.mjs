@@ -17,6 +17,7 @@ export function currentCaptureFiles(policyFile,custodyFile){
   if(!core.captureCustody(policy,custody,alive(custody.ownerPid)))fail('FORBIDDEN','Capture policy or coordinated live owner custody is unavailable');
   for(const [name,value,max] of [['maximumFiles',policy.maximumFiles,64],['maximumBytes',policy.maximumBytes,maximumOperationBytes]])if(!Number.isSafeInteger(value)||value<1||value>max)fail('INVALID_ARGUMENT','Invalid capture policy '+name);
   if(policy.formatVersion===2&&policy.capacity&&Object.values(policy.capacity).some(value=>!Number.isSafeInteger(value)||value<0))fail('INVALID_ARGUMENT','Capture free-space and scratch bounds must be nonnegative safe byte counts');
+  if(policy.formatVersion===2&&policy.nativeTimeoutMillis!==undefined&&(!Number.isSafeInteger(policy.nativeTimeoutMillis)||policy.nativeTimeoutMillis<30000||policy.nativeTimeoutMillis>120000))fail('INVALID_ARGUMENT','Capture native watchdog must be30000–120000ms');
   const policyDigest=bytesDigest(policyBytes),custodyDigest=bytesDigest(custodyBytes);
   if(custody.policyDigest!==policyDigest)fail('IDENTITY_CONFLICT','Capture custody names a different policy representation');
   return {policy,custody,policyDigest,custodyDigest,policyBytes,custodyBytes};
@@ -118,7 +119,7 @@ export async function planCaptureMaintenance(root,input,domain,backend=nativeCap
     if(candidate!=='CaptureCandidateReady'){reject(reasons[candidate]);continue;}
     const paths=[payloadPath(root,input.target,source.path),payloadPath(root,input.target,target.path)];
     try{
-      const [a,b]=await backend('inspect',{paths,roots,protectedPaths,maximumBytes:policy.maximumBytes});
+      const [a,b]=await backend('inspect',{paths,roots,protectedPaths,maximumBytes:policy.maximumBytes},{timeoutMillis:policy.nativeTimeoutMillis??30000});
       if(a.dev!==b.dev||a.ino===b.ino){reject('An independent same-volume survivor is required');continue;}
       const observed=core.captureObservedPair(source,target,a,b);
       if(observed==='CapturePairBytes')fail('IDENTITY_CONFLICT','Current bytes differ from the retained payload identity');
@@ -194,7 +195,7 @@ export async function applyCaptureMaintenance(root,plan,domain,{backend=nativeCa
   try{
     let completed=0;
     for(let index=0;index<plan.items.length;index++){
-      const policy=await check();await backend('apply-one',{plan,planDigest:identity,index,journalPath,scopeLock:join(dir,'scope.lock'),controllerPid:process.pid,maximumBytes:policy.maximumBytes,reconcile},{authorize:check});completed++;
+      const policy=await check();await backend('apply-one',{plan,planDigest:identity,index,journalPath,scopeLock:join(dir,'scope.lock'),controllerPid:process.pid,maximumBytes:policy.maximumBytes,reconcile},{authorize:check,timeoutMillis:policy.nativeTimeoutMillis??30000});completed++;
     }
     const receipt={formatVersion:1,planDigest:identity,target:plan.target,state:'complete',completedItems:completed,files:plan.items.length,logicalPathsRemoved:0,logicalBytesRemoved:0,observedFreeBytesBefore:before,observedFreeBytesAfter:free(),finishedAt:new Date().toISOString(),limitations:plan.limitations,journalPath};
     validateSurface('CaptureMaintenanceReceipt',receipt);publishPrivate(receiptPath,canonical(receipt)+'\n');return receipt;
