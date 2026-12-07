@@ -3289,6 +3289,17 @@ function $captures_protection(_kind_0, _pins_0) {
   return (_x_0 || _x_1);
 }
 
+function $captures_world_released(_declared_0, _evidence_0, _released_0, _loss_0, _capacity_0) {
+  return $Bool_and(_declared_0, $$Bool_and(_evidence_0, $$Bool_and(_released_0, $$Bool_and(_loss_0, _capacity_0))));
+}
+
+function $captures_lifecycle_protection(_kind_0, _pins_0, _path_0, _world_0) {
+  const _x_0 = $$captures_protected_kind(_kind_0);
+  const _x_1 = $$Bool_not($$accounting_equal(_pins_0, $$accounting_zero()));
+  const _x_2 = $$Bool_and((_x_0 || _path_0), $$Bool_not($$Bool_and($$String_eq(_kind_0, "world"), _world_0)));
+  return (_x_1 || _x_2);
+}
+
 function $captures_protected_path(_parts_0) {
   return $Bool_not($$List_is_empty($$collections_intersection(_parts_0, $$captures_protected_parts())));
 }
@@ -3421,6 +3432,14 @@ function $captures_inputs(_count_0, _unique_0, _states_0) {
 function $captures_active(_state_0, _current_0) {
   const _x_0 = $$String_eq(_state_0, "active");
   return (_current_0 || _x_0);
+}
+
+function $captures_work_active(_state_0, _current_0, _parent_terminal_0, _released_0, _retained_0) {
+  const _x_0 = $$Bool_not($$collections_contains({$: "Con", "head": "completed", "tail": {$: "Con", "head": "cancelled", "tail": {$: "Nil"}}}, _state_0));
+  const _x_1 = $$Bool_and($$Bool_not(_parent_terminal_0), $$Bool_not(_released_0));
+  const _x_2 = (_x_0 || _x_1);
+  const _x_3 = (_current_0 || _x_2);
+  return (_retained_0 || _x_3);
 }
 
 function $captures_active_fold($0, $1) {
@@ -3694,6 +3713,10 @@ function $captures_retention_dependencies(_decision_0, _required_0) {
   } else {
     return {$: "CaptureRetentionDeferLoss"};
   }
+}
+
+function $captures_compactable(_availability_0, _decision_0) {
+  return $Bool_and($$String_eq(_availability_0, "intentionally-retired"), $$String_eq(_decision_0, "CaptureRetentionCandidateMeaning"));
 }
 
 function $captures_retention_admission(_guarantee_0, _policy_0, _dependencies_0, _evidence_0, _coverage_0, _released_0, _aware_0, _recovery_0, _loss_0) {
@@ -5209,6 +5232,10 @@ function $capture_assessment(_enabled_0, _changed_0, _budget_0) {
   return $captures_assessment(_enabled_0, _changed_0, _budget_0);
 }
 
+function $capture_work_active(_state_0, _current_0, _parent_terminal_0, _released_0, _retained_0) {
+  return $captures_work_active(_state_0, _current_0, _parent_terminal_0, _released_0, _retained_0);
+}
+
 function $capture_candidate(_source_0, _target_0, _allowed_0, _used_0, _maximum_0) {
   return $captures_candidate(_source_0, _target_0, _allowed_0, _used_0, _maximum_0);
 }
@@ -5367,6 +5394,18 @@ function $capture_dependency_root(_required_0, _container_0, _selected_0, _decis
 
 function $capture_retention_dependencies(_decision_0, _required_0) {
   return $captures_retention_dependencies(_decision_0, _required_0);
+}
+
+function $capture_compactable(_availability_0, _decision_0) {
+  return $captures_compactable(_availability_0, _decision_0);
+}
+
+function $capture_world_released(_declared_0, _evidence_0, _released_0, _loss_0, _capacity_0) {
+  return $captures_world_released(_declared_0, _evidence_0, _released_0, _loss_0, _capacity_0);
+}
+
+function $capture_lifecycle_protection(_kind_0, _pins_0, _path_0, _world_0) {
+  return $captures_lifecycle_protection(_kind_0, _pins_0, _path_0, _world_0);
 }
 
 function $capture_authority_change(_method_0) {
@@ -6143,6 +6182,8 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "captures:protected_parts": run_lib(() => run_loop($captures_protected_parts()), 0),
   "captures:protected_kind": run_lib((a0) => run_loop($captures_protected_kind(str_in(a0))), 1),
   "captures:protection": run_lib((a0,a1) => run_loop($captures_protection(str_in(a0),a1)), 2),
+  "captures:world_released": run_lib((a0,a1,a2,a3,a4) => run_loop($captures_world_released(a0,a1,a2,a3,a4)), 5),
+  "captures:lifecycle_protection": run_lib((a0,a1,a2,a3) => run_loop($captures_lifecycle_protection(str_in(a0),a1,a2,a3)), 4),
   "captures:protected_path": run_lib((a0) => run_loop($captures_protected_path(a0)), 1),
   "captures:excluded": run_lib((a0,a1,a2) => run_loop($captures_excluded(a0,a1,a2)), 3),
   "captures:local_representation": run_lib((a0) => run_loop($captures_local_representation(str_in(a0))), 1),
@@ -6160,6 +6201,7 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "captures:id_compare": run_lib((a0,a1) => run_loop($captures_id_compare(str_in(a0),str_in(a1))), 2),
   "captures:inputs": run_lib((a0,a1,a2) => run_loop($captures_inputs(a0,a1,a2)), 3),
   "captures:active": run_lib((a0,a1) => run_loop($captures_active(str_in(a0),a1)), 2),
+  "captures:work_active": run_lib((a0,a1,a2,a3,a4) => run_loop($captures_work_active(str_in(a0),a1,a2,a3,a4)), 5),
   "captures:active_fold": run_lib((a0,a1) => run_loop($captures_active_fold(a0,a1)), 2),
   "captures:group_fold": run_lib((a0,a1,a2,a3) => run_loop($captures_group_fold(a0,a1,a2,a3)), 4),
   "captures:select_group": run_lib((a0) => run_loop($captures_select_group(a0)), 1),
@@ -6185,6 +6227,7 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "captures:required_root": run_lib((a0,a1,a2) => run_loop($captures_required_root(a0,str_in(a1),a2)), 3),
   "captures:dependency_root": run_lib((a0,a1,a2,a3) => run_loop($captures_dependency_root(a0,a1,a2,a3)), 4),
   "captures:retention_dependencies": run_lib((a0,a1) => run_loop($captures_retention_dependencies(a0,a1)), 2),
+  "captures:compactable": run_lib((a0,a1) => run_loop($captures_compactable(str_in(a0),str_in(a1))), 2),
   "captures:retention_admission": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8) => run_loop($captures_retention_admission(str_in(a0),a1,a2,a3,a4,a5,a6,a7,a8)), 9),
   "captures:retention": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10) => run_loop($captures_retention(str_in(a0),a1,a2,a3,a4,a5,a6,a7,a8,a9,a10)), 11),
   "storage:format": run_lib((a0,a1) => run_loop($storage_format(str_in(a0),a1)), 2),
@@ -6459,6 +6502,7 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "capture_observation": run_lib((a0,a1,a2) => str_out(run_loop($capture_observation(str_in(a0),a1,a2))), 3),
   "capture_excluded": run_lib((a0,a1,a2) => run_loop($capture_excluded(a0,a1,a2)), 3),
   "capture_assessment": run_lib((a0,a1,a2) => run_loop($capture_assessment(a0,a1,a2)), 3),
+  "capture_work_active": run_lib((a0,a1,a2,a3,a4) => run_loop($capture_work_active(str_in(a0),a1,a2,a3,a4)), 5),
   "capture_candidate": run_lib((a0,a1,a2,a3,a4) => run_loop($capture_candidate(a0,a1,a2,a3,a4)), 5),
   "capture_observed_pair": run_lib((a0,a1,a2,a3) => run_loop($capture_observed_pair(a0,a1,a2,a3)), 4),
   "capture_targets": run_lib((a0,a1,a2) => run_loop($capture_targets(a0,a1,a2)), 3),
@@ -6499,6 +6543,9 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "capture_required_root": run_lib((a0,a1,a2) => run_loop($capture_required_root(a0,str_in(a1),a2)), 3),
   "capture_dependency_root": run_lib((a0,a1,a2,a3) => run_loop($capture_dependency_root(a0,a1,a2,a3)), 4),
   "capture_retention_dependencies": run_lib((a0,a1) => run_loop($capture_retention_dependencies(a0,a1)), 2),
+  "capture_compactable": run_lib((a0,a1) => run_loop($capture_compactable(str_in(a0),str_in(a1))), 2),
+  "capture_world_released": run_lib((a0,a1,a2,a3,a4) => run_loop($capture_world_released(a0,a1,a2,a3,a4)), 5),
+  "capture_lifecycle_protection": run_lib((a0,a1,a2,a3) => run_loop($capture_lifecycle_protection(str_in(a0),a1,a2,a3)), 4),
   "capture_authority_change": run_lib((a0) => run_loop($capture_authority_change(str_in(a0))), 1),
   "capture_admission": run_lib((a0,a1,a2,a3,a4,a5,a6) => run_loop($capture_admission(a0,a1,a2,a3,a4,a5,a6)), 7),
   "storage_initialization": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8) => run_loop($storage_initialization_1(a0,a1,a2,str_in(a3),str_in(a4),str_in(a5),str_in(a6),str_in(a7),str_in(a8))), 9),

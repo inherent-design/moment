@@ -1256,6 +1256,9 @@ def capture_excluded(container: Bool, under: Bool, contains: Bool) -> Bool:
 def capture_assessment(enabled: Bool, changed: Bool, budget: Bool) -> Bool:
   Caps.assessment(enabled, changed, budget)
 
+def capture_work_active(state: String, current: Bool, parent_terminal: Bool, released: Bool, retained: Bool) -> Bool:
+  Caps.work_active(state, current, parent_terminal, released, retained)
+
 
 def capture_candidate(source: Caps.Payload, target: Caps.Payload, +allowed: +List<String>, used: Budget.Amount, maximum: Budget.Count) -> Caps.Candidate:
   Caps.candidate(source, target, allowed, used, maximum)
@@ -1409,6 +1412,15 @@ def capture_dependency_root(required: Bool, container: Bool, selected: Bool, dec
 
 def capture_retention_dependencies(decision: Caps.Retention, required: Bool) -> Caps.Retention:
   Caps.retention_dependencies(decision, required)
+
+def capture_compactable(availability: String, decision: String) -> Bool:
+  Caps.compactable(availability, decision)
+
+def capture_world_released(declared: Bool, evidence: Bool, released: Bool, loss: Bool, capacity: Bool) -> Bool:
+  Caps.world_released(declared, evidence, released, loss, capacity)
+
+def capture_lifecycle_protection(kind: String, pins: Budget.Count, path: Bool, world: Bool) -> Bool:
+  Caps.lifecycle_protection(kind, pins, path, world)
 
 def capture_authority_change(method: String) -> Bool:
   Caps.authority_change(method)

@@ -12,21 +12,23 @@ import {publishCapture} from './captures.mjs';
 import {planCaptureMaintenance,applyCaptureMaintenance} from './capture-maintenance.mjs';
 import {reviewCaptureRetention} from './capture-retention.mjs';
 import {planCaptureLifecycle,applyCaptureLifecycle,planCaptureRecovery} from './capture-lifecycle.mjs';
+import {planCaptureCompaction,applyCaptureCompaction} from './capture-compaction.mjs';
+import {snapshotCaptureWorld} from './capture-worlds.mjs';
 import {parseJson} from './wire.mjs';
 import {validateSurface} from './bindings.mjs';
 import {readCaptureAssessment} from './capture-assessment.mjs';
 
-const help='moment captures read --context ID --incident ID [--payloads JSON] [--membership JSON] [--include-lifecycle] [--maximum-bytes N] [--json]\nmoment captures assessments --context ID --incident ID [--json]\nmoment captures record --file PUBLICATION [--json]\nmoment captures review --file REVIEW [--json]\nmoment captures plan --file REQUEST [--out PLAN] [--json]\nmoment captures apply|reconcile --file PLAN [--json]\nReview is read-only. Plan accepts exact sharing, classified retirement/materialization, or fresh recovery. Effects require explicit operator policy and current custody. Recovery uses reconcile with the original plan and fresh admission. No generic orphan prune.';
+const help='moment captures read --context ID --incident ID [--payloads JSON] [--membership JSON] [--include-lifecycle] [--include-history] [--historical JSON] [--maximum-bytes N] [--json]\nmoment captures assessments --context ID --incident ID [--json]\nmoment captures record --file PUBLICATION [--json]\nmoment captures review --file REVIEW [--json]\nmoment captures plan --file REQUEST [--out PLAN] [--json]\nmoment captures apply|reconcile --file PLAN [--json]\nworld-snapshot --file REQUEST --out INVENTORY reads one declared task world; it performs no payload effect. Compaction (version4) removes already-retired foreground declarations, never payload bytes. Review is read-only. Plan accepts exact sharing, classified retirement/materialization, or fresh recovery. Effects require explicit operator policy and current custody. Recovery uses reconcile with the original plan and fresh admission. No generic orphan prune.';
 export async function runCaptureCommand(args){
   try{
     if(!args.length||args[0]==='--help'){console.log(help);return true;}
-    const [operation,...rest]=args,{options,positionals}=argumentsFor(rest,['--file','--out','--context','--incident','--payloads','--membership','--maximum-bytes'],['--json','--include-lifecycle']);
-    const allowed={assessments:['--context','--incident','--json'],read:['--context','--incident','--payloads','--membership','--maximum-bytes','--include-lifecycle','--json'],record:['--file','--json'],review:['--file','--json'],plan:['--file','--out','--json'],apply:['--file','--json'],reconcile:['--file','--json']};
+    const [operation,...rest]=args,{options,positionals}=argumentsFor(rest,['--file','--out','--context','--incident','--payloads','--membership','--historical','--maximum-bytes'],['--json','--include-lifecycle','--include-history']);
+    const allowed={'world-snapshot':['--file','--out','--json'],assessments:['--context','--incident','--json'],read:['--context','--incident','--payloads','--membership','--historical','--maximum-bytes','--include-lifecycle','--include-history','--json'],record:['--file','--json'],review:['--file','--json'],plan:['--file','--out','--json'],apply:['--file','--json'],reconcile:['--file','--json']};
     if(positionals.length||!allowed[operation]||Object.keys(options).some(k=>!allowed[operation].includes(k)))fail('INVALID_ARGUMENT',help);
     const home=inspectHome();if(!home.registry)fail('NOT_FOUND','Select the initialized existing Moment home');
     if(operation==='read'){
       if(!options['--context']||!options['--incident'])fail('INVALID_ARGUMENT','Select --context and --incident');
-      const result=await createManaged({root:home.root}).call('captures.read',{target:{systemId:home.registry.systemId,contextId:options['--context'],incidentId:options['--incident']},...(options['--payloads']?{payloadIds:parseJson(options['--payloads'])}:{}),...(options['--membership']?{membership:parseJson(options['--membership'])}:{}),...(options['--include-lifecycle']?{includeLifecycle:true}:{}),...(options['--maximum-bytes']?{maximumBytes:Number(options['--maximum-bytes'])}:{})});
+      const result=await createManaged({root:home.root}).call('captures.read',{target:{systemId:home.registry.systemId,contextId:options['--context'],incidentId:options['--incident']},...(options['--payloads']?{payloadIds:parseJson(options['--payloads'])}:{}),...(options['--membership']?{membership:parseJson(options['--membership'])}:{}),...(options['--include-lifecycle']?{includeLifecycle:true}:{}),...(options['--include-history']?{includeHistory:true}:{}),...(options['--historical']?{historical:parseJson(options['--historical'])}:{}),...(options['--maximum-bytes']?{maximumBytes:Number(options['--maximum-bytes'])}:{})});
       console.log(JSON.stringify(result));if(!result.ok)process.exitCode=1;return true;
     }
     if(operation!=='assessments'&&!options['--file'])fail('INVALID_ARGUMENT','Select the exact reviewed JSON input through --file');
@@ -41,15 +43,20 @@ export async function runCaptureCommand(args){
       const report=readCaptureAssessment(home.root,target);console.log(JSON.stringify({ok:true,value:{target,availability:report?'retained':'unavailable',...(report?{report}:{}),notice:'Latest retained observation; review current inputs before relying on it. No assessment or effect was triggered.'}}));return true;
     }
     const input=await readJsonInput(options['--file']),target=operation==='record'?input.manifest?.target:input.formatVersion===3?input.originalPlan?.target:input.target;
-    if(['plan','apply','reconcile'].includes(operation)&&![1,2,3].includes(input.formatVersion))fail('UNSUPPORTED_VERSION','Unsupported capture operation version; preserve the exact request and state');
+    if(['plan','apply','reconcile'].includes(operation)&&![1,2,3,4].includes(input.formatVersion))fail('UNSUPPORTED_VERSION','Unsupported capture operation version; preserve the exact request and state');
     if(target?.systemId!==home.registry.systemId)fail('IDENTITY_CONFLICT','Capture input belongs to another Moment system');
     let value;
     if(operation==='record')value=await publishCapture(home.root,input,domain);
+    else if(operation==='world-snapshot'){
+      value=await snapshotCaptureWorld(home.root,input,domain);
+      if(options['--out'])publishPrivate(resolve(options['--out']),canonical(value)+'\n');
+    }
     else if(operation==='review')value=await reviewCaptureRetention(home.root,input,domain);
     else if(operation==='plan'){
-      value=input.formatVersion===3?await planCaptureRecovery(home.root,input,domain):input.formatVersion===2?await planCaptureLifecycle(home.root,input,domain):await planCaptureMaintenance(home.root,input,domain);
+      value=input.formatVersion===4?await planCaptureCompaction(home.root,input,domain):input.formatVersion===3?await planCaptureRecovery(home.root,input,domain):input.formatVersion===2?await planCaptureLifecycle(home.root,input,domain):await planCaptureMaintenance(home.root,input,domain);
       if(options['--out']){const path=resolve(options['--out']);if(existsSync(path)){if(canonical(readPrivateJson(path,524288))!==canonical(value))fail('IDEMPOTENCY_CONFLICT','Output plan already names different observations');}else publishPrivate(path,canonical(value)+'\n');}
-    }else if(input.formatVersion===3){validateSurface('CaptureRecoveryPlan',input);if(operation!=='reconcile')fail('INVALID_ARGUMENT','Fresh recovery uses reconcile, not a new apply');value=await applyCaptureLifecycle(home.root,input.originalPlan,domain,{reconcile:true,recovery:input.recovery});}
+    }else if(input.formatVersion===4)value=await applyCaptureCompaction(home.root,input,domain);
+    else if(input.formatVersion===3){validateSurface('CaptureRecoveryPlan',input);if(operation!=='reconcile')fail('INVALID_ARGUMENT','Fresh recovery uses reconcile, not a new apply');value=await applyCaptureLifecycle(home.root,input.originalPlan,domain,{reconcile:true,recovery:input.recovery});}
     else value=input.formatVersion===2?await applyCaptureLifecycle(home.root,input,domain,{reconcile:operation==='reconcile'}):await applyCaptureMaintenance(home.root,input,domain,{reconcile:operation==='reconcile'});
     console.log(JSON.stringify({ok:true,value}));return true;
   }catch(error){console.log(JSON.stringify({ok:false,error:{code:error.code??'INVALID_ARGUMENT',message:error.message,retry:error.retry??'never',details:error.details??null}}));process.exitCode=1;return true;}

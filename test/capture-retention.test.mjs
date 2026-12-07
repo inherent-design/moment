@@ -8,7 +8,7 @@ import {publishCapture} from '../runtime/captures.mjs';
 import {reviewCaptureRetention} from '../runtime/capture-retention.mjs';
 import {canonical,bytesDigest,digest,DomainError} from '../runtime/json.mjs';
 
-async function fixture(t,change=()=>{}){
+async function fixture(t,change=()=>{},closeParent=true){
   const f=setup(t),created=f.write('incident.create',{id:randomUUID(),incident});assert.equal(created.ok,true);
   const target={systemId:f.systemId,contextId:f.contextId,incidentId:created.value.ref.id},dir=join(f.directory,'incidents',target.incidentId,'captures');mkdirSync(dir,{recursive:true,mode:0o700});
   const domain=async(method,input)=>{const result=f.call(method,input);if(!result.ok)throw new DomainError(result.error.code,result.error.message,result.error.retry);return result.value;};
@@ -17,7 +17,7 @@ async function fixture(t,change=()=>{}){
   change(manifest);for(const p of manifest.payloads)writeFileSync(join(dir,p.path.slice(9)),'fixture');
   const publication=await publishCapture(f.directory,{contextId:f.contextId,expectedRevision:f.store.read(f.contextId).context.revision,idempotencyKey:randomUUID(),manifest},domain);
   const evidence={sources:[publication.record],method:'Operator-reviewed historical fixture basis',artifactDigests:[publication.digest]};
-  const closed=f.write('incident.update',{incidentId:target.incidentId,incident:{...incident,status:'completed'},evidence});assert.equal(closed.ok,true,JSON.stringify(closed));
+  if(closeParent){const closed=f.write('incident.update',{incidentId:target.incidentId,incident:{...incident,status:'completed'},evidence});assert.equal(closed.ok,true,JSON.stringify(closed));}
   const policyFile=join(f.directory,'policy.json'),custodyFile=join(f.directory,'custody.json'),policy={formatVersion:1,id:randomUUID(),revision:1,enabled:true,scope:[target],kinds:['archive'],maximumFiles:8,maximumBytes:65536,authority:evidence,retention:[{target,manifestDigest:digest(manifest),payloads:[{id:'retire',guarantee:'meaning',lossAcknowledged:true,limitations:['Retain the historical outcome; exact original staging replay is intentionally lost.'],evidence}],claims:[]}]};
   const custody={formatVersion:1,id:randomUUID(),revision:1,policyDigest:'',scope:[target],ownerPid:process.pid,participants:['Owned fixture operator'],confirmed:true,unknownWriters:[],exclusions:[],evidence,consumers:{complete:true,readers:[]}};
   const save=()=>{writeFileSync(policyFile,canonical(policy)+'\n',{mode:0o600});custody.policyDigest=bytesDigest(readFileSync(policyFile));writeFileSync(custodyFile,canonical(custody)+'\n',{mode:0o600});};save();
@@ -33,6 +33,30 @@ test('retention review connects operator preservation, actual support retrieval 
   assert.ok(packet.basis.some(item=>item.ref.id===f.publication.record.id));assert.deepEqual(packet.omittedPayloadIds,[]);
   assert.equal(f.store.read(f.contextId).context.revision,revision);assert.equal(statSync(join(f.dir,'retire.jar'),{bigint:true}).ino,before.ino);assert.equal(readFileSync(join(f.dir,'retire.jar'),'utf8'),'fixture');
   assert.deepEqual(await f.review(),packet);
+});
+
+test('a released terminal child can consolidate under an open parent without changing legacy policy or active work',async t=>{
+  const f=await fixture(t,()=>{},false);
+  assert.equal((await f.review()).items[1].decision,'CaptureRetentionKeepActive');
+  f.policy.formatVersion=2;
+  f.policy.work=[{target:f.target,manifestDigest:f.publication.digest,runId:f.manifest.run.id,role:'released',reason:'Superseded terminal fixture; retain the outcome, withdraw raw replay.',releaseWhen:'No selected current, fallback, recovery or raw reader uses this run.',evidence:f.evidence}];f.save();
+  assert.equal((await f.review()).items[1].decision,'CaptureRetentionCandidateMeaning');
+  const parent=await f.domain('incident.get',{contextId:f.contextId,incidentId:f.target.incidentId});assert.equal(parent.value.status,'open');
+  f.policy.work[0].role='fallback';f.save();assert.equal((await f.review()).items[1].decision,'CaptureRetentionKeepActive');
+  f.policy.work[0].role='released';f.policy.work[0].runId='another-run';f.save();await assert.rejects(f.review(),{code:'REVISION_CONFLICT'});
+  f.policy.work[0].runId=f.manifest.run.id;f.policy.work[0].evidence={...f.evidence,sources:[{...f.publication.record,id:randomUUID()}]};f.save();
+  assert.equal((await f.review()).items[1].decision,'CaptureRetentionKeepActive');
+});
+
+test('work releases do not surrender a current run, run pin, original claim, or protected payload',async t=>{
+  for(const change of [manifest=>{manifest.run.current=true;},manifest=>{manifest.run.state='active';},manifest=>{manifest.run.pins=['Selected baseline'];}]){
+    const f=await fixture(t,change,false);f.policy.formatVersion=2;
+    f.policy.work=[{target:f.target,manifestDigest:f.publication.digest,runId:f.manifest.run.id,role:'released',reason:'Proposed old fixture',releaseWhen:'Terminal and no selected consumer',evidence:f.evidence}];f.save();
+    assert.equal((await f.review()).items[1].decision,'CaptureRetentionKeepActive');
+  }
+  const f=await fixture(t,manifest=>{manifest.payloads[1].pins=['Original required'];},false);f.policy.formatVersion=2;
+  f.policy.work=[{target:f.target,manifestDigest:f.publication.digest,runId:f.manifest.run.id,role:'released',reason:'Terminal fixture',releaseWhen:'No selected consumer',evidence:f.evidence}];f.save();
+  assert.equal((await f.review()).items[1].decision,'CaptureRetentionKeepProtected');
 });
 
 test('original failure support and transitive protected dependencies cannot be made disposable by a payload rule',async t=>{

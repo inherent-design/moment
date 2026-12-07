@@ -4,21 +4,21 @@ import {join,resolve,dirname,relative} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {canonical,digest,fail} from './json.mjs';
 import {readPrivateJson,publishPrivate,replacePrivate} from './private-files.mjs';
-import {catalog,validateSurface} from './bindings.mjs';
+import {catalog,validateSurface,validateBoundary} from './bindings.mjs';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const hash=/^sha256:[0-9a-f]{64}$/;
 const maximumManifestBytes=262144;
 const maximumPublicationBytes=524288,maximumJournalBytes=2097152;
-const manifestSurface=manifest=>manifest?.formatVersion===2?'CaptureTreeManifest':'CaptureManifest';
-export const captureSchema=manifest=>({name:'local.capture-manifest',version:manifest?.formatVersion===2?'2':'1',digest:digest(catalog.surfaceSchemas[manifestSurface(manifest)])});
+const manifestSurface=manifest=>manifest?.formatVersion===3?'CaptureNamespacedManifest':manifest?.formatVersion===2?'CaptureTreeManifest':'CaptureManifest';
+export const captureSchema=manifest=>({name:'local.capture-manifest',version:String(manifest?.formatVersion??1),digest:digest(catalog.surfaceSchemas[manifestSurface(manifest)])});
 export const captureMembershipSchema=()=>({name:'local.capture-membership',version:'1',digest:digest(catalog.surfaceSchemas.CaptureMembershipPage)});
 export const captureTreeDigest=tree=>digest({formatVersion:1,id:tree.id,path:tree.path,bytes:tree.bytes,membership:tree.membership});
 const optionalStat=p=>{try{return lstatSync(p);}catch(e){if(e.code==='ENOENT')return;throw e;}};
 const within=(path,root)=>path.startsWith(root+'/');
-function referenceDeclaration(payload){
+function referenceDeclaration(payload,manifest){
   const value=payload.availability;if(value.kind!=='referenced')return;
-  if(value.sourceId===payload.id||!value.sourceId||value.path===payload.path||!value.path.startsWith('captures/')||value.path.includes('\\')||value.path.includes(String.fromCharCode(0))||value.path.split('/').some(part=>!part||part==='.'||part==='..')||core.captureProtectedPath(value.path)||value.before.size!==payload.bytes||'sha256:'+value.before.sha256!==payload.digest||!hash.test(value.operationDigest))fail('IDENTITY_CONFLICT','Capture recovery reference differs from its retained payload identity');
+  if(value.sourceId===payload.id||!value.sourceId||value.path===payload.path||!logicalPayloadPath(manifest,value.path)||core.captureProtectedPath(value.path)||value.before.size!==payload.bytes||'sha256:'+value.before.sha256!==payload.digest||!hash.test(value.operationDigest))fail('IDENTITY_CONFLICT','Capture recovery reference differs from its retained payload identity');
 }
 
 function publicationRecords(input){
@@ -96,13 +96,49 @@ function incidentRoot(root,target,{create=false}={}){
 export function captureDirectory(root,target,{create=false}={}){
   captureTarget(target);return capturePath(root,'incidents/'+target.incidentId+'/captures/retention',{create});
 }
-export function payloadPath(root,target,name){
-  if(!name.startsWith('captures/')||name==='captures/retention'||name.startsWith('captures/retention/'))fail('INVALID_ARGUMENT','Payloads stay in the incident captures namespace outside retention metadata');
-  captureTarget(target);return capturePath(root,'incidents/'+target.incidentId+'/'+name);
+function namespacePath(manifest){
+  const path=manifest?.formatVersion===3?manifest.namespace.path:'captures';
+  if(path!=='captures'&&(!path.startsWith('coordination/')||path.length>1024||path.split('/').length>12||path.includes('\\')||path.includes(String.fromCharCode(0))||path.split('/').some(part=>!part||part==='.'||part==='..')||core.captureProtectedPath(path)))fail('INVALID_ARGUMENT','Capture namespace must name one bounded coordination cohort or incident captures');
+  return path;
+}
+function logicalPayloadPath(manifest,name){
+  return typeof name==='string'&&name.startsWith(namespacePath(manifest)+'/')&&name!=='captures/retention'&&!name.startsWith('captures/retention/')&&!name.includes('\\')&&!name.includes(String.fromCharCode(0))&&!name.split('/').some(part=>!part||part==='.'||part==='..');
+}
+export function captureRoots(root,target,manifest){
+  captureTarget(target);const path=namespacePath(manifest);
+  return [capturePath(root,path==='captures'?'incidents/'+target.incidentId+'/captures':path)];
+}
+/** Private operator admission is separate from the public path declaration. */
+export function captureNamespaceRule(policy,manifest,manifestDigest){
+  if(manifest.formatVersion!==3)return;
+  const rules=policy.formatVersion===2?policy.namespaces??[]:[];
+  if(rules.length>64)fail('LIMIT_EXCEEDED','Capture policy exceeds64 namespace scopes');
+  if(new Set(rules.map(rule=>canonical(rule.target))).size!==rules.length)fail('INVALID_ARGUMENT','Duplicate capture namespace scope');
+  const rule=rules.find(rule=>canonical(rule.target)===canonical(manifest.target));
+  if(rule&&(rule.manifestDigest!==manifestDigest||rule.path!==namespacePath(manifest)))fail('REVISION_CONFLICT','Capture namespace admission names another disposition or root','refresh');
+  return rule;
+}
+export function payloadPath(root,target,name,manifest){
+  if(!logicalPayloadPath(manifest,name))fail('INVALID_ARGUMENT','Payload is outside its declared capture namespace');
+  captureTarget(target);return capturePath(root,name.startsWith('captures/')?'incidents/'+target.incidentId+'/'+name:name);
 }
 export function validateCaptureManifest(manifest){
-  if(![1,2].includes(manifest?.formatVersion))fail('UNSUPPORTED_VERSION','Unsupported capture manifest version; preserve its exact state');
+  if(![1,2,3].includes(manifest?.formatVersion))fail('UNSUPPORTED_VERSION','Unsupported capture manifest version; preserve its exact state');
   validateSurface(manifestSurface(manifest),manifest);captureTarget(manifest.target);
+  if(manifest.formatVersion===3){
+    namespacePath(manifest);
+    const worlds=manifest.taskWorlds??[];
+    if(worlds.length>16||new Set(worlds.map(world=>world.id)).size!==worlds.length)fail('LIMIT_EXCEEDED','Select at most16 distinct task worlds');
+    for(const world of worlds){
+      string(world.id,'task-world ID',128);string(world.root,'task-world root',1024);
+      if(!logicalPayloadPath(manifest,world.root)||worlds.some(other=>other!==world&&(other.root===world.root||other.root.startsWith(world.root+'/')))||!world.creator.sources.length||!world.terminal.sources.length||!world.limitations.some(value=>value.trim()))fail('INVALID_ARGUMENT','Task worlds need confined disjoint roots, creator and terminal evidence, and explicit limitations');
+    }
+    if(manifest.history){
+      const h=manifest.history;
+      if(!hash.test(h.digest)||!uuid.test(h.record.id)||h.record.systemId!==manifest.target.systemId||h.record.contextId!==manifest.target.contextId||!Number.isSafeInteger(h.generation)||h.generation<1||h.generation>=manifest.generation||!h.limitations.length||h.limitations.length>16)fail('IDENTITY_CONFLICT','Capture history must name an older same-scope disposition with explicit limitations');
+      for(const limitation of h.limitations)string(limitation,'history limitation',2048);
+    }
+  }
   if(!uuid.test(manifest.id)||Buffer.byteLength(canonical(manifest))>maximumManifestBytes)fail('LIMIT_EXCEEDED','Invalid or oversized capture manifest');
   integer(manifest.generation,'generation',1);integer(manifest.run.order,'run order');
   if(!core.captureManifestHeader(manifest)||manifest.previousDigest!==undefined&&!hash.test(manifest.previousDigest))fail('INVALID_ARGUMENT','Capture generation and previous digest disagree');
@@ -114,13 +150,13 @@ export function validateCaptureManifest(manifest){
     string(p.id,'payload ID',128);string(p.path,'payload path');integer(p.bytes,'payload bytes');
     if(ids.has(p.id)||paths.has(p.path)||!hash.test(p.digest))fail('INVALID_ARGUMENT','Duplicate or invalid capture payload identity');
     ids.add(p.id);paths.add(p.path);
-    if(!p.path.startsWith('captures/')||p.path==='captures/retention'||p.path.startsWith('captures/retention/')||p.path.includes('\\')||p.path.includes(String.fromCharCode(0))||p.path.split('/').some(x=>!x||x==='.'||x==='..'))fail('INVALID_ARGUMENT','Unsafe capture payload path');
+    if(!logicalPayloadPath(manifest,p.path))fail('INVALID_ARGUMENT','Unsafe capture payload path');
     if(p.kind==='tree'){
       integer(p.membership.files,'membership count');
       if(p.membership.pages.length>16||p.membership.files>1024||p.membership.files<p.membership.pages.length||p.membership.files>p.membership.pages.length*64)fail('LIMIT_EXCEEDED','Capture tree exceeds 16 pages of 64 members or declares inconsistent coverage');
       for(const [index,page] of p.membership.pages.entries())if(page.index!==index||!hash.test(page.digest)||page.record.systemId!==manifest.target.systemId||page.record.contextId!==manifest.target.contextId)fail('IDENTITY_CONFLICT','Capture membership page order or scope differs');
       if(p.digest!==captureTreeDigest(p))fail('IDENTITY_CONFLICT','Capture tree digest differs from its exact membership declaration');
-    }else {if(!core.captureDeclaration(p))fail('INVALID_ARGUMENT','Capture representation needs distinct recovery and attributable evidence');referenceDeclaration(p);}
+    }else {if(!core.captureDeclaration(p))fail('INVALID_ARGUMENT','Capture representation needs distinct recovery and attributable evidence');referenceDeclaration(p,manifest);}
   }
   for(const p of manifest.payloads){
     if(!core.textSubset(p.dependencies,[...ids])||!core.textSubset(p.requiredBy,[...claims]))fail('INVALID_ARGUMENT','Capture dependency/claim identity is unavailable');
@@ -128,8 +164,8 @@ export function validateCaptureManifest(manifest){
   for(const claim of manifest.claims){string(claim.id,'claim ID',128);if(!core.textSubset(claim.payloadIds,[...ids]))fail('INVALID_ARGUMENT','Claim references an unknown payload');}
   // A claim may preserve a historical observation with an explicit limitation,
   // but retirement must never masquerade as directly accessible evidence.
-  for(const p of manifest.payloads)if(!core.captureProtectedAvailability(p.kind,p.availability.kind))fail('FORBIDDEN','Protected capture payloads cannot be minimized by this protocol');
-  if(manifest.formatVersion===2){
+  for(const p of manifest.payloads)if(!core.captureProtectedAvailability(p.kind,p.availability.kind)&&!(p.kind==='world'&&manifest.formatVersion===3&&manifest.taskWorlds?.some(world=>p.path.startsWith(world.root+'/'))&&p.availability.kind==='intentionally-retired'))fail('FORBIDDEN','Protected capture payloads cannot be minimized by this protocol');
+  if(manifest.formatVersion>=2){
     if(core.captureSum(manifest.payloads.map(p=>p.kind==='tree'?p.membership.files:1))>4096)fail('LIMIT_EXCEEDED','Capture disposition exceeds 4096 total member files');
     for(const p of manifest.payloads)if(manifest.payloads.some(other=>other!==p&&(within(p.path,other.path)||within(other.path,p.path))))fail('IDENTITY_CONFLICT','Capture root payload paths overlap');
   }
@@ -146,8 +182,8 @@ function validateMembershipPage(page,manifest,tree,descriptor){
   for(const p of page.members){
     string(p.id,'member ID',128);string(p.path,'member path');integer(p.bytes,'member bytes');
     if(ids.has(p.id)||paths.has(p.path)||!hash.test(p.digest)||!within(p.path,tree.path)||p.path.includes('\\')||p.path.includes(String.fromCharCode(0))||p.path.split('/').some(part=>!part||part==='.'||part==='..'))fail('IDENTITY_CONFLICT','Capture member identity/path is invalid or outside its tree');
-    if(!core.captureDeclaration(p)||!core.captureProtectedAvailability(p.kind,p.availability.kind)||!core.textSubset(p.requiredBy,claims))fail('FORBIDDEN','Capture member declaration loses protected or unknown support');
-    referenceDeclaration(p);
+    if(!core.captureDeclaration(p)||!core.captureProtectedAvailability(p.kind,p.availability.kind)&&!(p.kind==='world'&&manifest.formatVersion===3&&manifest.taskWorlds?.some(world=>p.path.startsWith(world.root+'/'))&&p.availability.kind==='intentionally-retired')||!core.textSubset(p.requiredBy,claims))fail('FORBIDDEN','Capture member declaration loses protected or unknown support');
+    referenceDeclaration(p,manifest);
     ids.add(p.id);paths.add(p.path);
   }
   return page;
@@ -219,6 +255,15 @@ async function graphRecord(domain,contextId,id){
   const q=await domain('graph.query',{contextId,selector:{ids:[id],assertionStatus:'asserted'},limit:1});
   const item=q.items.find(x=>x.record.ref.id===id);if(!item)fail('NOT_FOUND','Capture manifest is not currently accessible');return item;
 }
+async function historicalCapture(target,selection,domain){
+  if(!selection?.record||Object.keys(selection.record).sort().join(',')!=='contextId,id,systemId'||!uuid.test(selection.record.id)||!hash.test(selection.digest))fail('INVALID_ARGUMENT','Select an exact historical capture record and digest');
+  if(selection.record.systemId!==target.systemId||selection.record.contextId!==target.contextId)fail('FORBIDDEN','Historical capture selection is outside its current target authority');
+  const item=await graphRecord(domain,target.contextId,selection.record.id),record=item.record.value;
+  if(record.kind!=='atom'||canonical(record.schema)!==canonical(captureSchema(record.value)))fail('UNSUPPORTED_VERSION','Historical capture schema is not supported');
+  const manifest=validateCaptureManifest(record.value);
+  if(digest(manifest)!==selection.digest||canonical(manifest.target)!==canonical(target))fail('IDENTITY_CONFLICT','Historical capture identity differs');
+  return {manifest,head:{digest:selection.digest,record:selection.record,generation:manifest.generation}};
+}
 export async function retainedCapture(root,target,domain){
   const head=readCaptureHead(root,target);if(!head)return;
   const item=await graphRecord(domain,target.contextId,head.record.id),record=item.record.value;
@@ -249,14 +294,22 @@ function lifecycleRead(root,target){
 }
 const sameTarget=(a,b)=>canonical(a)===canonical(b);
 export async function captureRead(root,input,domain){
+  validateBoundary('captures.read','input',input);
   const {target}=input;captureTarget(target);integer(input.maximumBytes??16384,'read budget',1024);if((input.maximumBytes??16384)>65536)fail('LIMIT_EXCEEDED','Capture read budget exceeds65536bytes');await domain('incident.get',{contextId:target.contextId,incidentId:target.incidentId});
-  const selected=await retainedCapture(root,target,domain),packet={target,availability:selected?'registered':'unregistered',payloads:[],omittedPayloadIds:[],omittedFields:[]};
+  const current=await retainedCapture(root,target,domain);let selected=current;
+  const packet={target,availability:current?'registered':'unregistered',payloads:[],omittedPayloadIds:[],omittedFields:[]};
+  if(input.historical){
+    if(!current)fail('NOT_FOUND','Historical capture selection requires a current registered target');
+    if(input.includeLifecycle)fail('INVALID_ARGUMENT','Historical declarations and current lifecycle observations require separate reads');
+    selected=await historicalCapture(target,input.historical,domain);packet.historical={currentManifestDigest:current.head.digest};
+  }
   if(input.includeLifecycle)packet.lifecycle=lifecycleRead(root,target);
   if(packet.lifecycle===undefined)delete packet.lifecycle;
   if(!selected)return packet;
   const {head,manifest}=selected,budget=input.maximumBytes??16384;
   Object.assign(packet,{generation:head.generation,manifestDigest:head.digest,record:head.record});
-  const ids=input.payloadIds??(input.membership?[input.membership.payloadId]:manifest.payloads.map(x=>x.id)),payloads=ids.map(id=>{const p=manifest.payloads.find(x=>x.id===id);if(!p)fail('NOT_FOUND','Selected capture payload ID is unavailable');return p;});
+  if(input.includeHistory&&manifest.history)packet.history=manifest.history;
+  const ids=input.payloadIds??(input.membership?[input.membership.payloadId]:manifest.payloads.map(x=>x.id)),payloads=ids.flatMap(id=>{const p=manifest.payloads.find(x=>x.id===id);if(!p&&!packet.history)fail('NOT_FOUND','Selected capture payload ID is unavailable');return p?[p]:[];});
   let members=[];
   if(input.membership){
     const tree=manifest.payloads.find(p=>p.id===input.membership.payloadId);integer(input.membership.page,'member page');
@@ -271,26 +324,34 @@ export async function captureRead(root,input,domain){
   packet.manifest=manifest;packet.omittedFields=[];
   if(!fits()){delete packet.manifest;packet.omittedFields=['/manifest'];}
   for(const p of payloads){
-    const actual=optionalStat(payloadPath(root,target,p.path));
+    const actual=input.historical?undefined:optionalStat(payloadPath(root,target,p.path,manifest));
     if(actual&&(p.kind==='tree'?!actual.isDirectory():!actual.isFile()))fail('IDENTITY_CONFLICT','Capture payload filesystem kind differs from its declaration');
-    const archive=['packed','referenced'].includes(p.availability.kind)&&!actual?optionalStat(payloadPath(root,target,p.availability.path)):undefined,observation=p.kind==='tree'?'membership-required':core.captureObservation(p.availability.kind,!!actual,!!archive?.isFile());
+    const archive=!input.historical&&['packed','referenced'].includes(p.availability.kind)&&!actual?optionalStat(payloadPath(root,target,p.availability.path,manifest)):undefined,observation=input.historical?'historical-declaration':p.kind==='tree'?'membership-required':core.captureObservation(p.availability.kind,!!actual,!!archive?.isFile());
     const prior=packet.omittedPayloadIds;packet.omittedPayloadIds=prior.filter(x=>x!==p.id);packet.payloads.push({id:p.id,path:p.path,declared:p.availability,observation});
     if(!fits()){packet.payloads.pop();packet.omittedPayloadIds=prior;}
   }
   for(const member of members){
-    const actual=optionalStat(payloadPath(root,target,member.path));if(actual&&!actual.isFile())fail('IDENTITY_CONFLICT','Capture member is not a regular file');
-    const archive=['packed','referenced'].includes(member.availability.kind)&&!actual?optionalStat(payloadPath(root,target,member.availability.path)):undefined;
-    const previous=packet.membership.omittedMemberIds;packet.membership.omittedMemberIds=previous.filter(id=>id!==member.id);packet.membership.members.push({payload:member,observation:core.captureObservation(member.availability.kind,!!actual,!!archive?.isFile())});
+    const actual=input.historical?undefined:optionalStat(payloadPath(root,target,member.path,manifest));if(actual&&!actual.isFile())fail('IDENTITY_CONFLICT','Capture member is not a regular file');
+    const archive=!input.historical&&['packed','referenced'].includes(member.availability.kind)&&!actual?optionalStat(payloadPath(root,target,member.availability.path,manifest)):undefined;
+    const previous=packet.membership.omittedMemberIds;packet.membership.omittedMemberIds=previous.filter(id=>id!==member.id);packet.membership.members.push({payload:member,observation:input.historical?'historical-declaration':core.captureObservation(member.availability.kind,!!actual,!!archive?.isFile())});
     if(!fits()){packet.membership.members.pop();packet.membership.omittedMemberIds=previous;}
   }
   return packet;
 }
 /** Existing kernel admission plus explicit private publication journal. No payload effects. */
+export function completedCapturePublication(root,input){
+  validateSurface('CapturePublication',input);
+  const key=digest({contextId:input.contextId,idempotencyKey:input.idempotencyKey}),path=join(captureDirectory(root,input.manifest.target),'publication-'+key.slice(7)+'.json');
+  if(!optionalStat(path))return;
+  const journal=publicationJournal(readPrivateJson(path,maximumJournalBytes),input,digest(input));
+  return journal.result?{...journal.result,replayed:true}:undefined;
+}
 export async function publishCapture(root,input,domain,{lease}={}){
   validateSurface('CapturePublication',input);const manifest=validateCaptureManifest(input.manifest),target=manifest.target;
   if(Buffer.byteLength(canonical(input))>maximumPublicationBytes)fail('LIMIT_EXCEEDED','Capture publication exceeds 524288 bytes; publish reusable pages in bounded graph batches first');
   if(input.contextId!==target.contextId)fail('INVALID_ARGUMENT','Capture publication context differs');
   await domain('incident.get',{contextId:target.contextId,incidentId:target.incidentId});
+  if(manifest.history){const historical=await historicalCapture(target,manifest.history,domain);if(historical.manifest.generation!==manifest.history.generation)fail('IDENTITY_CONFLICT','Capture history generation differs from its admitted body');}
   string(input.idempotencyKey,'publication retry key',input.membershipPages?.length?111:121);integer(input.expectedRevision,'expected revision');
   const dir=captureDirectory(root,target,{create:true}),key=digest({contextId:input.contextId,idempotencyKey:input.idempotencyKey}),journalPath=join(dir,'publication-'+key.slice(7)+'.json'),identity=digest(input);
   const journal=optionalStat(journalPath)?publicationJournal(readPrivateJson(journalPath,maximumJournalBytes),input,identity):{formatVersion:1,input,identity,steps:{}};

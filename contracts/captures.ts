@@ -55,7 +55,19 @@ export interface CaptureFilePayload extends Omit<CapturePayload,'availability'> 
 export interface CaptureTreeManifest extends Omit<CaptureManifest,'formatVersion'|'payloads'> {
   formatVersion:2; payloads:(CaptureFilePayload|CaptureTreePayload)[];
 }
-export type CaptureDisposition = CaptureManifest|CaptureTreeManifest;
+/** Original coordination paths remain explicit; publication grants no effects. */
+export interface CaptureNamespacedManifest {
+  formatVersion:3; id:Id; target:CaptureTarget; generation:Revision; previousDigest?:Digest;
+  run:CaptureManifest['run']; provenance:CaptureManifest['provenance'];
+  claims:CaptureClaim[]; payloads:(CaptureFilePayload|CaptureTreePayload)[];
+  continuation:CaptureManifest['continuation']; evidence:Evidence;
+  namespace:{path:string; evidence:Evidence};
+  history?:CaptureHistoryLink;
+  /** Explicit task-created environment, never inferred from a directory name. */
+  taskWorlds?:{id:string; root:string; creator:Evidence; terminal:Evidence; limitations:string[]}[];
+}
+export interface CaptureHistoryLink {record:Ref; digest:Digest; generation:Revision; limitations:string[];}
+export type CaptureDisposition = CaptureManifest|CaptureTreeManifest|CaptureNamespacedManifest;
 /** Each immutable page contains at most64 regular-file declarations, never nested trees. */
 export interface CaptureMembershipPage {
   formatVersion:1; target:CaptureTarget; treeId:string; root:string; index:number;
@@ -66,12 +78,17 @@ export interface CapturePublication {
   membershipPages?:{id:Id; page:CaptureMembershipPage}[];
 }
 export interface CapturePublicationResult {target:CaptureTarget; generation:Revision; digest:Digest; record:Ref; replayed:boolean;}
-export interface CaptureReadInput { target:CaptureTarget; payloadIds?:string[]; maximumBytes?:number; membership?:{payloadId:string; page:number}; includeLifecycle?:boolean; }
+export interface CaptureReadSelection {target:CaptureTarget; payloadIds?:string[]; maximumBytes?:number; membership?:{payloadId:string; page:number}; includeHistory?:boolean;}
+export type CaptureReadInput = CaptureReadSelection & (
+  {historical?:never; includeLifecycle?:boolean} |
+  {historical:{record:Ref; digest:Digest}; includeLifecycle?:false}
+);
 export interface CapturePacket {
   target:CaptureTarget; availability:'unregistered'|'registered';
   generation?:Revision; manifestDigest?:Digest; record?:Ref; manifest?:CaptureDisposition;
-  payloads:{id:string; path:string; declared:CaptureAvailability|CaptureReferencedAvailability|{kind:'members'}; observation:'present-unverified'|'absent'|'unexpectedly-present'|'materialization-required'|'membership-required';}[];
-  membership?:{payloadId:string; page:number; pageDigest:Digest; record:Ref; totalPages:number; totalFiles:number; members:{payload:CaptureFilePayload; observation:'present-unverified'|'absent'|'unexpectedly-present'|'materialization-required'}[]; omittedMemberIds:string[]};
+  history?:CaptureHistoryLink; historical?:{currentManifestDigest:Digest};
+  payloads:{id:string; path:string; declared:CaptureAvailability|CaptureReferencedAvailability|{kind:'members'}; observation:'present-unverified'|'absent'|'unexpectedly-present'|'materialization-required'|'membership-required'|'historical-declaration';}[];
+  membership?:{payloadId:string; page:number; pageDigest:Digest; record:Ref; totalPages:number; totalFiles:number; members:{payload:CaptureFilePayload; observation:'present-unverified'|'absent'|'unexpectedly-present'|'materialization-required'|'historical-declaration'}[]; omittedMemberIds:string[]};
   /** Opt-in projection keeps older strict readers' default response shape intact. */
   lifecycle?:{planDigest:Digest; state:'pending'|'effects-complete'|'complete'|'unknown'; controllerPath:string; journalPath:string; completedItems:number; files:number; limitations:string[]};
   omittedPayloadIds:string[]; omittedFields:string[];
@@ -86,6 +103,45 @@ export interface CaptureMaintenancePolicy {
   effects?:('exact-share'|'retire'|'materialize'|'recover')[];
   /** Optional operator-authored preservation rules, bound to one exact disposition. */
   retention?:CaptureRetentionRule[];
+}
+/** Explicit work roles do not change the historical version1 operator contract. */
+export interface CaptureWorkPolicy {
+  formatVersion:2; id:Id; revision:Revision; enabled:boolean;
+  scope:CaptureTarget[]; kinds:('binary'|'archive'|'cache'|'observation'|'world')[]; maximumFiles:number; maximumBytes:number;
+  authority:Evidence; effects?:('exact-share'|'retire'|'materialize'|'recover'|'compact')[];
+  retention?:CaptureRetentionRule[];
+  work:{target:CaptureTarget; manifestDigest:Digest; runId:string;
+    role:'current'|'fallback'|'recovery'|'released'; reason:string; releaseWhen:string; evidence:Evidence}[];
+  /** A separate exact namespace admission is required for version3 dispositions. */
+  namespaces?:{target:CaptureTarget; manifestDigest:Digest; path:string; evidence:Evidence}[];
+  /** Per-operation reserve, not a host quota or permission to reclaim held bytes. */
+  capacity?:{minimumFreeBytes:number; maximumScratchBytes:number};
+  /** Frozen metadata inventory is private and bound to the exact disposition. */
+  worlds?:{target:CaptureTarget; manifestDigest:Digest; id:string; role:'current'|'fallback'|'recovery'|'released'|'unknown';
+    lossAcknowledged:boolean; snapshot?:{file:string; digest:Digest}; evidence:Evidence}[];
+}
+/** Metadata-only foreground reduction; raw availability must already be retired. */
+export interface CaptureCompactionRequest {
+  formatVersion:4; id:Id; target:CaptureTarget; manifestDigest:Digest;
+  policyFile:string; custodyFile:string; payloadIds:string[];
+  canonical:Evidence; continuation:CaptureManifest['continuation'];
+}
+export interface CaptureCompactionPlan {
+  formatVersion:4; operation:'compact'; target:CaptureTarget; request:CaptureCompactionRequest;
+  manifestDigest:Digest; policyDigest:Digest; custodyDigest:Digest; admission:CaptureAdmission;
+  basis:{ref:Ref; digest:Digest}[]; compactedIds:string[];
+  foregroundBefore:number; foregroundAfter:number; publication:CapturePublication;
+  limitations:string[];
+}
+export interface CaptureCompactionReceipt {
+  formatVersion:4; state:'complete'; publication:CapturePublicationResult;
+  foregroundDeclarationsRemoved:number; payloadIds:string[];
+  logicalPathsRemoved:0; logicalBytesRemoved:0; limitations:string[];
+}
+export type CaptureOperatorPolicy = CaptureMaintenancePolicy|CaptureWorkPolicy;
+/** Read-only metadata census of one explicitly declared task-created world. */
+export interface CaptureWorldSnapshotRequest {
+  formatVersion:5; target:CaptureTarget; manifestDigest:Digest; worldId:string; policyFile:string; custodyFile:string;
 }
 export interface CaptureRetentionRule {
   target:CaptureTarget; manifestDigest:Digest;

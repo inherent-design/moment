@@ -1,18 +1,32 @@
-import {existsSync,statfsSync,unlinkSync} from 'node:fs';
-import {join,resolve} from 'node:path';
+import {existsSync,statfsSync,unlinkSync,lstatSync} from 'node:fs';
+import {join,resolve,dirname} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import * as core from './semantic-core.mjs';
 import {canonical,digest,bytesDigest,fail} from './json.mjs';
 import {validateSurface,validateBoundary,catalog} from './bindings.mjs';
 import {publishPrivate,replacePrivate,readPrivateJson,readPrivateBytes} from './private-files.mjs';
-import {captureDirectory,captureLock,settleCaptureLock,readCaptureHead,payloadPath,retainedCapture,captureFrontier,captureTreeDigest,validateCaptureManifest,publishCapture,selectCaptureRuns} from './captures.mjs';
-import {currentCaptureFiles,scopedCaptureDescription,captureContext,nativeCapture} from './capture-maintenance.mjs';
+import {captureDirectory,captureLock,settleCaptureLock,readCaptureHead,payloadPath,captureRoots,captureNamespaceRule,retainedCapture,captureFrontier,captureTreeDigest,validateCaptureManifest,publishCapture,selectCaptureRuns} from './captures.mjs';
+import {currentCaptureFiles,scopedCaptureDescription,captureContext,nativeCapture,capturePhysicalSelection} from './capture-maintenance.mjs';
 import {reviewCaptureRetention} from './capture-retention.mjs';
+import {captureWorlds,taskWorldFor} from './capture-worlds.mjs';
 
 const held=new Map(),running=new Set(),same=(a,b)=>canonical(a)===canonical(b),inScope=(scope,target)=>scope.some(value=>same(value,target));
-const support=(retained,frontier)=>digest(retained.manifest.formatVersion===2?{manifest:retained.support,pages:frontier.basis}:retained.support);
+const support=(retained,frontier)=>digest(retained.manifest.formatVersion>=2?{manifest:retained.support,pages:frontier.basis}:retained.support);
 const reviewInput=request=>({target:request.target,manifestDigest:request.manifestDigest,policyFile:request.policyFile,custodyFile:request.custodyFile,payloadIds:request.selections.map(item=>item.targetId),maximumBytes:65536});
-const protectedFrontier=(root,target,entries,custody)=>[...entries.filter(value=>core.captureProtection(value)).map(value=>payloadPath(root,target,value.path)),...custody.exclusions.map(path=>payloadPath(root,target,path))];
+const protectedFrontier=(root,target,entries,custody,manifest)=>[...entries.filter(value=>core.captureProtection(value)&&!taskWorldFor(manifest,value)).map(value=>payloadPath(root,target,value.path,manifest)),...custody.exclusions.map(path=>payloadPath(root,target,path,manifest))];
+function originalAliasGuard(root,target,manifest,entries,required,items){
+ const identity=stat=>canonical([String(stat.dev),String(stat.ino)]),selected=new Set(items.map(item=>item.targetId)),protectedIds=new Set();
+ for(const payload of entries){
+  if(!required?.has(payload.id)||selected.has(payload.id))continue;
+  const paths=[payload.path,...(['packed','referenced'].includes(payload.availability.kind)?[payload.availability.path]:[])].filter(Boolean);
+  for(const path of paths){try{const stat=lstatSync(payloadPath(root,target,path,manifest),{bigint:true});if(stat.isSymbolicLink())fail('IDENTITY_CONFLICT','Required original support is symbolic');protectedIds.add(identity(stat));}catch(error){if(error.code!=='ENOENT')throw error;}}
+ }
+ for(const row of items){
+  if(protectedIds.has(canonical([row.before.dev,row.before.ino])))fail('FORBIDDEN','Lifecycle target aliases independently required original support');
+  let parent=dirname(row.target);const roots=captureRoots(root,target,manifest);
+  while(roots.some(root=>parent===root||parent.startsWith(root+'/'))){try{if(protectedIds.has(identity(lstatSync(parent,{bigint:true}))))fail('FORBIDDEN','Lifecycle parent aliases required original support');}catch(error){if(error.code!=='ENOENT')throw error;}const next=dirname(parent);if(next===parent)break;parent=next;}
+ }
+}
 function filesFor(request){
  const files=currentCaptureFiles(request.policyFile,request.custodyFile),{policy,custody}=files;
  if(!inScope(policy.scope,request.target)||!inScope(custody.scope,request.target)||!core.textContains(policy.effects??['exact-share'],request.operation))fail('FORBIDDEN','Operator policy/custody does not admit the selected lifecycle effect');
@@ -33,9 +47,11 @@ async function asserted(domain,target,ref){
  const result=await domain('graph.query',{contextId:ref.contextId,selector:{ids:[ref.id],assertionStatus:'asserted'},limit:1}),item=result.items.find(item=>same(item.record.ref,ref));
  if(!item)fail('NOT_FOUND','Required lifecycle evidence is unavailable');return item;
 }
-async function readerEvidence(domain,target,policy,custody,readers){
+async function readerEvidence(domain,target,policy,custody,readers,retained){
+ const namespace=retained?.manifest.formatVersion===3?captureNamespaceRule(policy,retained.manifest,retained.head.digest):undefined;
+ if(retained?.manifest.formatVersion===3&&!namespace)fail('FORBIDDEN','Materialization requires explicit namespace admission');
  const seen=new Set();let bytes=0;
- for(const evidence of [policy.authority,custody.evidence,...readers.map(reader=>reader.evidence)]){
+ for(const evidence of [policy.authority,custody.evidence,...readers.map(reader=>reader.evidence),...(namespace?[namespace.evidence,retained.manifest.namespace.evidence]:[])]){
   if(!evidence.method.trim()||!evidence.sources.length||evidence.sources.length>64)fail('FORBIDDEN','Lifecycle authority and reader custody require bounded attributable evidence');
   for(const ref of evidence.sources){const key=canonical(ref);if(seen.has(key))continue;if(seen.size>=64)fail('LIMIT_EXCEEDED','Lifecycle evidence exceeds 64 distinct references');seen.add(key);bytes+=Buffer.byteLength(canonical(await asserted(domain,target,ref)));if(bytes>262144)fail('LIMIT_EXCEEDED','Lifecycle evidence exceeds 262144 bytes');}
  }
@@ -88,18 +104,19 @@ export async function planCaptureLifecycle(root,request,domain,backend=nativeCap
  validateSurface('CaptureLifecycleRequest',request);request=structuredClone(request);
  const selected=await basis(root,request,domain),{policy,custody,context,retained,frontier}=selected,entries=frontier.payloads;
  if(!core.captureTargets(request.selections.map(item=>item.targetId),policy.maximumFiles))fail('LIMIT_EXCEEDED','Select bounded distinct lifecycle targets');
- if(request.operation==='materialize')await readerEvidence(domain,request.target,policy,custody,selected.readers);
+ if(request.operation==='materialize')await readerEvidence(domain,request.target,policy,custody,selected.readers,retained);
  let originalRequired;
  const review=request.operation==='retire'?await reviewCaptureRetention(root,reviewInput(request),domain,{onAnalysis:analysis=>{originalRequired=analysis.originalRequired;}}):undefined;
  if(review?.omittedPayloadIds.length)fail('LIMIT_EXCEEDED','Lifecycle review is partial; reduce the selected batch');
- const roots=[join(root,'incidents',request.target.incidentId,'captures')],protectedPaths=protectedFrontier(root,request.target,entries,custody),items=[],deferred=[];
+ const roots=captureRoots(root,request.target,retained.manifest),protectedPaths=protectedFrontier(root,request.target,entries,custody,retained.manifest),items=[],deferred=[];
  let bytes=0;
  for(const selection of request.selections){
   const target=entries.find(item=>item.id===selection.targetId),reject=reason=>deferred.push({id:selection.targetId,reason});
   if(!target)fail('NOT_FOUND','Selected lifecycle payload is unavailable');
-  if(target.kind==='tree'||core.captureProtection(target)||core.captureProtectedPath(target.path)||!core.textContains(policy.kinds,target.kind)){reject('Protected, pinned or unsupported payload class');continue;}
+  const world=taskWorldFor(retained.manifest,target);
+  if(target.kind==='tree'||core.captureLifecycleProtection(target,!!world)||!core.textContains(policy.kinds,target.kind)){reject('Protected, pinned or unsupported payload class');continue;}
   if(originalRequired?.has(target.id)){reject('Original or protected support retains this payload');continue;}
-  const targetPath=payloadPath(root,request.target,target.path),decision=review?.items.find(item=>item.id===target.id);
+  const targetPath=payloadPath(root,request.target,target.path,retained.manifest),decision=review?.items.find(item=>item.id===target.id);
   const reference=target.availability.kind==='referenced'?target.availability:undefined;
   const guarantee=request.operation==='materialize'?'exact':decision.guarantee;
   if(request.operation==='retire'&&!['CaptureRetentionDeferRecovery','CaptureRetentionCandidateExact','CaptureRetentionCandidateMeaning'].includes(decision.decision)){reject(decision.decision);continue;}
@@ -114,15 +131,16 @@ export async function planCaptureLifecycle(root,request,domain,backend=nativeCap
   const dependencies=core.captureDependencies([target.id],entries).filter(id=>id!==target.id);
   if(request.operation==='retire'&&dependencies.some(id=>request.selections.some(item=>item.targetId===id))){reject('Joint dependency retirement requires a separately qualified ordering');continue;}
   try{
-   const paths=request.operation==='materialize'?[payloadPath(root,request.target,source.path)]:[targetPath,...(source?[payloadPath(root,request.target,source.path)]:[])];
+   const paths=request.operation==='materialize'?[payloadPath(root,request.target,source.path,retained.manifest)]:[targetPath,...(source?[payloadPath(root,request.target,source.path,retained.manifest)]:[])];
    if(request.operation==='materialize'){
     if(existsSync(targetPath))fail('IDENTITY_CONFLICT','Materialization destination exists; preserve it');
     await recoveryEvidence(domain,request.target,target);
    }
-   const observations=await backend('inspect',{paths,roots,protectedPaths,maximumBytes:policy.maximumBytes}),before=request.operation==='materialize'?reference.before:observations[0],source_before=source?observations[request.operation==='materialize'?0:1]:undefined;
+   const worlds=captureWorlds(root,request.target,retained.manifest,entries,policy,[target.id]);
+   const observations=await backend('inspect',{paths,roots,protectedPaths,maximumBytes:policy.maximumBytes,...(worlds.length?{worlds}:{})}),before=request.operation==='materialize'?reference.before:observations[0],source_before=source?observations[request.operation==='materialize'?0:1]:undefined;
    if(request.operation==='retire'&&source_before&&(source_before.dev!==before.dev||source_before.ino===before.ino))fail('IDENTITY_CONFLICT','An independent same-volume recovery source is required');
    if(core.captureObservedPair(source??target,target,source_before??before,before)!=='CapturePairReady')fail('IDENTITY_CONFLICT','Lifecycle bytes or qualified preservation metadata differ');
-   items.push({target:targetPath,targetId:target.id,before,guarantee,...(source?{source:payloadPath(root,request.target,source.path),sourceId:source.id,source_before}:{})});bytes+=target.bytes;
+   items.push({target:targetPath,targetId:target.id,before,guarantee,...(source?{source:payloadPath(root,request.target,source.path,retained.manifest),sourceId:source.id,source_before}:{})});bytes+=target.bytes;
   }catch(error){if(error.code==='OUTCOME_UNKNOWN')throw error;reject(error.message);}
  }
  if(request.operation==='retire'){
@@ -137,6 +155,8 @@ export async function planCaptureLifecycle(root,request,domain,backend=nativeCap
  }
  const plan={formatVersion:2,id:request.id,operation:request.operation,target:request.target,contextRevision:context.revision,admission:selected.admission,manifestDigest:retained.head.digest,policyFile:resolve(request.policyFile),policyDigest:selected.policyDigest,custodyFile:resolve(request.custodyFile),custodyDigest:selected.custodyDigest,roots,items,protectedPaths,deferred,retainedRunIds:selectCaptureRuns([retained.manifest]),allocatedUpperBound:core.captureSum(items.map(item=>item.before.allocated)),request,limitations:['Selected bounded frontier and cooperative consumer custody; no universal reverse-reference or OS isolation claim.','Exact preservation covers bytes and qualified metadata, not inode/ctime or power-loss recovery.','Meaning preservation intentionally loses raw replay under explicit operator policy.','Logical removal and allocated upper bounds are not exclusive APFS reclamation.']};
  validateSurface('CaptureLifecyclePlan',plan);
+ if(items.length)capturePhysicalSelection(items);
+ originalAliasGuard(root,request.target,retained.manifest,entries,originalRequired,items);
  if(Buffer.byteLength(canonical(plan))>450000)fail('LIMIT_EXCEEDED','Lifecycle plan exceeds the bounded native envelope; reduce the selected batch');
  if(items.length){const forecast=successor(retained,frontier,plan,{systemId:request.target.systemId,contextId:request.target.contextId,id:randomUUID()});validateCaptureManifest(forecast.manifest);await captureFrontier(forecast.manifest,domain,forecast.membershipPages);if(forecast.membershipPages.length>16||Buffer.byteLength(canonical(forecast))>500000)fail('LIMIT_EXCEEDED','Successor availability exceeds a bounded publication; reduce the selected lifecycle batch');}
  return plan;
@@ -157,7 +177,7 @@ export async function planCaptureRecovery(root,input,domain){
 
 function successor(retained,frontier,plan,evidenceRef,identities){
  const manifest=structuredClone(retained.manifest),changed=new Map(plan.items.map(item=>[item.targetId,item]));
- manifest.formatVersion=2;manifest.id=identities?.id??randomUUID();manifest.generation=core.counterNext(manifest.generation);manifest.previousDigest=retained.head.digest;
+ manifest.formatVersion=manifest.formatVersion===3?3:2;manifest.id=identities?.id??randomUUID();manifest.generation=core.counterNext(manifest.generation);manifest.previousDigest=retained.head.digest;
  const update=payload=>{
   const row=changed.get(payload.id);if(!row)return payload;
   if(plan.operation==='materialize')return {...payload,availability:{kind:'present'}};
@@ -198,6 +218,7 @@ async function applyLifecycle(root,plan,domain,{backend=nativeCapture,reconcile=
  const clearPending=(strict=true)=>{if(existsSync(pendingPath)){if(!same(readPrivateJson(pendingPath,8192),pending)){if(strict)fail('IDENTITY_CONFLICT','A different lifecycle owns the pending availability marker');return;}unlinkSync(pendingPath);}};
  if(state.result?.state==='complete'){clearPending(false);if(held.has(key)){held.get(key)();held.delete(key);}else if(reconcile)settleCaptureLock(root,plan.target,identity);return state.result;}
  if(!core.captureTargets(plan.items.map(item=>item.targetId),64)||!plan.items.every(item=>plan.request.selections.some(selection=>selection.targetId===item.targetId)))fail('INVALID_ARGUMENT','Lifecycle plan has no bounded eligible selection');
+ capturePhysicalSelection(plan.items);
  if(held.has(key)&&!reconcile)fail('IDENTITY_CONFLICT','Interrupted lifecycle custody requires exact reconciliation');
  const release=held.get(key)??captureLock(root,plan.target,{operationDigest:identity,reconcile});held.set(key,release);
  const operativeRequest={...authorizationRequest,selections:plan.items.map(row=>({targetId:row.targetId,...(row.sourceId?{sourceId:row.sourceId}:{})}))};
@@ -205,16 +226,16 @@ async function applyLifecycle(root,plan,domain,{backend=nativeCapture,reconcile=
  if(state.freeBefore===undefined)state.freeBefore=free();save();
  if(existsSync(pendingPath)){if(!same(readPrivateJson(pendingPath,8192),pending))fail('IDENTITY_CONFLICT','Another lifecycle has unresolved availability');}else publishPrivate(pendingPath,canonical(pending)+'\n');
  async function check(index,message,attempt=0){
-  const now=await basis(root,operativeRequest,domain),{policy,custody,frontier}=now;
+  const now=await basis(root,operativeRequest,domain),{policy,custody,frontier,retained}=now;
   if(!same(now.admission,authority.admission)||now.context.state!=='open'||now.policyDigest!==authority.policyDigest||now.custodyDigest!==authority.custodyDigest)fail('REVISION_CONFLICT','Lifecycle authority, selected incident/support or custody changed','refresh');
   if(recovery&&!core.textContains(policy.effects??[],'recover'))fail('FORBIDDEN','Current operator policy no longer admits recovery');
-  if(!same(plan.roots,[join(root,'incidents',plan.target.incidentId,'captures')])||!same(plan.protectedPaths,protectedFrontier(root,plan.target,frontier.payloads,custody)))fail('FORBIDDEN','Lifecycle protected frontier differs');
+  if(!same(plan.roots,captureRoots(root,plan.target,retained.manifest))||!same(plan.protectedPaths,protectedFrontier(root,plan.target,frontier.payloads,custody,retained.manifest)))fail('FORBIDDEN','Lifecycle protected frontier differs');
   if(!core.captureCapacity(plan.items.length,policy.maximumFiles,core.captureSum(plan.items.map(item=>item.before.size)),policy.maximumBytes))fail('LIMIT_EXCEEDED','Lifecycle plan exceeds current resource ceilings');
-  if(plan.operation==='materialize')await readerEvidence(domain,plan.target,policy,custody,now.readers);
+  if(plan.operation==='materialize')await readerEvidence(domain,plan.target,policy,custody,now.readers,retained);
   for(const row of plan.items){
    const target=frontier.payloads.find(value=>value.id===row.targetId),source=frontier.payloads.find(value=>value.id===row.sourceId),selection=plan.request.selections.find(value=>value.targetId===row.targetId);
-   if(!target||target.kind==='tree'||core.captureProtection(target)||!core.textContains(policy.kinds,target.kind)||row.target!==payloadPath(root,plan.target,target.path)||row.before.size!==target.bytes||'sha256:'+row.before.sha256!==target.digest)fail('FORBIDDEN','Lifecycle target is not admitted by its current manifest');
-   if(row.guarantee==='exact'&&(!source||row.source!==payloadPath(root,plan.target,source.path)||plan.items.some(item=>item.targetId===source.id)||core.captureObservedPair(source,target,row.source_before,row.before)!=='CapturePairReady'))fail('FORBIDDEN','Lifecycle restoration basis differs');
+   if(!target||target.kind==='tree'||core.captureLifecycleProtection(target,!!taskWorldFor(retained.manifest,target))||!core.textContains(policy.kinds,target.kind)||row.target!==payloadPath(root,plan.target,target.path,retained.manifest)||row.before.size!==target.bytes||'sha256:'+row.before.sha256!==target.digest)fail('FORBIDDEN','Lifecycle target is not admitted by its current manifest');
+   if(row.guarantee==='exact'&&(!source||row.source!==payloadPath(root,plan.target,source.path,retained.manifest)||plan.items.some(item=>item.targetId===source.id)||core.captureObservedPair(source,target,row.source_before,row.before)!=='CapturePairReady'))fail('FORBIDDEN','Lifecycle restoration basis differs');
    if(plan.operation==='materialize'&&(target.availability.kind!=='referenced'||row.sourceId!==target.availability.sourceId||!same(row.before,target.availability.before)))fail('FORBIDDEN','Materialization has no matching admitted recovery reference');
    if(plan.operation==='materialize')await recoveryEvidence(domain,plan.target,target);
    if(plan.operation==='retire'&&row.guarantee==='exact'&&selection.sourceId!==row.sourceId)fail('FORBIDDEN','Retirement source differs from its selected request');
@@ -224,7 +245,9 @@ async function applyLifecycle(root,plan,domain,{backend=nativeCapture,reconcile=
    if(row.guarantee==='exact'&&message?.phase!=='preflight'){
     if(!proofFor(row,message))fail('IDENTITY_CONFLICT','Native restoration evidence differs from the admitted bytes/metadata');qualifiedRecoveryIds.add(row.targetId);
    }
-   const reviewed=await reviewCaptureRetention(root,reviewInput(operativeRequest),domain,{qualifiedRecoveryIds});
+   let originalRequired;
+   const reviewed=await reviewCaptureRetention(root,reviewInput(operativeRequest),domain,{qualifiedRecoveryIds,onAnalysis:analysis=>{originalRequired=analysis.originalRequired;}});
+   originalAliasGuard(root,plan.target,retained.manifest,frontier.payloads,originalRequired,plan.items);
    const selected=reviewed.items.find(item=>item.id===row.targetId),allowed=row.guarantee==='meaning'?'CaptureRetentionCandidateMeaning':message?.phase==='preflight'||!message?'CaptureRetentionDeferRecovery':'CaptureRetentionCandidateExact';
    if(reviewed.omittedPayloadIds.length||selected?.guarantee!==row.guarantee||selected?.decision!==allowed)fail('FORBIDDEN','Current preservation review defers this effect: '+(selected?.decision??'omitted'));
   }
@@ -248,7 +271,7 @@ async function applyLifecycle(root,plan,domain,{backend=nativeCapture,reconcile=
   if(!state.effects){
    const effects=[];
    for(const [index,row]of plan.items.entries()){
-    const now=await check(index,{phase:'preflight'}),result=await backend('lifecycle-one',{plan,planDigest:identity,index,journalPath,scopeLock:join(dir,'scope.lock'),controllerPid:process.pid,maximumBytes:now.policy.maximumBytes,reconcile,...(recovery?{recoveryAdmission:recovery}:{})},{authorize:message=>check(index,message)});
+    const now=await check(index,{phase:'preflight'}),worlds=captureWorlds(root,plan.target,now.retained.manifest,now.frontier.payloads,now.policy,plan.items.map(row=>row.targetId)),result=await backend('lifecycle-one',{plan,planDigest:identity,index,journalPath,scopeLock:join(dir,'scope.lock'),controllerPid:process.pid,maximumBytes:now.policy.maximumBytes,reconcile,...(worlds.length?{worlds}:{}),...(recovery?{recoveryAdmission:recovery}:{})},{authorize:message=>check(index,message)});
     effects.push({id:row.targetId,guarantee:row.guarantee,proof:result.proof,...(result.rawAbsenceObserved?{rawAbsenceObserved:true}:{}),...(result.after?{after:result.after}:{})});
    }
    const observed=nativeEffects(plan,identity,journalPath);if(!same(effects,observed))fail('IDENTITY_CONFLICT','Native response differs from its durable effect evidence');
@@ -260,13 +283,13 @@ async function applyLifecycle(root,plan,domain,{backend=nativeCapture,reconcile=
   validateSurface('CaptureLifecycleReceipt',result);
   const schema={name:'local.capture-effect',version:'1',digest:digest(catalog.surfaceSchemas.CaptureLifecycleReceipt)};
   async function step(name,method,build){
-   let entry=state.steps[name];if(!entry){entry=state.steps[name]={request:await build()};save();}
+   let entry=state.steps[name];if(!entry){entry=state.steps[name]={request:structuredClone(await build())};save();}
    if(Object.keys(entry).some(key=>!['request','result'].includes(key)))fail('UNSUPPORTED_VERSION','Lifecycle step contains unsupported state');
    validateBoundary(method,'input',entry.request);
    const expected=await build(entry.request);
    if(!same(entry.request,expected))fail('IDENTITY_CONFLICT','Retained lifecycle request differs from its exact admitted target and evidence');
    if(entry.result){validateBoundary(method,'output',entry.result);return entry.result;}
-   const accepted=await domain(method,entry.request);entry.result=accepted;save();return accepted;
+   const accepted=await domain(method,structuredClone(entry.request));entry.result=structuredClone(accepted);save();return accepted;
   }
   if(!state.schemaPresent&&!state.steps.schema){try{await domain('schema.get',{contextId:plan.target.contextId,schema});state.schemaPresent=true;save();}catch(error){if(error.code!=='NOT_FOUND')throw error;}}
   if(!state.schemaPresent)await step('schema','schema.publish',async original=>({contextId:plan.target.contextId,expectedRevision:original?.expectedRevision??(await captureContext(domain,plan.target,false)).revision,idempotencyKey:identity.slice(7)+':schema',schema,document:catalog.surfaceSchemas.CaptureLifecycleReceipt}));

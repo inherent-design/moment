@@ -124,6 +124,6 @@ export const inputSchemas = {
   'prompt.compose':object({ ...read,incidentId:id,template:reference('Ref'),sourceRefs:{ ...array(reference('Ref')),maxItems:32 },outputSchema:reference('SchemaRef'),maximumInputBytes:{ type:'integer',minimum:1,maximum:262144 } },readOptional),
   'bindings.discover':object({}, {operationId:string,cursor:string,limit:page}),
   'workspace.attach':object({}, {projectId:id,location:string,contextId:id,incidentId:id}),
-  'captures.read':object({target:object({systemId:id,contextId:id,incidentId:id})},{payloadIds:{...array({...string,maxLength:128}),maxItems:64,uniqueItems:true},maximumBytes:{type:'integer',minimum:1024,maximum:65536},membership:object({payloadId:{...string,maxLength:128},page:{type:'integer',minimum:0,maximum:15}}),includeLifecycle:{type:'boolean'}}),
+  'captures.read':object({target:object({systemId:id,contextId:id,incidentId:id})},{payloadIds:{...array({...string,maxLength:128}),maxItems:64,uniqueItems:true},maximumBytes:{type:'integer',minimum:1024,maximum:65536},membership:object({payloadId:{...string,maxLength:128},page:{type:'integer',minimum:0,maximum:15}}),includeLifecycle:{type:'boolean'},includeHistory:{type:'boolean'},historical:object({record:reference('Ref'),digest:hash})}),
   'workspace.read':object({target:object({systemId:id,contextId:id},{incidentId:id,projectId:id})}, {maximumBytes:{type:'integer',minimum:1,maximum:65536},limit:page,detailRefs:{...array(reference('Ref')),maxItems:100},includeMessages:{type:'boolean'}}),
 };

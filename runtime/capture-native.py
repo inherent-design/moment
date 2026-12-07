@@ -164,23 +164,117 @@ def save(path, value):
         os.close(directory)
 
 
-def guarded_path(path, roots, protected, components):
+def guarded_path(path, roots, protected, components, worlds=()):
     path = Path(path)
     require(any(path != Path(root) and path.is_relative_to(Path(root)) for root in roots),
             'File is outside the admitted capture roots')
     require(not any(path == Path(p) or path.is_relative_to(Path(p)) for p in protected),
             'Protected capture subtree')
+    # Textually distinct case/normalization aliases can name the same APFS
+    # object. Observe only this target and its admitted ancestors, never walk.
+    physical = set()
+    for candidate in [path, *path.parents]:
+        if not any(candidate == Path(root) or candidate.is_relative_to(Path(root)) for root in roots):
+            break
+        try:
+            info = candidate.lstat()
+            physical.add((info.st_dev, info.st_ino))
+        except FileNotFoundError:
+            pass
+    for name in protected:
+        try:
+            info = Path(name).lstat()
+        except FileNotFoundError:
+            continue
+        require(not stat.S_ISLNK(info.st_mode), 'Protected capture path is symbolic')
+        require((info.st_dev, info.st_ino) not in physical,
+                'Protected capture physical alias or ancestor')
     # The controller projects this domain policy from the executed core. Path
     # confinement and saved-world observations remain physical adapter checks.
-    forbidden = set(components)
+    world = next((value for value in worlds if path.is_relative_to(Path(value['root'])) and path != Path(value['root'])), None)
+    forbidden = set() if world else set(components)
     require(not any(forbidden.intersection(part.lower() for part in path.relative_to(Path(root)).parts)
                     for root in roots if path != Path(root) and path.is_relative_to(Path(root))),
             'Protected capture category')
     for parent in path.parents:
         if not any(parent == Path(r) or parent.is_relative_to(Path(r)) for r in roots):
             break
-        require(not (parent / 'level.dat').exists() and not (parent / 'level.dat_old').exists(),
+        require(world is not None or not (parent / 'level.dat').exists() and not (parent / 'level.dat_old').exists(),
                 'Saved world boundary')
+
+
+def world_entry(path, root, directory=False):
+    info = path.lstat()
+    require((stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode) and info.st_nlink == 1) and
+            info.st_uid == os.getuid() and info.st_flags == 0, 'Unknown, shared, symbolic or protected world entry')
+    value = dict(path=str(path.relative_to(root)), dev=str(info.st_dev), ino=str(info.st_ino),
+                 mode=info.st_mode, uid=info.st_uid, gid=info.st_gid, flags=info.st_flags)
+    if not directory:
+        value.update(size=info.st_size, mtime_ns=str(info.st_mtime_ns), ctime_ns=str(info.st_ctime_ns))
+    return value
+
+
+def world_inventory(root):
+    root = Path(root)
+    descriptor = strict_parent(root / 'entry')
+    os.close(descriptor)
+    files, directories, pending, seen = [], [], [root], set()
+    while pending:
+        path = pending.pop()
+        before = world_entry(path, root, True)
+        require(before['dev'] == str(root.lstat().st_dev), 'World crosses a volume')
+        require((before['dev'], before['ino']) not in seen, 'World directory alias')
+        seen.add((before['dev'], before['ino']))
+        directories.append(before)
+        for name in sorted(os.listdir(path)):
+            child = path / name
+            if stat.S_ISDIR(child.lstat().st_mode):
+                pending.append(child)
+            else:
+                files.append(world_entry(child, root))
+        require(before == world_entry(path, root, True), 'World directory changed during census')
+        require(len(files) <= 1088 and len(directories) <= 2048, 'World metadata exceeds its bounded census')
+    require(len({(row['dev'], row['ino']) for row in files}) == len(files), 'World file alias')
+    require(all(row['dev'] == str(root.lstat().st_dev) for row in files), 'World file crosses a volume')
+    return dict(formatVersion=1, root=str(root), files=sorted(files, key=lambda row: row['path']),
+                directories=sorted(directories, key=lambda row: row['path']))
+
+
+def world_readers(root):
+    result = subprocess.run(['/usr/sbin/lsof', '-nP', '-F', 'pn', '+D', str(root)], capture_output=True, text=True, timeout=20)
+    require(result.returncode == 1 and not result.stdout.strip() and not result.stderr.strip(), 'World reader/writer or incomplete open-file observation')
+
+
+def task_world_guard(request):
+    for world in request.get('worlds', []):
+        raw = read_private(world['snapshotFile'], 2097152)
+        require('sha256:' + hashlib.sha256(raw).hexdigest() == world['snapshotDigest'], 'World inventory binding changed')
+        saved, root = decode(raw), Path(world['root'])
+        require(saved['formatVersion'] == 1 and saved['root'] == str(root) and len(saved['files']) <= 1024, 'World inventory identity differs')
+        current = world_inventory(root)
+        require(saved['directories'] == current['directories'], 'World directory identities changed')
+        expected = {row['path']: row for row in saved['files']}
+        require(len(expected) == len(saved['files']) and set(world['retired']).issubset(expected), 'Invalid world membership declaration')
+        for name in world['retired']:
+            del expected[name]
+        actual = {row['path']: row for row in current['files']}
+        if request.get('plan') and Path(request['journalPath']).exists():
+            plan, identity = request['plan'], request['planDigest']
+            journal = lifecycle_journal(decode(read_private(request['journalPath'])), plan, identity)
+            for index, item in journal['items'].items():
+                target = Path(plan['items'][int(index)]['target'])
+                if not target.is_relative_to(root):
+                    continue
+                name = str(target.relative_to(root))
+                quarantine = str(Path(item['quarantine']).relative_to(root))
+                if item['phase'] in ['quarantined', 'purging', 'complete'] or item['phase'] == 'prepared' and quarantine in actual and name not in actual:
+                    expected.pop(name, None)
+                    if quarantine in actual:
+                        observed = actual.pop(quarantine)
+                        original = item.get('quarantined') or plan['items'][int(index)]['before']
+                        require(observed['ino'] == original['ino'] and observed['size'] == original['size'], 'Quarantined world identity differs')
+        require(expected == actual, 'World file membership or metadata changed')
+        world_readers(root)
 
 
 def read_private(path, maximum=524288):
@@ -199,12 +293,13 @@ def read_private(path, maximum=524288):
 def local_custody(request, plan):
     require(os.getppid() == request['controllerPid'], 'The owning controller has retired')
     selected = plan['items'][request['index']]
+    task_world_guard(request)
     for name in ['source', 'target']:
         if selected.get(name):
-            guarded_path(selected[name], plan['roots'], plan['protectedPaths'], request['protectedComponents'])
+            guarded_path(selected[name], plan['roots'], plan['protectedPaths'], request['protectedComponents'], request.get('worlds', []))
     authority = request.get('recoveryAdmission', plan)
     if authority is not plan:
-        require(plan['formatVersion'] == 2 and plan['operation'] in ['retire', 'materialize'] and request['formatVersion'] == 3 and
+        require(plan['formatVersion'] == 2 and plan['operation'] in ['retire', 'materialize'] and request['formatVersion'] in [3, 4] and
                 type(authority['formatVersion']) is int and authority['formatVersion'] == 1 and
                 authority['planDigest'] == request['planDigest'] and authority['target'] == plan['target'] and
                 authority['manifestDigest'] == plan['manifestDigest'], 'Recovery admission names another original effect')
@@ -217,6 +312,19 @@ def local_custody(request, plan):
             'Cooperative capture scope custody changed')
     require(lock['target'] == plan['target'], 'Scope identity changed')
     policy = decode(read_private(authority['policyFile']))
+    capacity = policy.get('capacity')
+    if capacity is not None:
+        require(policy.get('formatVersion') == 2 and set(capacity) == {'minimumFreeBytes', 'maximumScratchBytes'} and
+                all(type(value) is int and 0 <= value <= 9007199254740991 for value in capacity.values()),
+                'Unsupported operation capacity declaration')
+        scratch = selected['before']['size'] if selected.get('source') else 0
+        require(scratch <= capacity['maximumScratchBytes'], 'Restoration staging exceeds its declared scratch budget')
+        # A clone can become private. Reserve its full logical length rather
+        # than assuming APFS sharing or crediting a future retirement.
+        for volume in [Path(selected['target']).parent, Path(request['journalPath']).parent]:
+            free = os.statvfs(volume)
+            require(free.f_bavail * free.f_frsize >= capacity['minimumFreeBytes'] + scratch,
+                    'Insufficient free space for the declared reserve and staging')
     require(plan['operation'] in policy.get('effects', ['exact-share']),
             'Operator policy does not admit this capture effect')
     if authority is not plan:
@@ -226,7 +334,7 @@ def local_custody(request, plan):
 def custody(request, plan, phase=None, proof=None):
     local_custody(request, plan)
     if plan.get('admission'):
-        require(request['formatVersion'] == 3, 'Scoped custody requires the owning admission channel')
+        require(request['formatVersion'] in [3, 4], 'Scoped custody requires the owning admission channel')
         message = dict(planDigest=request['planDigest'], index=request['index'])
         if phase is not None:
             message.update(phase=phase, proof=proof)
@@ -307,7 +415,7 @@ def apply_one(request):
             row['source_before']['ino'] != row['before']['ino'],
             'An independent same-volume survivor is required')
     for path in [source, target]:
-        guarded_path(path, plan['roots'], plan['protectedPaths'], request['protectedComponents'])
+        guarded_path(path, plan['roots'], plan['protectedPaths'], request['protectedComponents'], request.get('worlds', []))
     stage = target.with_name('.moment-share-' + identity[7:27] + '-' + key)
     custody(request, plan)
     if not item:
@@ -502,7 +610,7 @@ def lifecycle_journal(value, plan, identity):
 
 def lifecycle_one(request):
     plan, identity, index = request['plan'], request['planDigest'], request['index']
-    require(plan['formatVersion'] == 2 and plan.get('admission') and request['formatVersion'] == 3
+    require(plan['formatVersion'] == 2 and plan.get('admission') and request['formatVersion'] in [3, 4]
             and plan['operation'] in ['retire', 'materialize'] and 0 <= index < len(plan['items']),
             'Lifecycle effects require a scoped version 2 plan')
     row, maximum = plan['items'][index], request['maximumBytes']
@@ -525,9 +633,9 @@ def lifecycle_one(request):
         require(row['source_before']['dev'] == row['before']['dev'] and
                 row['source_before']['ino'] != row['before']['ino'],
                 'An independent same-volume recovery source is required')
-    guarded_path(target, plan['roots'], plan['protectedPaths'], request['protectedComponents'])
+    guarded_path(target, plan['roots'], plan['protectedPaths'], request['protectedComponents'], request.get('worlds', []))
     if source:
-        guarded_path(source, plan['roots'], plan['protectedPaths'], request['protectedComponents'])
+        guarded_path(source, plan['roots'], plan['protectedPaths'], request['protectedComponents'], request.get('worlds', []))
     custody(request, plan, 'preflight', None)
     if item is None:
         require(absent(stage) and absent(quarantine), 'Unowned lifecycle staging exists')
@@ -610,19 +718,28 @@ def main():
         raw = sys.stdin.buffer.read(524289)
         require(len(raw) <= 524288, 'Native capture request exceeds512KiB')
         request = decode(raw)
-        require(type(request['formatVersion']) is int and request['formatVersion'] in [2, 3], 'Unsupported native capture protocol')
+        require(type(request['formatVersion']) is int and request['formatVersion'] in [2, 3, 4], 'Unsupported native capture protocol')
         components = request.get('protectedComponents')
         require(isinstance(components, list) and 1 <= len(components) <= 64 and
                 all(isinstance(part, str) and 0 < len(part) <= 128 and part == part.lower() and
                     '/' not in part and '\\' not in part for part in components), 'Unsupported protection projection')
-        if sys.argv[1] == 'inspect':
+        require(not request.get('worlds') or request['formatVersion'] == 4, 'World projection needs native protocol4')
+        if sys.argv[1] == 'inspect-world':
+            require(request['formatVersion'] == 4 and len(request['paths']) == 1 and not request.get('worlds'), 'Select one world metadata census')
+            path = Path(request['paths'][0])
+            require(any(path.is_relative_to(Path(root)) and path != Path(root) for root in request['roots']) and not any(path == Path(name) or path.is_relative_to(Path(name)) for name in request['protectedPaths']), 'World census outside selected roots or excluded')
+            world_readers(path)
+            result = world_inventory(path)
+            require(len(result['files']) <= 1024, 'World exceeds1024 declared files')
+        elif sys.argv[1] == 'inspect':
+            task_world_guard(request)
             require(len(request['paths']) <= 128, 'Too many paths')
             result = []
             for path in request['paths']:
-                guarded_path(path, request['roots'], request['protectedPaths'], components)
+                guarded_path(path, request['roots'], request['protectedPaths'], components, request.get('worlds', []))
                 result.append(snapshot(path, request['maximumBytes']))
         elif sys.argv[1] == 'apply-one':
-            require((request['formatVersion'] == 3) == bool(request['plan'].get('admission')), 'Native admission protocol and selected plan disagree')
+            require((request['formatVersion'] in [3, 4]) == bool(request['plan'].get('admission')), 'Native admission protocol and selected plan disagree')
             result = apply_one(request)
         elif sys.argv[1] == 'lifecycle-one':
             result = lifecycle_one(request)

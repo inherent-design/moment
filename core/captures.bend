@@ -17,6 +17,13 @@ def protected_kind(kind: String) -> Bool:
 def protection(kind: String, pins: Budget.Count) -> Bool:
   Bool.or(protected_kind(kind), Bool.not(Budget.equal(pins, Budget.zero())))
 
+# A creator declaration is not a loss permit. All observations are required.
+def world_released(declared: Bool, evidence: Bool, released: Bool, loss: Bool, capacity: Bool) -> Bool:
+  Bool.and(declared, Bool.and(evidence, Bool.and(released, Bool.and(loss, capacity))))
+
+def lifecycle_protection(+kind: String, pins: Budget.Count, path: Bool, world: Bool) -> Bool:
+  Bool.or(Bool.not(Budget.equal(pins, Budget.zero())), Bool.and(Bool.or(protected_kind(kind), path), Bool.not(Bool.and(String.eq(kind, "world"), world))))
+
 def protected_path(parts: +List<String>) -> Bool:
   Bool.not(List.is_empty(&2, String, Text.intersection(parts, protected_parts())))
 
@@ -118,6 +125,11 @@ type Run is Data:
 
 def active(state: String, current: Bool) -> Bool:
   Bool.or(current, String.eq(state, "active"))
+
+# Releasing a terminal child does not complete its parent or release other work.
+# Unknown run states remain active even when the operator proposes a release.
+def work_active(state: String, current: Bool, parent_terminal: Bool, released: Bool, retained: Bool) -> Bool:
+  Bool.or(retained, Bool.or(current, Bool.or(Bool.not(Text.contains(Con{"completed", Con{"cancelled", Nil{}}}, state)), Bool.and(Bool.not(parent_terminal), Bool.not(released)))))
 
 def active_fold(runs: +List<Run>, found: Bool) -> Bool:
   match runs:
@@ -341,6 +353,10 @@ def retention_dependencies(decision: Retention, +required: Bool) -> Retention:
       CaptureRetentionDeferRecovery{}
     case CaptureRetentionDeferLoss{}:
       CaptureRetentionDeferLoss{}
+
+# Foreground compaction cannot silently stand in for physical retirement.
+def compactable(availability: String, decision: String) -> Bool:
+  Bool.and(String.eq(availability, "intentionally-retired"), String.eq(decision, "CaptureRetentionCandidateMeaning"))
 
 def retention_admission(+guarantee: String, policy: Bool, dependencies: Bool, evidence: Bool, coverage: Bool, released: Bool, aware: Bool, recovery: Bool, loss: Bool) -> Retention:
   Bool.pick(Retention, policy,

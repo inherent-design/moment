@@ -7,6 +7,7 @@
 | Dependency | Consumer and update checks |
 | --- | --- |
 | MCP server/client 2.4.0 | One negotiated SDK surface: server is shipped, client is development-only. Check strict framing, schemas, structured results, legacy/modern negotiation, actual native discovery and installed-package calls together. |
+| `cross-spawn` 7.1.2 | Development MCP client's locked transitive process launcher. Includes the Windows command-escaping security fixes and resolved batch-file directory correction; retain structured program/argument invocation. Native qualification does not claim Windows support. |
 | TypeScript 7.0.2 | Strict public contracts, examples and companion declarations. Run `pnpm check:types`. |
 | `typescript-schema: npm:typescript@6.0.2` | Development-only compiler API for schema generation. The qualified TypeScript 7 package lacks `createProgram`/`createSourceFile`. Preserve the alias until the actual API works; do not downgrade the contract checker. |
 | Ajv 8.20.0 | Deterministic input/output and local schema validation. Preserve rejection of unsupported/remote/executable schemas, scalar coercion and condition bounds. |

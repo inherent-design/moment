@@ -2,8 +2,9 @@ import {readPrivateBytes} from './private-files.mjs';
 import {parseJson} from './wire.mjs';
 import {canonical,bytesDigest,fail} from './json.mjs';
 import {validateSurface} from './bindings.mjs';
-import {retainedCapture,captureFrontier} from './captures.mjs';
+import {retainedCapture,captureFrontier,captureNamespaceRule} from './captures.mjs';
 import * as core from './semantic-core.mjs';
+import {taskWorldFor} from './capture-worlds.mjs';
 
 const within=(path,parent)=>path===parent||path.startsWith(parent+'/');
 const live=pid=>{if(!Number.isSafeInteger(pid)||pid<1||pid>0x7fffffff)return false;try{process.kill(pid,0);return true;}catch{return false;}};
@@ -15,7 +16,7 @@ export async function reviewCaptureRetention(root,input,domain,{qualifiedRecover
   const budget=input.maximumBytes??16384;
   if(!Number.isSafeInteger(budget)||budget<1024||budget>65536)fail('LIMIT_EXCEEDED','Capture review budget must be1024–65536bytes');
   const policyBytes=readPrivateBytes(input.policyFile),custodyBytes=readPrivateBytes(input.custodyFile),policy=parseJson(policyBytes.toString('utf8')),custody=parseJson(custodyBytes.toString('utf8'));
-  validateSurface('CaptureMaintenancePolicy',policy);validateSurface('CaptureCustody',custody);
+  validateSurface('CaptureOperatorPolicy',policy);validateSurface('CaptureCustody',custody);
   const policyDigest=bytesDigest(policyBytes),custodyDigest=bytesDigest(custodyBytes),selectedScope=canonical(input.target);
   if(!policy.scope.some(target=>canonical(target)===selectedScope)||!custody.scope.some(target=>canonical(target)===selectedScope))fail('FORBIDDEN','Capture review is outside its operator policy/custody scope');
   if(custody.policyDigest!==policyDigest)fail('REVISION_CONFLICT','Capture custody names different policy bytes','refresh');
@@ -64,6 +65,8 @@ export async function reviewCaptureRetention(root,input,domain,{qualifiedRecover
     return available;
   }
   const policyEvidence=await evidenceAvailable(policy.authority),custodyEvidence=await evidenceAvailable(custody.evidence);
+  const namespaceRule=captureNamespaceRule(policy,manifest,head.digest);
+  const namespaceAdmitted=manifest.formatVersion!==3||!!namespaceRule&&await evidenceAvailable(namespaceRule.evidence)&&await evidenceAvailable(manifest.namespace.evidence);
   const originalClaims=new Set(),claimEvidence=new Map();
   for(const claim of manifest.claims){
     const preservation=claims.find(value=>value.id===claim.id);
@@ -71,14 +74,29 @@ export async function reviewCaptureRetention(root,input,domain,{qualifiedRecover
     claimEvidence.set(claim.id,evidence);
     if(core.captureSupportRequired(preservation?.support??'original',evidence,preservation?.limitations.some(value=>value.trim())??false))originalClaims.add(claim.id);
   }
-  const active=manifest.run.state==='active'||manifest.run.current||!['completed','cancelled'].includes(incident.value.status),states=new Map(),roots=[],originalRoots=[];
+  const work=policy.formatVersion===2?policy.work:[];
+  if(work.length>64)fail('LIMIT_EXCEEDED','Capture policy exceeds64 work scopes');
+  distinct(work.map(value=>canonical(value.target)),'work scope');
+  const role=work.find(value=>canonical(value.target)===selectedScope);
+  if(role&&(role.manifestDigest!==head.digest||role.runId!==manifest.run.id))fail('REVISION_CONFLICT','Capture work role names a different run or disposition','refresh');
+  const roleEvidence=role&&role.reason.trim()&&role.releaseWhen.trim()?await evidenceAvailable(role.evidence):false;
+  const active=core.captureWorkActive(manifest.run.state,manifest.run.current,['completed','cancelled'].includes(incident.value.status),role?.role==='released'&&roleEvidence===true,manifest.run.pins.length>0||!!role&&role.role!=='released'),states=new Map(),roots=[],originalRoots=[];
+  const worldGrants=policy.formatVersion===2?policy.worlds??[]:[],worldRelease=new Map();
+  if(worldGrants.length>16)fail('LIMIT_EXCEEDED','Task-world grants exceed16');
+  distinct(worldGrants.map(value=>canonical([value.target,value.id])),'task-world grant');
+  for(const world of manifest.taskWorlds??[]){
+    const grant=worldGrants.find(value=>canonical(value.target)===selectedScope&&value.id===world.id);
+    if(grant&&grant.manifestDigest!==head.digest)fail('REVISION_CONFLICT','Task-world role names a different disposition','refresh');
+    const evidence=!!grant&&await evidenceAvailable(world.creator)&&await evidenceAvailable(world.terminal)&&await evidenceAvailable(grant.evidence);
+    worldRelease.set(world.id,core.captureWorldReleased(true,evidence,grant?.role==='released',grant?.lossAcknowledged===true,!!policy.capacity));
+  }
   for(const payload of entries){
     const preservation=preservationFor(payload),guarantee=preservation?.guarantee??'original',selected=ids.includes(payload.id)||ids.includes(payload.parentTree);
     const supportIds=[...new Set([...payload.requiredBy,...manifest.claims.filter(claim=>claim.payloadIds.includes(payload.id)).map(claim=>claim.id)])],related=readers.filter(reader=>reader.payloadIds.includes(payload.id)||reader.payloadIds.includes(payload.parentTree));
     const support=selected&&preservation?await evidenceAvailable(preservation.evidence):false;
     let readerEvidence=true;if(selected)for(const reader of related)if(!await evidenceAvailable(reader.evidence))readerEvidence=false;
-    const protectedValue=core.captureProtection(payload)||core.captureProtectedPath(payload.path)||custody.exclusions.some(path=>core.captureExcluded(payload.kind==='tree',within(payload.path,path),within(path,payload.path)));
-    const facts={guarantee,protected:protectedValue,active,policy:selected&&policy.enabled&&!!rule&&policyEvidence&&core.textContains(policy.kinds,payload.kind),dependencies:true,evidence:support&&supportIds.every(claim=>originalClaims.has(claim)||claimEvidence.get(claim)===true),coverage:custody.consumers?.complete===true,released:core.captureCustody(policy,custody,live(custody.ownerPid))&&custodyEvidence&&related.every(reader=>reader.released)&&readerEvidence,aware:related.every(reader=>reader.representation==='disposition'),recovery:qualifiedRecoveryIds.has(payload.id),loss:preservation?.lossAcknowledged===true&&preservation.limitations.some(value=>value.trim())};
+    const world=taskWorldFor(manifest,payload),protectedValue=core.captureLifecycleProtection(payload,worldRelease.get(world?.id)===true)||custody.exclusions.some(path=>core.captureExcluded(payload.kind==='tree',within(payload.path,path),within(path,payload.path)));
+    const facts={guarantee,protected:protectedValue,active,policy:selected&&policy.enabled&&!!rule&&policyEvidence&&namespaceAdmitted&&core.textContains(policy.kinds,payload.kind),dependencies:true,evidence:support&&supportIds.every(claim=>originalClaims.has(claim)||claimEvidence.get(claim)===true),coverage:custody.consumers?.complete===true,released:core.captureCustody(policy,custody,live(custody.ownerPid))&&custodyEvidence&&related.every(reader=>reader.released)&&readerEvidence,aware:related.every(reader=>reader.representation==='disposition'),recovery:qualifiedRecoveryIds.has(payload.id),loss:preservation?.lossAcknowledged===true&&preservation.limitations.some(value=>value.trim())};
     const preliminary=core.captureRetention(facts);states.set(payload.id,{facts,supportIds,preservation,preliminary});
     const intrinsic=core.captureRequiredRoot(protectedValue,guarantee,supportIds.some(id=>originalClaims.has(id)));
     if(intrinsic)originalRoots.push(payload.id);

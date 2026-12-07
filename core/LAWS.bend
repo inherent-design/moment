@@ -941,6 +941,45 @@ law capture_assessment_budget_is_required:
   for changed: Bool
   {Core.capture_assessment(True{}, changed, False{}) == False{} : Bool}
 
+law capture_released_terminal_child_is_not_active:
+  {Core.capture_work_active("completed", False{}, False{}, True{}, False{}) == False{} : Bool}
+
+law capture_release_does_not_release_active_child:
+  {Core.capture_work_active("active", False{}, False{}, True{}, False{}) == True{} : Bool}
+
+law capture_release_does_not_release_current_child:
+  {Core.capture_work_active("completed", True{}, True{}, True{}, False{}) == True{} : Bool}
+
+law capture_retained_role_is_active:
+  {Core.capture_work_active("completed", False{}, True{}, True{}, True{}) == True{} : Bool}
+
+law capture_unknown_work_state_is_active:
+  {Core.capture_work_active("unknown", False{}, True{}, True{}, False{}) == True{} : Bool}
+
+law capture_compaction_requires_prior_retirement:
+  {Core.capture_compactable("present", "CaptureRetentionCandidateMeaning") == False{} : Bool}
+
+law capture_compaction_requires_meaning_admission:
+  {Core.capture_compactable("intentionally-retired", "CaptureRetentionKeepOriginal") == False{} : Bool}
+
+law capture_compaction_preserves_exact_recovery:
+  {Core.capture_compactable("referenced", "CaptureRetentionCandidateExact") == False{} : Bool}
+
+law capture_compaction_of_retired_meaning_is_useful:
+  {Core.capture_compactable("intentionally-retired", "CaptureRetentionCandidateMeaning") == True{} : Bool}
+
+law capture_world_unknown_role_held:
+  {Core.capture_world_released(True{}, True{}, False{}, True{}, True{}) == False{} : Bool}
+
+law capture_world_released_is_useful:
+  {Core.capture_world_released(True{}, True{}, True{}, True{}, True{}) == True{} : Bool}
+
+law capture_world_pins_preserved:
+  {Core.capture_lifecycle_protection("world", Budget.one(), True{}, True{}) == True{} : Bool}
+
+law capture_authored_inside_world_preserved:
+  {Core.capture_lifecycle_protection("authored", Budget.zero(), True{}, True{}) == True{} : Bool}
+
 law capture_excluded_ancestor_protects_member:
   {Core.capture_excluded(False{}, True{}, False{}) == True{} : Bool}
 

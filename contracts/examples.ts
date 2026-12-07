@@ -1,4 +1,5 @@
 import type { NativeConnection } from '../runtime/codex.mjs';
+import type {CaptureMaintenancePolicy,CaptureWorkPolicy,CaptureCompactionRequest,CaptureReadInput} from './captures.js';
 export type NativeInvocation = NativeConnection['invoke'];
 /** The adapter reports its consumed API contract independently of schema export. */
 export function nativeApiBasis(connection: NativeConnection, result: Awaited<ReturnType<NativeInvocation>>): [string, string] {
@@ -208,3 +209,16 @@ export const resourceRevision: Input<"context.limits"> = { contextId, expectedRe
 export const readCannotAssess: Input<"guidance.read"> = { contextId, invokeModel: true };
 // @ts-expect-error A ceiling revision cannot replace the context identity or policy.
 export const resourceCannotReparent: Input<"context.limits"> = { ...resourceRevision, policy: ref };
+
+const captureTarget={systemId:ref.systemId,contextId,incidentId:ref.id};
+const captureDigest='sha256:0000000000000000000000000000000000000000000000000000000000000000';
+export const legacyCapturePolicy:CaptureMaintenancePolicy={formatVersion:1,id:ref.id,revision:1,enabled:false,scope:[captureTarget],kinds:['archive'],maximumFiles:64,maximumBytes:1073741824,authority:evidence};
+export const releasedCaptureWork:CaptureWorkPolicy={...legacyCapturePolicy,formatVersion:2,effects:['compact'],work:[{target:captureTarget,manifestDigest:captureDigest,runId:'terminal-fixture',role:'released',reason:'Selected findings replace obsolete staging.',releaseWhen:'No selected current, fallback, recovery, or raw consumer remains.',evidence}]};
+export const compactRetiredEvidence:CaptureCompactionRequest={formatVersion:4,id:ref.id,target:captureTarget,manifestDigest:captureDigest,policyFile:'/explicit/private/policy.json',custodyFile:'/explicit/private/custody.json',payloadIds:['retired-frame-0001'],canonical:evidence,continuation:{summary:'Use the retained findings and explicit disposition history.',unresolved:[]}};
+export const historicalCaptureRead:CaptureReadInput={target:captureTarget,historical:{record:ref,digest:captureDigest},includeHistory:true};
+// @ts-expect-error Version1 policy cannot authorize the new compaction operation.
+export const legacyCannotCompact:CaptureMaintenancePolicy={...legacyCapturePolicy,effects:['compact']};
+// @ts-expect-error Observation retirement requires the version2 work policy and explicit support reconciliation.
+export const legacyCannotRetireObservation:CaptureMaintenancePolicy={...legacyCapturePolicy,kinds:['observation']};
+// @ts-expect-error A historical declaration cannot also select current lifecycle observations.
+export const historicalCannotInspectLiveLifecycle:CaptureReadInput={...historicalCaptureRead,includeLifecycle:true};

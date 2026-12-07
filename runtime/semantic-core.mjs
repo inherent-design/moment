@@ -616,6 +616,10 @@ const capturePayload=value=>({$:'CapturePayload',id:codecText(value.id),kind:cod
 const captureWord=value=>{if(!Number.isInteger(value)||value<0||value>0xffffffff)fail('INVALID_ARGUMENT','Capture file words must be unsigned32-bit observations');return value;};
 const captureFile=value=>({$:'CaptureFile',digest:'sha256:'+codecText(value.sha256),bytes:count(value.size),mode:captureWord(value.mode),uid:count(value.uid),gid:count(value.gid),flags:captureWord(value.flags),attrs:canonical(value.attrs)});
 export const captureProtectedParts=()=>textValues(Core.capture_protected_parts(),64);
+export function captureWorkActive(state,current,parentTerminal,released,retained){
+ if(typeof state!=='string'||[current,parentTerminal,released,retained].some(value=>typeof value!=='boolean'))fail('INVALID_ARGUMENT','Capture work requires an explicit state and boolean observations');
+ return coreBoolean(Core.capture_work_active(codecText(state),current,parentTerminal,released,retained));
+}
 export function captureSupportRequired(mode,evidence,limitations){
  if(typeof mode!=='string'||typeof evidence!=='boolean'||typeof limitations!=='boolean')fail('INVALID_ARGUMENT','Capture support requires an explicit mode and boolean observations');
  return coreBoolean(Core.capture_support_required(codecText(mode),evidence,limitations));
@@ -632,6 +636,15 @@ export function captureRetentionDependencies(decision,required){
  if(typeof required!=='boolean'||!captureRetentionTags.includes(decision))fail('INVALID_ARGUMENT','Capture dependency admission requires a known retention decision and a boolean observation');
  return captureTag(Core.capture_retention_dependencies({$:decision},required),captureRetentionTags);
 }
+export function captureCompactable(availability,decision){
+ if(typeof availability!=='string'||!captureRetentionTags.includes(decision))fail('INVALID_ARGUMENT','Capture compaction requires explicit availability and a known retention decision');
+ return coreBoolean(Core.capture_compactable(codecText(availability),codecText(decision)));
+}
+export function captureWorldReleased(...facts){
+ if(facts.length!==5||facts.some(value=>typeof value!=='boolean'))fail('INVALID_ARGUMENT','Task-world release requires explicit declared, evidence, role, loss and capacity observations');
+ return coreBoolean(Core.capture_world_released(...facts));
+}
+export const captureLifecycleProtection=(payload,world=false)=>coreBoolean(Core.capture_lifecycle_protection(codecText(payload.kind),count(payload.pins.length),captureProtectedPath(payload.path),world));
 export const captureAuthorityChange=method=>coreBoolean(Core.capture_authority_change(codecText(method)));
 export function captureAssessment(enabled,changed,budget){
  if([enabled,changed,budget].some(value=>typeof value!=='boolean'))fail('INVALID_ARGUMENT','Capture assessment requires explicit boolean observations');

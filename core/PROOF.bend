@@ -786,6 +786,33 @@ def Laws.capture_excluded_child_does_not_pin_container():
 def Laws.capture_assessment_unchanged_holds_rest(budget):
   {==}
 
+def Laws.capture_released_terminal_child_is_not_active():
+  {==}
+
+def Laws.capture_release_does_not_release_active_child():
+  {==}
+
+def Laws.capture_release_does_not_release_current_child():
+  {==}
+
+def Laws.capture_retained_role_is_active():
+  {==}
+
+def Laws.capture_unknown_work_state_is_active():
+  {==}
+
+def Laws.capture_compaction_requires_prior_retirement():
+  {==}
+
+def Laws.capture_compaction_requires_meaning_admission():
+  {==}
+
+def Laws.capture_compaction_preserves_exact_recovery():
+  {==}
+
+def Laws.capture_compaction_of_retired_meaning_is_useful():
+  {==}
+
 def Laws.capture_assessment_budget_is_required(changed):
   match changed:
     case False{}:
@@ -1113,4 +1140,16 @@ def Laws.capture_dependency_admission_blocks_needed_candidate():
   {==}
 
 def Laws.capture_dependency_admission_preserves_useful_candidate():
+  {==}
+
+def Laws.capture_world_unknown_role_held():
+  {==}
+
+def Laws.capture_world_released_is_useful():
+  {==}
+
+def Laws.capture_world_pins_preserved():
+  {==}
+
+def Laws.capture_authored_inside_world_preserved():
   {==}

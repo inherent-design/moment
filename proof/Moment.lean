@@ -1665,6 +1665,18 @@ def capObservation (kind : String) (present archive : Bool) : String :=
 def capExcluded (container under contains : Bool) : Bool :=
   if under then true else !container && contains
 def capAssessment (enabled changed budget : Bool) : Bool := enabled && changed && budget
+def capWorkActive (state : String) (current parentTerminal released retained : Bool) : Bool :=
+  retained || current || !(state == "completed" || state == "cancelled") || (!parentTerminal && !released)
+theorem cap_released_terminal_child : capWorkActive "completed" false false true false = false := by decide
+theorem cap_current_child_kept : capWorkActive "completed" true true true false = true := by decide
+theorem cap_retained_role_kept : capWorkActive "completed" false true true true = true := by decide
+theorem cap_active_child_kept : capWorkActive "active" false false true false = true := by decide
+theorem cap_unknown_child_kept : capWorkActive "unknown" false true true false = true := by decide
+#print axioms cap_released_terminal_child
+#print axioms cap_current_child_kept
+#print axioms cap_retained_role_kept
+#print axioms cap_active_child_kept
+#print axioms cap_unknown_child_kept
 theorem cap_assessment_unchanged_holds_rest (budget : Bool) : capAssessment true false budget = false := by cases budget <;> decide
 theorem cap_assessment_budget_required (changed : Bool) : capAssessment true changed false = false := by cases changed <;> decide
 #print axioms cap_assessment_unchanged_holds_rest
@@ -1753,6 +1765,22 @@ theorem cap_unknown_preservation_is_a_root : capRequiredRoot false "future" fals
 #print axioms cap_required_support_is_a_root
 #print axioms cap_unknown_preservation_is_a_root
 def capRetentionTags : List String := ["CaptureRetentionKeepProtected", "CaptureRetentionKeepActive", "CaptureRetentionKeepOriginal", "CaptureRetentionDeferUnsupported", "CaptureRetentionDeferPolicy", "CaptureRetentionDeferDependencies", "CaptureRetentionDeferEvidence", "CaptureRetentionDeferConsumers", "CaptureRetentionDeferRecovery", "CaptureRetentionDeferLoss", "CaptureRetentionCandidateExact", "CaptureRetentionCandidateRebuild", "CaptureRetentionCandidateMeaning"]
+def capWorldReleased (declared evidence released loss capacity : Bool) : Bool := declared && evidence && released && loss && capacity
+def capLifecycleProtection (kind : String) (pins : Nat) (path world : Bool) : Bool := pins != 0 || ((["authored","world","state","recovery","private"].contains kind || path) && !(kind == "world" && world))
+theorem cap_world_unknown_held : capWorldReleased true true false true true = false := by decide
+theorem cap_world_release_useful : capWorldReleased true true true true true = true := by decide
+theorem cap_world_pins_preserved : capLifecycleProtection "world" 1 true true = true := by decide
+theorem cap_authored_in_world_preserved : capLifecycleProtection "authored" 0 true true = true := by decide
+
+def capCompactable (availability decision : String) : Bool := availability == "intentionally-retired" && decision == "CaptureRetentionCandidateMeaning"
+theorem cap_compaction_prior_retirement : capCompactable "present" "CaptureRetentionCandidateMeaning" = false := by decide
+theorem cap_compaction_meaning_admission : capCompactable "intentionally-retired" "CaptureRetentionKeepOriginal" = false := by decide
+theorem cap_compaction_keeps_recovery : capCompactable "referenced" "CaptureRetentionCandidateExact" = false := by decide
+theorem cap_compaction_useful : capCompactable "intentionally-retired" "CaptureRetentionCandidateMeaning" = true := by decide
+#print axioms cap_compaction_prior_retirement
+#print axioms cap_compaction_meaning_admission
+#print axioms cap_compaction_keeps_recovery
+#print axioms cap_compaction_useful
 def capReductionCandidate (decision : String) : Bool := ["CaptureRetentionCandidateExact", "CaptureRetentionCandidateRebuild", "CaptureRetentionCandidateMeaning"].contains decision
 def capDependencyRoot (required container selected : Bool) (decision : String) : Bool :=
   if ["CaptureRetentionKeepProtected", "CaptureRetentionKeepActive", "CaptureRetentionKeepOriginal", "CaptureRetentionDeferUnsupported"].contains decision then true
@@ -3246,6 +3274,16 @@ def storageInitializationCases : IO Unit := do
         IO.println s!"case|stInitialization|{mask}|{version}|{stage}|{Moment.stInitialization (capFlag mask 0) (capFlag mask 1) version (if capFlag mask 2 then "memory" else "other") stage (if capFlag mask 3 then "system" else "other") "system" (if capFlag mask 4 then "plan" else "other") "plan"}"
 
 def captureRetentionCases : IO Unit := do
+  for mask in List.range 32 do
+    IO.println s!"case|capWorldReleased|{capFlag mask 0}|{capFlag mask 1}|{capFlag mask 2}|{capFlag mask 3}|{capFlag mask 4}|{Moment.capWorldReleased (capFlag mask 0) (capFlag mask 1) (capFlag mask 2) (capFlag mask 3) (capFlag mask 4)}"
+  for kind in ["world","authored","state","recovery","private","archive","cache","observation","binary"] do
+    for pins in [0,1] do
+      for path in [false,true] do
+        for world in [false,true] do
+          IO.println s!"case|capLifecycleProtection|{kind}|{pins}|{path}|{world}|{Moment.capLifecycleProtection kind pins path world}"
+  for availability in ["present", "exact-shared", "packed", "rebuild-only", "intentionally-retired", "referenced", "members"] do
+    for decision in Moment.capRetentionTags do
+      IO.println s!"case|capCompactable|{availability}|{decision}|{Moment.capCompactable availability decision}"
   for required in [false, true] do
     for container in [false, true] do
       for selected in [false, true] do
@@ -3262,6 +3300,12 @@ def captureRetentionCases : IO Unit := do
     for guarantee in ["original", "exact", "rebuild", "meaning", "future"] do
       for support in [false, true] do
         IO.println s!"case|capRequiredRoot|{guarded}|{guarantee}|{support}|{Moment.capRequiredRoot guarded guarantee support}"
+  for state in ["completed", "cancelled", "active", "unknown", ""] do
+    for current in [false, true] do
+      for parentTerminal in [false, true] do
+        for released in [false, true] do
+          for retained in [false, true] do
+            IO.println s!"case|capWorkActive|{state}|{current}|{parentTerminal}|{released}|{retained}|{Moment.capWorkActive state current parentTerminal released retained}"
   for mask in List.range 128 do
     IO.println s!"case|capScopeAdmission|{mask}|{Moment.capScopeAdmission (capFlag mask 0) (capFlag mask 1) (capFlag mask 2) (capFlag mask 3) (capFlag mask 4) (capFlag mask 5) (capFlag mask 6)}"
   for method in ["policy.activate", "grant.issue", "grant.revoke", "context.close", "context.limits", "graph.transact", "incident.update", "messages.send", "policy.publish", "future"] do
