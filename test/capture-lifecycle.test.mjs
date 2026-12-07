@@ -107,6 +107,8 @@ test('an explicitly admitted coordination cohort uses its original namespace and
  const plan=await planCaptureLifecycle(f.root,request,f.domain);assert.equal(plan.items.length,1,JSON.stringify(plan.deferred));assert.deepEqual(plan.roots,[cohort]);
  const done=await applyCaptureLifecycle(f.root,plan,f.domain);assert.equal(done.state,'complete');assert.equal(existsSync(join(cohort,'retire.jar')),false);assert.equal(readFileSync(join(cohort,'current.txt'),'utf8'),'Current independent work');assert.deepEqual(readFileSync(join(f.dir,'retire.jar')),f.bytes);
  const read=await captureRead(f.root,{target:f.target,maximumBytes:65536},f.domain);assert.equal(read.payloads[0].observation,'absent');assert.equal(read.manifest.namespace.path,next.namespace.path);
+ const currentHistory=await captureRead(f.root,{target:f.target,includeHistory:true,maximumBytes:65536},f.domain);assert.equal(currentHistory.history.digest,publication.digest);
+ const old=await captureRead(f.root,{target:f.target,historical:{record:currentHistory.history.record,digest:currentHistory.history.digest},maximumBytes:65536},f.domain);assert.equal(old.payloads[0].observation,'historical-declaration');assert.equal(old.manifest.payloads[0].availability.kind,'present');
 });
 
 test('namespaces refuse broad, protected, traversing, and cross-cohort declarations before native access',async t=>{

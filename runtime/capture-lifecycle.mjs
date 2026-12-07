@@ -179,6 +179,7 @@ export async function planCaptureRecovery(root,input,domain){
 function successor(retained,frontier,plan,evidenceRef,identities){
  const manifest=structuredClone(retained.manifest),changed=new Map(plan.items.map(item=>[item.targetId,item]));
  manifest.formatVersion=manifest.formatVersion===3?3:2;manifest.id=identities?.id??randomUUID();manifest.generation=core.counterNext(manifest.generation);manifest.previousDigest=retained.head.digest;
+ if(manifest.formatVersion===3)manifest.history={record:retained.head.record,digest:retained.head.digest,generation:retained.manifest.generation,limitations:['Prior availability is historical; its original paths are not a current presence or restoration observation.']};
  const update=payload=>{
   const row=changed.get(payload.id);if(!row)return payload;
   if(plan.operation==='materialize')return {...payload,availability:{kind:'present'}};
