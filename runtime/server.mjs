@@ -193,6 +193,9 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
             socket.end(JSON.stringify({ jsonrpc:'2.0',id:request.id,result })+'\n',()=>{ if(result.ok) setImmediate(()=>closeService().catch(()=>{ process.exitCode=1; })); });
             return;
           }
+          // Malformed method inputs are protocol refusals. Once the shape is
+          // valid, preserve the kernel's domain result and its recovery details.
+          validateBoundary(request.method,'input',request.params);
           const grant=session.grants?.[request.params?.contextId];
           let result=kernel.call(request.method,request.params,session.principalId,grant);
           if(request.method==='system.describe' && result.ok) {
@@ -204,7 +207,6 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
             result=await kernel.events.wait(request.params,session.principalId,grant,abort.signal);
           }
           armMaintenance();
-          if (!result.ok && result.error.code==='INVALID_ARGUMENT') { error(request.id,-32602,'Invalid params');return; }
           if (result.ok) {
             try { validateBoundary(request.method,'output',result.value); }
             catch { throw new Error('Implementation output does not match the installed contract'); }

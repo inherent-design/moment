@@ -11,7 +11,54 @@ import { runManagedCommand } from './commands.mjs';
 try {
   const [command,method,raw,...extra]=process.argv.slice(2);
   if (command==='--help' || command==='help' || !command) {
-    console.log('moment captures read|record|review|assessments|plan|apply|reconcile (use moment captures --help)\nmoment agents [operation-id] [--limit N] [--cursor CURSOR]\nmoment mcp [--profile continuity|operator]\nmoment guidance setup --context ID [--actions-only|--read-only] [--refs FILE] [--json]\nmoment guidance read --context ID [--location PATH] [--execution ID] [--maximum-bytes N] [--json]\nmoment guidance register|refresh|review --file PATH|- [--json]\nmoment memory on|off [--runtime ID] [--session ID] [--json]\nmoment memory configure --file PATH|- [--json]\nmoment memory focus --file PATH|- [--json]\nmoment memory assessments [--runtime ID] [--session ID] [--maximum-bytes N] [--json]\nmoment memory assessments --file PATH|- [--json]\nmoment memory read|status [--runtime ID] [--session ID] [--maximum-bytes N] [--sources JSON] [--working-set ID] [--sets] [--json]\nmoment memory hooks [--runtime ID] [--session ID] [--codex-home PATH] [--moment-home PATH]\nmoment memory hook [--runtime ID] [--session ID] [--codex-home PATH]\nmoment memory select --file PATH|- [--codex-home PATH] [--runtime ID] [--json]\nmoment memory observe|rebuild|cancel|reconcile --file PATH|- [--json]\nmoment storage plan [--enroll FILE] [--out FILE] [--json]\nmoment storage migrate --file PLAN [--json]\nmoment storage resume [--json]\nmoment status [--context ID] [--details] [--json]\nmoment show INCIDENT --context ID [--details] [--json]\nmoment stop [--json]\nmoment connect|disconnect --codex-home PATH --moment-home PATH [--apply] [--json]\nmoment serve | moment call <method> <params-json> | moment call <method> --file <path|-> | moment describe | moment credential <principal-id> <grant-bindings-json> | moment verifier <context-id>');
+    console.log(`Moment preserves work, evidence, and continuation in a local store.
+
+Inspect installed operations and retained work:
+  moment agents [operation-id] [--limit N] [--cursor CURSOR]
+  moment status [--context ID] [--details] [--json]
+  moment show INCIDENT --context ID [--details] [--json]
+
+Connect an MCP client or run the service:
+  moment connect|disconnect --codex-home PATH --moment-home PATH [--apply] [--json]
+  moment mcp [--profile continuity|operator]
+  moment serve
+  moment stop [--json]
+
+Connect/disconnect preview by default; --apply saves the owned registration.
+Saving configuration does not reload a client or replace a running service.
+Agents/status/help do not start the service; the first MCP domain call can.
+
+Read, enroll, or maintain session memory:
+  moment memory on|off [--runtime ID] [--session ID] [--json]
+  moment memory read|status [--runtime ID] [--session ID] [--maximum-bytes N] [--sources JSON] [--working-set ID] [--sets] [--json]
+  moment memory assessments [--runtime ID] [--session ID] [--maximum-bytes N] [--json]
+  moment memory assessments --file PATH|- [--json]
+  moment memory configure|focus|observe|rebuild|cancel|reconcile --file PATH|- [--json]
+  moment memory hooks [--runtime ID] [--session ID] [--codex-home PATH] [--moment-home PATH]
+  moment memory hook [--runtime ID] [--session ID] [--codex-home PATH]
+  moment memory select --file PATH|- [--codex-home PATH] [--runtime ID] [--json]
+
+Read or maintain registered guidance:
+  moment guidance setup --context ID [--actions-only|--read-only] [--refs FILE] [--json]
+  moment guidance read --context ID [--location PATH] [--execution ID] [--maximum-bytes N] [--json]
+  moment guidance register|refresh|review --file PATH|- [--json]
+
+Inspect or change captures and storage explicitly:
+  moment captures read|record|review|assessments|plan|apply|reconcile
+  moment captures --help
+  moment storage plan [--enroll FILE] [--out FILE] [--json]
+  moment storage migrate --file PLAN [--json]
+  moment storage resume [--json]
+
+Call the authenticated API:
+  moment describe
+  moment call <method> <params-json>
+  moment call <method> --file <path|->
+  moment credential <principal-id> <grant-bindings-json>
+  moment verifier <context-id>
+
+Use actual IDs and absolute paths where required. Preserve an uncertain write's
+exact request and reconcile it before retrying. See docs/reference/managed-integration.md.`);
   } else if(await runManagedCommand(process.argv.slice(2))) {
   } else {
     const fileMode=command==='call' && raw==='--file';

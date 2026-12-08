@@ -8,7 +8,7 @@ Qualification applies to an identified source, toolchain, artifact, environment 
 | --- | --- |
 | `pnpm install --frozen-lockfile` | Exact dependency graph with implicit lifecycle execution disabled. |
 | `pnpm check:quick` | Strict contracts and companion declarations, source/output coherence, deterministic bindings, docs and Knip. No runtime, proof, native process or security scan. |
-| `pnpm check` | Quick checks plus the ordinary runtime suite, with owned HOME/CODEX_HOME, stores, transports and child processes. No inference. |
+| `pnpm check` | Quick checks plus the ordinary runtime suite, with at most two test files running concurrently and owned HOME/CODEX_HOME, stores, transports and child processes. No inference. |
 | `pnpm build:core` | Compile the pinned Bend source into the actual runtime executable and manifest. Generation, not proof qualification. |
 | `pnpm test:proof` | Separate Bend kernel verdict, Lean dependency audit and named finite emitted/native comparisons. Requires explicit formal-tool setup. |
 | `pnpm check:package` | Exact archive closure, production-only installation, CLI/offline discovery, actual MCP/domain/client readback, retirement and independent TypeScript exports. |

@@ -500,8 +500,12 @@ export class Kernel {
   }
   incidentEvidence(snapshot,incident,evidence,access) {
     const decision=core.incidentEvidence(incident.status,evidence);
-    if(decision==='IncidentEvidenceMissing')fail('INVALID_ARGUMENT','Non-open creation requires attributable evidence');
-    if(decision==='IncidentCompletionMissing')fail('INVALID_ARGUMENT','Completion requires attributable evidence');
+    if(['IncidentEvidenceMissing','IncidentCompletionMissing'].includes(decision)) {
+      const missingSources=decision==='IncidentCompletionMissing';
+      const message=missingSources?'Completing an incident requires an accessible source reference in evidence.sources. Read the supporting record.':'Saving a non-open incident requires an evidence object. Completion also requires an accessible source reference in evidence.sources.';
+      const error=new DomainError('INVALID_ARGUMENT',message+' Submit the corrected request with the current revision and a new idempotency key.');
+      error.details={reason:decision,path:missingSources?'/evidence/sources':'/evidence'};throw error;
+    }
     for (const ref of evidence?.sources ?? []) {
       if (!access.canRead(ref)) fail('NOT_FOUND','Evidence is not accessible');
       this.lookup(snapshot,ref);

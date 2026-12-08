@@ -1,7 +1,7 @@
 {
   "name": "@inherent.design/moment",
   "version": "0.2.0-preview.4",
-  "description": "Local contextual memory, evidence, and governed coordination for agents",
+  "description": "Local work continuity, evidence, and governed coordination for agents",
   "type": "module",
   "license": "Apache-2.0",
   "scripts": {

@@ -14,7 +14,9 @@ mkdirSync(suiteHome,{mode:0o700});
 openHome({home:suiteHome,override:join(scratch,'primary')});
 const env=Object.fromEntries(Object.entries({PATH:process.env.PATH,HOME:suiteHome,CODEX_HOME:join(scratch,'codex'),USER:process.env.USER,LOGNAME:process.env.LOGNAME,TMPDIR:process.env.TMPDIR,LANG:process.env.LANG,LC_ALL:process.env.LC_ALL}).filter(([,v])=>v!==undefined));
 const files=script?[]:selected.length?selected:readdirSync(join(root,'test')).filter(f=>f.endsWith('.test.mjs')).sort().map(f=>join('test',f));
-const child=spawn(process.execPath,script?selected.slice(1):['--test',...files],{cwd:root,env,stdio:'inherit'});
+// Each file can own daemons, native adapters and SQLite stores. Bound the
+// number of concurrent files instead of scaling those resources to every CPU.
+const child=spawn(process.execPath,script?selected.slice(1):['--test','--test-concurrency=2',...files],{cwd:root,env,stdio:'inherit'});
 let interrupted=false;
 const forward=signal=>{interrupted=true;child.kill(signal);};
 const int=()=>forward('SIGINT'),term=()=>forward('SIGTERM');process.once('SIGINT',int);process.once('SIGTERM',term);

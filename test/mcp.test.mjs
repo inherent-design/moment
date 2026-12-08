@@ -113,6 +113,14 @@ test('actual SDK bridge shares admitted kernel results and preserves its service
   const mutation={contextId,expectedRevision:1,idempotencyKey:'save',id,incident};
   const saved=await invoke('incident.create',mutation);assert.equal(saved.structuredContent.result.ok,true);
   assert.deepEqual(saved.structuredContent.result,await native.call('incident.create',mutation));
+  const completion={contextId,expectedRevision:2,idempotencyKey:'completion-without-sources',incidentId:id,incident:{...incident,status:'completed'},evidence:{sources:[],method:'Private diagnostic fixture',artifactDigests:[]}};
+  const missingEvidence=await invoke('incident.update',completion);
+  assert.equal(missingEvidence.isError,true);
+  assert.equal(missingEvidence.structuredContent.result.error.details.reason,'IncidentCompletionMissing');
+  assert.equal(missingEvidence.structuredContent.result.error.details.path,'/evidence/sources');
+  assert.match(missingEvidence.structuredContent.result.error.message,/evidence\.sources/);
+  assert.deepEqual(missingEvidence.structuredContent.result,await native.call('incident.update',completion));
+  assert.deepEqual(missingEvidence.structuredContent.result,cliResult(root,'incident.update',completion));
   const attachment=await invoke('workspace.attach',{contextId,incidentId:id});
   assert.equal(attachment.structuredContent.result.value.attachment.incidentId,id);
   const description=await native.call('system.describe',{protocolVersion:'0.1'});

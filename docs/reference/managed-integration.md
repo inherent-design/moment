@@ -6,7 +6,7 @@ This document owns the managed MCP boundary, operation bindings, attachment, ser
 
 Codex owns model turns and native agent creation. Moment owns semantic state, permissions, evidence, scheduling, and effect recovery. A lightweight MCP bridge serves a configured Codex client and connects to one shared Moment service. Multiple bridges do not create independent stores or writers. `moment agents` and human commands project the same operation and outcome facts. The binding catalog is an internal Moment module, not a separate product or an executable language supplied by agents.
 
-The first target is the current Unix/macOS host and the pinned Node/pnpm toolchain. Use stdio only; HTTP hosting, OAuth, a browser UI, graphical/VM providers, peer exchange, a universal artifact store, and a replacement coding harness remain outside this upgrade. Real user installation is explicitly deferred; installation acceptance uses test-owned roots.
+The service targets macOS and Linux with the pinned Node/pnpm toolchain. The MCP transport uses stdio; HTTP hosting, OAuth, a browser UI, graphical/VM providers, peer exchange, a universal artifact store, and a replacement coding harness are outside this integration. Installer acceptance uses test-owned roots. Actual user installation and client loading require a separate explicit rollout.
 
 ## Binding catalog and provenance
 
@@ -175,3 +175,30 @@ The selected Moment home retains private ownership and interrupted-publication c
 Generate the owned entry through Codex in empty staging, then validate the combined configuration through Codex's parsed inventory. Editing a full staged configuration can normalize unrelated nested server tables. Preserve their original bytes instead. For an existing owned registration, remove only its unique exact receipt block and verify the remaining parsed inventory; a foreign, edited or ambiguous block cannot acquire ownership. Retain any inserted newline inside the owned block so disconnect restores a file without a final newline exactly.
 
 `pending.json` records transaction digests, expected identities and the owned receipt, never the whole user configuration. A subsequent apply in the same explicit roots completes an observed publication, or rebuilds a change proved not yet published. An external edit or changed custody yields `recovery_required` and preserves the journal. Preview reports recovery without changing it. Disconnect removes only the unchanged owned entry, preserving unrelated bytes/comments, runtime data, credentials, goals, provider evidence and any running shared service.
+
+## Updating Moment
+
+Package installation, saved MCP configuration, the running service, and each client's loaded bridge are separate states. An existing MCP entry contains an absolute CLI path and a catalog revision. Installing another package does not change that entry or replace a running service. A bridge and service with different catalogs refuse the connection; do not bypass that check.
+
+Finish or reconcile in-flight operations and pause clients that call Moment before switching builds. Retain their exact uncertain requests and recovery evidence. Inspect the current service with its existing launcher, then stop it through that same build before replacing the launcher:
+
+```sh
+moment status --details
+moment stop
+```
+
+Require confirmed retirement; a stop acknowledgment alone is insufficient. If the current launcher is incompatible with the running service, use the retained matching installation and inspect its status. Do not remove sockets, ownership records, or databases to force a cutover.
+
+For an installation managed by pnpm, install the selected public preview and regenerate the owned entry using that installation:
+
+```sh
+pnpm add --global @inherent.design/moment@preview
+moment connect --codex-home "$HOME/.codex" --moment-home "$HOME/.local/share/moment"
+moment connect --codex-home "$HOME/.codex" --moment-home "$HOME/.local/share/moment" --apply
+```
+
+Review the preview before applying. These roots are examples for the standard local installation; use the actual roots if configured elsewhere. A separately installed wrapper or checkout may precede the global package on `PATH`. Check `command -v moment` and invoke the intended installed CLI explicitly when necessary. The `connect` command requires the pinned Node.js runtime.
+
+Recreate each affected Moment bridge through the client's supported MCP reconnection, or close and reopen the TUI. The first domain call starts the matching shared service on demand. Verify the discovered catalog and an actual authorized read, such as attaching to known work and reading its continuation. A reload acknowledgment or a tool list alone does not prove a successful domain read. Existing work, saved policy, and credentials remain in the selected store; never reinitialize that store to resolve a version mismatch.
+
+Native memory hooks have their own launcher, retained client snapshot, and trust requirements. MCP registration does not install or refresh those hooks. Follow [session memory](integration.md#session-conversational-memory) when hooks are part of the selected rollout. Source checkout and exact-archive qualification remain in [release procedures](../development/releasing.md).
