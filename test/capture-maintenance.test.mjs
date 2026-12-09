@@ -154,6 +154,13 @@ test('native protection observes the admitted root rather than unrelated host an
  const protectedPath=join(root,'recipient-state/payload.jar');mkdirSync(join(root,'recipient-state'));writeFileSync(protectedPath,'Preserve operation state.');await assert.rejects(nativeCapture('inspect',{paths:[protectedPath],roots:[root],protectedPaths:[],maximumBytes:4096}),{code:'CAPABILITY_UNAVAILABLE'});
 });
 
+test('failed native-child custody persistence dispatches no frame and waits for actual child closure',nativeOptions,async t=>{
+ const f=await fixture(t);let child;
+ t.after(async()=>{if(child&&child.exitCode===null&&child.signalCode===null){await new Promise(resolve=>{child.once('close',resolve);child.kill('SIGKILL');});}});
+ await assert.rejects(nativeCapture('inspect',{paths:[f.source],roots:[f.dir],protectedPaths:[],maximumBytes:1048576},{onSpawn:owned=>{child=owned;throw Object.assign(new Error('Owned custody journal could not be persisted'),{code:'ENOSPC'});}}),error=>error.code==='CAPABILITY_UNAVAILABLE');
+ assert.ok(child.exitCode!==null||child.signalCode!==null,'A rejected observation is not proof that its child stopped');assert.ok(existsSync(f.source));
+});
+
 test('owned process interruption at durable native phases reconciles the exact plan without losing either original',nativeOptions,async t=>{
   for(const phase of ['staging','prepared','swapped','deleted']){
     const f=await fixture(t),plan=await planCaptureMaintenance(f.root,f.request,f.domain),driver=join(f.root,'driver.py'),implementation=fileURLToPath(new URL('../runtime/capture-native.py',import.meta.url));

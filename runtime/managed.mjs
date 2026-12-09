@@ -1,4 +1,5 @@
 import {captureRead,retainedCapture} from './captures.mjs';
+import {publishHousekeeping,readHousekeeping} from './housekeeping-records.mjs';
 import { join } from 'node:path';
 import { inspectHome } from './home.mjs';
 import { identifyProject,associatedProjectIds } from './projects.mjs';
@@ -187,6 +188,13 @@ export function createManaged({root,credentialFile=process.env.MOMENT_CREDENTIAL
       else {
         const s=await session();
         if(operation==='captures.read'){if(input.target.systemId!==s.description.systemId)notFound();value=await captureRead(s.home.root,input,s.domain);}
+        else if(operation==='housekeeping.read'){if(input.target.systemId!==s.description.systemId)notFound();value=await readHousekeeping(s.home.root,input,s.domain);}
+        else if(operation==='housekeeping.record'){
+          if(input.experiment.target.systemId!==s.description.systemId)notFound();
+          const owner=readCredential(join(s.home.root,'runtime/owner.json'));
+          if(s.description.principalId!==owner.principalId||s.description.grants)fail('FORBIDDEN','Housekeeping publication requires the selected local operator; no owner fallback');
+          value=await publishHousekeeping(s.home.root,input,s.domain);
+        }
         else if(operation==='workspace.attach') value=await attach(s,input);
         else if(operation==='workspace.read') value=await read(s,input);
         else value=await s.domain(operation,input);

@@ -66,6 +66,13 @@ const mutation = { contextId: id, expectedRevision: integer, idempotencyKey: str
 const page = { type: 'integer', minimum: 1, maximum: 100 };
 export const primitives={Id:id,Digest:hash,Revision:integer,Instant:instant,Cursor:string};
 export const inputSchemas = {
+  'housekeeping.record':object({contextId:id,expectedRevision:integer,idempotencyKey:{...string,maxLength:96},id,experiment:true}),
+  'housekeeping.read':object({target:object({systemId:id,contextId:id,incidentId:id})},{record:reference('Ref'),maximumBytes:{type:'integer',minimum:1024,maximum:65536}}),
+  'housekeeping.status':object({},{job:{...string,maxLength:128},proposalDigest:hash,maximumBytes:{type:'integer',minimum:1024,maximum:65536}}),
+  'housekeeping.acquire':{anyOf:[object({kind:{const:'artifacts'},expectedRevision:integer,idempotencyKey:string,holder:string,target:object({systemId:id,contextId:id,incidentId:id}),manifestDigest:hash,payloadIds:{...array(string),minItems:1,maxItems:31,uniqueItems:true},mode:enumeration('read','write')},{support:{type:'boolean'}}),object({kind:{const:'capacity'},expectedRevision:integer,idempotencyKey:string,holder:string,bytes:integer,recoveryBytes:integer})]},
+  'housekeeping.enroll':object({producer:{...string,minLength:1,maxLength:128},target:object({systemId:id,contextId:id,incidentId:id}),record:reference('Ref'),manifestDigest:hash,completion:object({writerReleased:{const:true},wrapperPid:{type:'integer',minimum:1,maximum:2147483647},nativePids:{...array({type:'integer',minimum:1,maximum:2147483647}),maxItems:64,uniqueItems:true},major:{type:'boolean'}})}),
+  'housekeeping.verify':object({id,contextId:id,expectedRevision:integer,idempotencyKey:{...string,maxLength:64},parent:object({systemId:id,contextId:id,incidentId:id}),sharedInput:object({target:object({systemId:id,contextId:id,incidentId:id}),payloadId:string}),expectedDigest:hash,category:string,order:integer,question:string,nextAction:string,maximumInputBytes:integer,maximumOutputBytes:integer,recoveryBytes:integer},{scratchBytes:integer}),
+  'housekeeping.release':{anyOf:[object({kind:{const:'artifacts'},expectedRevision:integer,idempotencyKey:string,leases:{type:'array',minItems:1,maxItems:64}}),object({kind:{const:'capacity'},expectedRevision:integer,idempotencyKey:string,reservation:true})]},
   'system.describe': object({ protocolVersion: { const: '0.1' } },{includeCapabilities:{type:'boolean'}}),
   'service.stop': object({ expectedInstanceId: id }),
   'memory.read':object({session:reference('MemorySession')},{sourceIds:{...array(string),maxItems:100,uniqueItems:true},maximumBytes:{type:'integer',minimum:1,maximum:262144},workingSetId:{...string,maxLength:128},includeWorkingSets:{type:'boolean'}}),

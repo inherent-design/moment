@@ -68,7 +68,7 @@ export function nativeCapture(operation,input,{python='/usr/bin/python3',adapter
   const loader=`import sys;__file__=${JSON.stringify(adapter)};sys.argv[0]=__file__;exec(compile(sys.stdin.buffer.read(${code.length}),__file__,'exec'))`;
   return new Promise((resolve,reject)=>{
     const child=spawn(python,['-I','-c',loader,operation],{env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin',LANG:'C.UTF-8'},stdio:['pipe','pipe','pipe',...(scoped?['pipe']:[])]});
-    let output='',diagnostic='',finished=false,expired=false,boundaryError;
+    let output='',diagnostic='',finished=false,expired=false,boundaryError,dispatchError;
     const timer=setTimeout(()=>{expired=true;child.kill('SIGKILL');},timeoutMillis);
     child.stdout.on('data',b=>{output+=b;if(Buffer.byteLength(output)>524288){expired=true;child.kill('SIGKILL');}});
     child.stderr.on('data',b=>{if(diagnostic.length<8192)diagnostic+=b.toString().slice(0,8192-diagnostic.length);});
@@ -91,10 +91,18 @@ export function nativeCapture(operation,input,{python='/usr/bin/python3',adapter
     child.once('error',()=>done(new DomainError('CAPABILITY_UNAVAILABLE','Selected native capture adapter could not start')));
     child.once('close',()=>{
       if(expired)return done(new DomainError('OUTCOME_UNKNOWN','Owned capture adapter stopped without a complete observation; retain the exact plan/journal','reconcile'));
+      if(dispatchError)return done(dispatchError);
       try{const result=parseJson(output);if(!result.ok)return done(boundaryError??new DomainError(result.error.code,result.error.message,result.error.retry));if(boundaryError)return done(new DomainError('OUTCOME_UNKNOWN','Native capture reported success after refused boundary admission; preserve its exact journal','reconcile'));done(null,result.value);}
       catch{return done(new DomainError('OUTCOME_UNKNOWN','Capture adapter output is unavailable; preserve its exact journal','reconcile'));}
     });
-    child.stdin.on('error',()=>{});onSpawn(child);child.stdin.end(Buffer.concat([code,Buffer.from(canonical(frame))]));
+    child.stdin.on('error',()=>{});
+    try{onSpawn(child);}catch(error){
+      dispatchError=new DomainError('CAPABILITY_UNAVAILABLE','Native child custody could not be retained; no input frame was dispatched','reconcile');dispatchError.details={cause:error.code??'CUSTODY_PERSISTENCE_FAILED'};
+      // Empty input lets this exact owned child close. Do not return merely
+      // because the custody observer threw, or dispatch an unrecorded effect.
+      child.stdin.end();return;
+    }
+    child.stdin.end(Buffer.concat([code,Buffer.from(canonical(frame))]));
   });
 }
 

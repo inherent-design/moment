@@ -43,6 +43,13 @@ Read or maintain registered guidance:
   moment guidance read --context ID [--location PATH] [--execution ID] [--maximum-bytes N] [--json]
   moment guidance register|refresh|review --file PATH|- [--json]
 
+Read experiment packages or coordinate bounded work:
+  moment housekeeping --help
+  moment housekeeping status [--job ID] [--proposal DIGEST] [--maximum-bytes N] [--json]
+  moment housekeeping record|enroll|verify|acquire|release --file PATH [--json]
+  moment housekeeping read --context ID --incident ID [--record REF_JSON] [--maximum-bytes N] [--json]
+  Publishing a package does not enable background preparation or execution.
+
 Inspect or change captures and storage explicitly:
   moment captures read|record|review|assessments|plan|apply|reconcile
   moment captures --help

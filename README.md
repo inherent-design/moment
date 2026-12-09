@@ -51,7 +51,13 @@ To run a service explicitly in the foreground, use `moment serve`. In another te
 
 Moment records findings, independent claims, and whether supporting bytes remain available. A retained finding need not promise that every historical environment can be launched again. Capture retirement requires an explicit scope, current authority, consumer and keeper checks, acknowledged loss or tested recovery, and a settled operation receipt.
 
-The foreground retirement route selects at most 64 files per operation. That is a safety limit, not a bulk-throughput promise. Large operations can be slow or stop for changed authority; use the supported same-plan recovery path when required. There is no general orphan purge, automatic cleanup worker, or host-wide free-space guarantee. See [capture preservation and limits](docs/reference/captures.md).
+The foreground retirement route selects at most 64 files per operation. That is a safety limit, not a bulk-throughput promise. Large operations can be slow or stop for changed authority; use the supported same-plan recovery path when required. There is no general orphan purge or host-wide free-space guarantee. Separately enrolled [housekeeping](docs/reference/housekeeping.md) can prepare and execute bounded maintenance; absent configuration remains disabled. See [capture preservation and limits](docs/reference/captures.md).
+
+## Coordinate experiments
+
+Use `moment housekeeping record` to retain a compact outcome and resumption package, and `moment housekeeping read` to recover it. `acquire` and `release` coordinate declared readers/writers or capacity; they do not grant file access or cleanup permission. `moment housekeeping status --json` reports current component state and recovery obligations and may start the matching service.
+
+The operator profile also exposes explicit verification and sealed-producer enrollment. Background preparation, execution, and producer families each need their own configuration and current admission. Package updates do not enable them or rebind a source-qualified enrollment. See [housekeeping and experiment continuity](docs/reference/housekeeping.md).
 
 ## Develop and verify
 

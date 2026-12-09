@@ -74,7 +74,13 @@ export function createService({ root, credentialFile=process.env.MOMENT_CREDENTI
           return health('ready','Authenticated service is ready',{instanceId:value.instanceId,catalog:value.catalog});
         } catch(error) {
           if (!['OUTCOME_UNKNOWN','ENOENT'].includes(error.code)) return health('unavailable','Selected credentials are unavailable; repair that credential without falling back to the owner');
-          if (claim?.live) return health('unavailable','A live owner did not answer authenticated readiness within the read deadline; preserve its custody and inspect service status');
+          if (claim?.live) {
+            // The database claim can precede listening on a replacement socket.
+            // Only an observed pre-connect absence/refusal is a startup hint;
+            // authenticated/malformed/late replies retain their actual refusal.
+            if(error.transport?.connected===false&&['ENOENT','ECONNREFUSED'].includes(error.transport.code))return health('starting','A live owner has not opened its socket yet; wait for authenticated readiness without replacing custody');
+            return health('unavailable','A live owner did not answer authenticated readiness within the read deadline; preserve its custody and inspect service status');
+          }
           // A refused stale socket is safe for serve() to recheck. A live socket
           // without a claim cannot be adopted based on failed authentication.
           const { default:net }=await import('node:net');

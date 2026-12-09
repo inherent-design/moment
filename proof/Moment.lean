@@ -2028,6 +2028,64 @@ theorem st_initialization_has_a_useful_forward_path : stInitialization true true
 #print axioms st_initialization_requires_absent_source
 #print axioms st_initialization_remains_bound_to_plan
 #print axioms st_initialization_has_a_useful_forward_path
+
+def hkDecision (role : String) (guarded selected terminal sealed coverage required readers policy evidence loss : Bool) : String :=
+  if guarded || ["source","world","state","recovery","private","release"].contains role then "HousekeepingKeepProtected"
+  else if required then "HousekeepingKeepRequired"
+  else if selected && role == "environment" then "HousekeepingKeepSelected"
+  else if !terminal then "HousekeepingKeepActive"
+  else if !["environment","staging","intermediate"].contains role then "HousekeepingDeferClassification"
+  else if !(sealed && evidence) then "HousekeepingDeferEvidence"
+  else if !coverage then "HousekeepingDeferCoverage"
+  else if !policy then "HousekeepingDeferPolicy"
+  else if readers then "HousekeepingDeferReaders"
+  else if loss then "HousekeepingCandidate" else "HousekeepingDeferLoss"
+
+def hkIndexRoot (role : String) (selected terminal obligation : Bool) : Bool :=
+  obligation || !terminal || ["result","witness","shared-input"].contains role || (selected && role == "environment")
+
+def hkUseRoot (use : String) : Bool := use == "support" || use == "pin"
+
+theorem hk_original_obligation_is_a_root (role : String) (selected terminal : Bool) : hkIndexRoot role selected terminal true = true := by simp [hkIndexRoot]
+theorem hk_staging_not_an_implicit_root (selected : Bool) : hkIndexRoot "staging" selected true false = false := by simp [hkIndexRoot]
+theorem hk_support_root : hkUseRoot "support" = true := rfl
+theorem hk_pin_root : hkUseRoot "pin" = true := rfl
+theorem hk_mention_not_root : hkUseRoot "mention" = false := rfl
+#print axioms hk_original_obligation_is_a_root
+#print axioms hk_staging_not_an_implicit_root
+#print axioms hk_support_root
+#print axioms hk_pin_root
+#print axioms hk_mention_not_root
+
+def hkAcquire (held writer retiring write : Bool) : Bool :=
+  !retiring && !writer && !(write && held)
+
+def hkCapacity (available : Nat) (reservations : List Nat) : Bool :=
+  decide (reservations.sum ≤ 9007199254740991) && decide (reservations.sum ≤ available)
+
+theorem hk_protected_precedes_policy (role : String) (s t z c r u p e l : Bool) :
+  hkDecision role true s t z c r u p e l = "HousekeepingKeepProtected" := by simp [hkDecision]
+theorem hk_retiring_blocks_acquire (held writer write : Bool) : hkAcquire held writer true write = false := by simp [hkAcquire]
+theorem hk_reader_can_share : hkAcquire true false false false = true := rfl
+theorem hk_capacity_overflow_refuses : hkCapacity 9007199254740991 [9007199254740991,1] = false := by decide
+#print axioms hk_protected_precedes_policy
+#print axioms hk_retiring_blocks_acquire
+#print axioms hk_reader_can_share
+#print axioms hk_capacity_overflow_refuses
+
+def hkPressure (active : Bool) (available low target : Nat) : Bool :=
+  if available ≤ low then true else if target ≤ available then false else active
+
+theorem hk_pressure_enters_low (active : Bool) (available low target : Nat) (h : available ≤ low) :
+  hkPressure active available low target = true := by simp [hkPressure, h]
+theorem hk_pressure_clears_target (active : Bool) (available low target : Nat) (h : low < available) (t : target ≤ available) :
+  hkPressure active available low target = false := by simp [hkPressure, Nat.not_le_of_lt h, t]
+theorem hk_pressure_middle_preserves (active : Bool) (available low target : Nat) (h : low < available) (t : available < target) :
+  hkPressure active available low target = active := by simp [hkPressure, Nat.not_le_of_lt h, Nat.not_le_of_lt t]
+#print axioms hk_pressure_enters_low
+#print axioms hk_pressure_clears_target
+#print axioms hk_pressure_middle_preserves
+
 end Moment
 
 def schLives : List (Moment.SchLife × String) := [(.active,"active"),(.completed,"completed"),(.cancelled,"cancelled")]
@@ -3314,7 +3372,30 @@ def captureRetentionCases : IO Unit := do
     for mask in List.range 1024 do
       IO.println s!"case|capRetention|{gi}|{mask}|{Moment.capRetention guarantee (capFlag mask 0) (capFlag mask 1) (capFlag mask 2) (capFlag mask 3) (capFlag mask 4) (capFlag mask 5) (capFlag mask 6) (capFlag mask 7) (capFlag mask 8) (capFlag mask 9)}"
 
+def housekeepingCases : IO Unit := do
+  for role in ["shared-input","environment","staging","intermediate","result","witness","source","world","state","recovery","private","release","unknown","future"] do
+    for mask in List.range 8 do
+      IO.println s!"case|hkIndexRoot|{role}|{mask}|{Moment.hkIndexRoot role (capFlag mask 0) (capFlag mask 1) (capFlag mask 2)}"
+  for use in ["mention","support","runtime","pin","future",""] do
+    IO.println s!"case|hkUseRoot|{use}|{Moment.hkUseRoot use}"
+  for role in ["environment","staging","world","unknown"] do
+    for mask in List.range 1024 do
+      IO.println s!"case|hkDecision|{role}|{mask}|{Moment.hkDecision role (capFlag mask 0) (capFlag mask 1) (capFlag mask 2) (capFlag mask 3) (capFlag mask 4) (capFlag mask 5) (capFlag mask 6) (capFlag mask 7) (capFlag mask 8) (capFlag mask 9)}"
+  for mask in List.range 16 do
+    IO.println s!"case|hkAcquire|{mask}|{Moment.hkAcquire (capFlag mask 0) (capFlag mask 1) (capFlag mask 2) (capFlag mask 3)}"
+  for available in [0,1,100,9007199254740991] do
+    for (reservations,index) in [[],[0],[30,20,40],[30,20,51],[9007199254740991,1]].zipIdx do
+      IO.println s!"case|hkCapacity|{available}|{index}|{Moment.hkCapacity available reservations}"
+  let quantities := [0,1,2,5,4294967295,4294967296,9007199254740990,9007199254740991]
+  for active in [false,true] do
+    for available in quantities do
+      for low in quantities do
+        for target in quantities do
+          if low ≤ target then
+            IO.println s!"case|hkPressure|{active}|{available}|{low}|{target}|{Moment.hkPressure active available low target}"
+
 def main : IO Unit := do
+  housekeepingCases
   foundationalCases
   memoryAdapterCases
   memoryRetentionCases

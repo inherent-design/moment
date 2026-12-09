@@ -11,7 +11,9 @@ Qualification applies to an identified source, toolchain, artifact, environment 
 | `pnpm check` | Quick checks plus the ordinary runtime suite, with at most two test files running concurrently and owned HOME/CODEX_HOME, stores, transports and child processes. No inference. |
 | `pnpm build:core` | Compile the pinned Bend source into the actual runtime executable and manifest. Generation, not proof qualification. |
 | `pnpm test:proof` | Separate Bend kernel verdict, Lean dependency audit and named finite emitted/native comparisons. Requires explicit formal-tool setup. |
-| `pnpm check:package` | Exact archive closure, production-only installation, CLI/offline discovery, actual MCP/domain/client readback, retirement and independent TypeScript exports. |
+| `pnpm check:package` | Exact archive closure, production-only installation, CLI/offline discovery, actual MCP/domain/client readback, and independent TypeScript exports. On Darwin, the installed CLI also qualifies native family enrollment/retirement, the original negative, actual daemon restart, and useful fresh resumption. |
+| `pnpm test --script verification/housekeeping-growth.mjs ENVELOPE REPORT` | Explicit predeclared eight-cycle verifier growth comparison in owned stores, actual native retirement, allocation and scheduled foreground observations, and useful resumption. Writes a new private report; no host installation or general performance/private-allocation claim. |
+| `pnpm test --script verification/housekeeping-pressure.mjs REPORT` | Explicit Darwin-only 64 MiB owned filesystem: real full-volume capacity refusal, scratch ENOSPC/prefix retention, and same-inode resumption after removing only test filler. The ledger/report stay outside the full filesystem; no production-store durability or host cleanup claim. |
 | `pnpm check:release` | Refuse a publication receipt with changed source/catalog or archive bytes. Does not publish. |
 | `pnpm test:integration` | Actual read-only Codex configuration commands in owned roots; installer preview/apply/retry/remove and recovery. No inference or primary configuration change. |
 | `pnpm test:codex-protocol` | Separate unauthenticated native stdio handshake and consumed API validation. |
@@ -65,6 +67,8 @@ Storage tests cover independently decoded pooled values, exact historical identi
 
 Lifecycle checks exercise actual Darwin restoration, classified raw retirement, no-overwrite materialization and additive availability through kernel, CLI and managed readers. Separate cases cover deferred dependents, selected versus unrelated consumers, lost evidence/publication acknowledgments, retained scope ownership, concurrent controller refusal and fresh-authority recovery of an unchanged quarantine. Native interruption tests instrument owned adapter copies; production exposes no fault switch. These are isolated fixtures, not evidence of installed enrollment, a live closed-capture canary or background maintenance.
 
+The housekeeping controller-death case stops only its owned controller after the actual native adapter has quarantined an original. It observes the controller's close and every recorded native PID's absence before recovery, rejects the stale authority, and qualifies fresh-authority reconciliation of the unchanged plan plus managed availability and reservation settlement. Refused producer-admission cases separately distinguish never-started failures from lost acquisition acknowledgments with actual retained handles. They establish neither host-wide custody nor power-loss recovery.
+
 Capture assessment tests exercise coalesced notifications, current support withdrawal, unchanged holds across restart, persistent hourly budgets, atomic custody-file replacement, and opt-out during both observation and failure. The owned daemon case observes work closure and a recorded consumer release without a payload effect. The corresponding Bend/Lean gate requires enabled, changed inputs and available budget; native observation, filesystem notifications and actual current authority remain explicit obligations. These fixtures establish neither production enrollment nor a real external-reader release.
 
 ## Session-memory candidate
@@ -84,6 +88,8 @@ Registered-source checks separate discovery, refresh, quotation anchoring, sourc
 ## Artifact and native evidence
 
 Public preview `0.1.0-preview.3` qualified its exact 443,502-byte archive on macOS arm64 and Linux and verified public registry integrity/installation. Its source passed 340 macOS tests; Linux passed 334 with six Darwin skips. Its package closure contained 87 sources. These observations belong to that release, not newer candidates.
+
+The release compatibility baseline retains the implemented operation sets of public M2 and the supported installed housekeeping build. Source tests and the actual installed-package description must include their union; the original M2-only method set is a negative control. These checks establish method/profile availability alongside the individual request, recovery, and result tests; they are not a general semantic-equivalence proof.
 
 The archive check preserves manifest bytes and the packed lockfile fallback. Changed checkout locks, corrupt/missing fallback bytes and symlink substitutes refuse. SDK tests exercise negotiated legacy/modern protocols; native qualification records the actual version and admitted result. The former fixed 15-tool native MCP expectation reproduced refusal of a connected 26-tool bridge. The qualifier now derives expectations from the catalog and distinguishes protocol-only completion from authenticated parent/child work.
 

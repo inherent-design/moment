@@ -46,7 +46,7 @@ test('offline bindings discovery does not initialize or start a personal store',
   const parent=mkdtempSync(join(tmpdir(),'moment-offline-'));t.after(()=>rmSync(parent,{recursive:true,force:true}));
   const root=join(parent,'absent');
   const result=await createManaged({root}).call('bindings.discover',{});
-  assert.equal(result.ok,true);assert.equal(result.value.exposedOperations.length,26);assert.ok(result.value.exposedOperations.includes('memory.read'));assert.ok(result.value.exposedOperations.includes('memory.assessments.read'));assert.ok(result.value.exposedOperations.includes('memory.focus'));assert.ok(result.value.exposedOperations.includes('memory.configure'));assert.ok(result.value.exposedOperations.includes('guidance.review'));assert.equal(existsSync(root),false);
+  assert.equal(result.ok,true);assert.equal(result.value.exposedOperations.length,31);assert.ok(result.value.exposedOperations.includes('housekeeping.record'));assert.ok(result.value.exposedOperations.includes('housekeeping.read'));assert.ok(result.value.exposedOperations.includes('memory.read'));assert.ok(result.value.exposedOperations.includes('memory.assessments.read'));assert.ok(result.value.exposedOperations.includes('memory.focus'));assert.ok(result.value.exposedOperations.includes('memory.configure'));assert.ok(result.value.exposedOperations.includes('guidance.review'));assert.equal(existsSync(root),false);
 });
 
 test('native context reads discover capture disposition and deny its body under current delegated authority',async t=>{

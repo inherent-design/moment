@@ -1,6 +1,8 @@
 import type {CaptureReadInput,CapturePacket} from './captures.js';
+import type {HousekeepingPublication,HousekeepingPublicationResult,HousekeepingReadInput,HousekeepingPacket,HousekeepingPreparationStatus,HousekeepingAcquire,HousekeepingAcquireResult,HousekeepingRelease,HousekeepingReleaseResult,HousekeepingVerifyInput,HousekeepingVerifyResult,HousekeepingEnrollment,HousekeepingEnrollmentResult} from './housekeeping.js';
 export type * from './captures.js';
-/** Moment 0.1 draft. Shapes are normative; reference documents own semantics. */
+export type * from './housekeeping.js';
+/** Public protocol 0.1 shapes; reference documents own semantics. Availability is catalogued separately. */
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type Id = string;
 export type Digest = string;
@@ -508,6 +510,8 @@ export interface ContextPacket {
 }
 /** Adapter operations, distinct from kernel RPCs; transport identity is never an input. */
 export interface ManagedMethods {
+  "housekeeping.record": {input:HousekeepingPublication; output:HousekeepingPublicationResult};
+  "housekeeping.read": {input:HousekeepingReadInput; output:HousekeepingPacket};
   "captures.read": {input:CaptureReadInput; output:CapturePacket};
   "bindings.discover": { input: { operationId?: SurfaceOperation; cursor?: Cursor; limit?: number }; output: BindingPage };
   "workspace.attach": { input: WorkspaceSelection; output: AttachmentResult };
@@ -934,6 +938,11 @@ export interface Methods {
     output: { systemId: Id; protocolVersion: "0.1"; methods: string[]; implementationVersion: string; catalog?: CatalogIdentity; instanceId?: Id; principalId?: Id; grants?: { [contextId: string]: Ref }; captureAdmission?:'scoped-v1' };
   };
   "service.stop": { input: { expectedInstanceId: Id }; output: { accepted: true; instanceId: Id } };
+  "housekeeping.enroll": {input:HousekeepingEnrollment; output:HousekeepingEnrollmentResult};
+  "housekeeping.verify": {input:HousekeepingVerifyInput; output:HousekeepingVerifyResult};
+  "housekeeping.acquire": {input:HousekeepingAcquire; output:HousekeepingAcquireResult};
+  "housekeeping.release": {input:HousekeepingRelease; output:HousekeepingReleaseResult};
+  "housekeeping.status": {input:{job?:string; proposalDigest?:Digest; maximumBytes?:number}; output:HousekeepingPreparationStatus};
   "memory.read": { input: MemoryRead; output: MemoryPacket };
   "memory.assessments.read": { input: MemoryAssessmentsRead; output: MemoryAssessmentPacket };
   "memory.focus": { input: MemoryFocus; output: MemoryFocusResult };

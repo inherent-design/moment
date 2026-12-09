@@ -8,11 +8,11 @@
   "sources": [
     {
       "path": "core/LAWS.bend",
-      "digest": "sha256:2da4b0572d55620db2d5490d2355c2ae707e6caefeb5fbc74f6f98539ccc2c90"
+      "digest": "sha256:834754ce103e5bd3d581f9224021c3ef3017330c9fe9c6cd0e2ca3d89820a93a"
     },
     {
       "path": "core/PROOF.bend",
-      "digest": "sha256:cfc932d5f298a88a75c08ab70c7b5306c9b9436ed80f97b0c833d229b098021e"
+      "digest": "sha256:d03598e5a29f957eec8141ae5ebc863896ff287aaec334412110e4bee53b86f2"
     },
     {
       "path": "core/accounting.bend",
@@ -47,6 +47,10 @@
       "digest": "sha256:c45b04beb62409bcc1de4999e09ff3267a7da22c602af589af52809037790c6e"
     },
     {
+      "path": "core/housekeeping.bend",
+      "digest": "sha256:eb27a4434e656b9e41a2962b9497e59f16b524e2a620050757dc22bfc4c09934"
+    },
+    {
       "path": "core/memory-adapters.bend",
       "digest": "sha256:de0e3de57f8b2039ced6d9f7fe16c599d770b0c915f74e3f3a7d236600173919"
     },
@@ -68,7 +72,7 @@
     },
     {
       "path": "core/semantics.bend",
-      "digest": "sha256:f6fb4f0a144d7f7bd24d5fd55d2fb59ed1a7c9dcfc34f011694b0a1dcf7198ab"
+      "digest": "sha256:e2894e43fcc6d56c90f20c06c2343947b4beb5039d3374fc01e13c454b5f733f"
     },
     {
       "path": "core/storage.bend",
@@ -80,7 +84,7 @@
     },
     {
       "path": "proof/Moment.lean",
-      "digest": "sha256:012aceb349cd030ed149e383d0e4679a540cc2ea84b6d879682755ccd4272344"
+      "digest": "sha256:6d6f3abd3e5a9324e761860983b7331996bc9991f75d989db9860d3352359dcd"
     },
     {
       "path": "runtime/json.mjs",
@@ -92,7 +96,7 @@
     },
     {
       "path": "runtime/semantic-core.mjs",
-      "digest": "sha256:d59f7b60d91d80c586859a8e6cb0057ac9c4590ba5a6e211120b52fbc2430bb0"
+      "digest": "sha256:29e76c05f37b5c44c3f9abbb0f7248956ba92349aa8100bf81e07a837baf5b71"
     },
     {
       "path": "runtime/semantic-manifest.mjs",
@@ -108,7 +112,7 @@
     },
     {
       "path": "scripts/core-correspondence.mjs",
-      "digest": "sha256:25c59dc041bf2e11dfc0033eb26c390723e437911a72244b009da22fa2a7a17e"
+      "digest": "sha256:b9e8a46a3fd3da5039df43bb04d47dcf5cd6f808a2ca4a2e006ba8b0bf2d772e"
     },
     {
       "path": "scripts/core-tools.mjs",
@@ -129,7 +133,7 @@
   ],
   "output": {
     "path": "runtime/generated/semantics.mjs",
-    "digest": "sha256:dc191a7ca9b1e1f72415bea999cf4cef3d65421252e0214be898288a539d104d"
+    "digest": "sha256:d690a08e425ca808c4b6319ef1c8cb0e694e390c399aa450494d1de38808a2d8"
   },
   "claim": "Compiled executable core; proof verdict and native correspondence are separately qualified evidence"
 }

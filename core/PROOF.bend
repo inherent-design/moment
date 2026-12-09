@@ -1153,3 +1153,55 @@ def Laws.capture_world_pins_preserved():
 
 def Laws.capture_authored_inside_world_preserved():
   {==}
+
+def Laws.housekeeping_protection_precedes_policy(policy):
+  {==}
+
+def Laws.housekeeping_selected_environment_is_kept():
+  {==}
+
+def Laws.housekeeping_terminal_staging_can_be_reduced():
+  {==}
+
+def Laws.housekeeping_incomplete_frontier_defers():
+  {==}
+
+def Laws.housekeeping_unknown_loss_defers():
+  {==}
+
+def Laws.housekeeping_readers_defer_cutover():
+  {==}
+
+def Laws.housekeeping_retiring_blocks_new_reader(held):
+  {==}
+
+def Laws.housekeeping_independent_reader_is_useful():
+  {==}
+
+def Laws.housekeeping_original_obligation_is_a_root(role, selected, terminal):
+  {==}
+
+def Laws.housekeeping_terminal_staging_is_not_an_implicit_root(selected):
+  match selected:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.housekeeping_support_is_an_independent_root():
+  {==}
+
+def Laws.housekeeping_pin_is_an_independent_root():
+  {==}
+
+def Laws.housekeeping_mention_is_not_a_root():
+  {==}
+
+def Laws.housekeeping_pressure_enters_at_low(active):
+  {==}
+
+def Laws.housekeeping_pressure_clears_at_target(active):
+  {==}
+
+def Laws.housekeeping_pressure_middle_preserves_state(active):
+  {==}

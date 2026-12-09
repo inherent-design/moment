@@ -4,7 +4,7 @@ Moment publishes `@inherent.design/moment` under Apache-2.0 from `inherent-desig
 
 ## Qualify source and exact bytes
 
-Use the pinned Node/pnpm toolchain and frozen graph. Review the complete source diff, package inventory, private-data boundary and applicable migration/recovery evidence. Covered semantic changes require a rebuilt core, separate proof verdict/audit/correspondence and refreshed bindings. Ordinary checks perform no inference.
+Use the pinned Node/pnpm toolchain and frozen graph. Review the complete source diff, package inventory, private-data boundary and applicable migration/recovery evidence. Compare the candidate against both the preceding public catalog and every supported installed branch: a clean main checkout or equal database format does not establish API compatibility. The release compatibility baseline and installed-recipient checks must preserve their implemented method/profile union; an intentional removal requires an explicit migration decision. Review overlapping native ports and source-bound producer configuration even when Git merges them cleanly. Covered semantic changes require a rebuilt core, separate proof verdict/audit/correspondence and refreshed bindings. Ordinary checks perform no inference.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -44,7 +44,7 @@ Verify the public version/dist-tag and registry integrity against the qualified 
 
 ## Local rollout
 
-Inspect current source/catalog and in-flight Moment work. Retain exact preconditions, recovery evidence, credentials and uncertain requests. Preview any actual store-format conversion and rehearse its all-history readback/recovery on an isolated copy. Pure source changes do not require reinitializing data or inventing a new format.
+Inspect current source/catalog and in-flight Moment work. A custom launcher may still select a different branch from the public package. Verify its implemented operations, pending housekeeping journals, fences/reservations and separately enabled source-bound policies before choosing a cutover. Never copy a candidate source digest into an existing producer policy merely to make startup pass. Retain exact preconditions, recovery evidence, credentials and uncertain requests. Preview any actual store-format conversion and rehearse its all-history readback/recovery on an isolated copy. Pure source changes do not require reinitializing data or inventing a new format.
 
 Install the qualified artifact/selected checkout, reconcile only the owned MCP configuration and cut over Moment with matching source/catalog identity. Test work remains in owned processes; production reload is a separately authorized operator action. Preserve peer goals and active work. Never restore an old database over newer admitted writes.
 

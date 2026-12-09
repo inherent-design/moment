@@ -14,6 +14,7 @@ import ./memory-adapters.bend as MA
 import ./memory-retention.bend as MR
 import ./captures.bend as Caps
 import ./storage.bend as Storage
+import ./housekeeping.bend as HK
 
 law deny_precedence:
   for permits: Core.Truth
@@ -1337,3 +1338,61 @@ law capture_dependency_admission_blocks_needed_candidate:
 
 law capture_dependency_admission_preserves_useful_candidate:
   {Core.capture_retention_dependencies(Caps.CaptureRetentionCandidateMeaning{}, False{}) == Caps.CaptureRetentionCandidateMeaning{} : Caps.Retention}
+
+
+law housekeeping_protection_precedes_policy:
+  for policy: Bool
+  {Core.housekeeping_decision("staging", True{}, False{}, True{}, True{}, True{}, False{}, False{}, policy, True{}, True{}) == HK.HousekeepingKeepProtected{} : HK.Decision}
+
+law housekeeping_selected_environment_is_kept:
+  {Core.housekeeping_decision("environment", False{}, True{}, True{}, True{}, True{}, False{}, False{}, True{}, True{}, True{}) == HK.HousekeepingKeepSelected{} : HK.Decision}
+
+law housekeeping_terminal_staging_can_be_reduced:
+  {Core.housekeeping_decision("staging", False{}, True{}, True{}, True{}, True{}, False{}, False{}, True{}, True{}, True{}) == HK.HousekeepingCandidate{} : HK.Decision}
+
+law housekeeping_incomplete_frontier_defers:
+  {Core.housekeeping_decision("staging", False{}, False{}, True{}, True{}, False{}, False{}, False{}, True{}, True{}, True{}) == HK.HousekeepingDeferCoverage{} : HK.Decision}
+
+law housekeeping_unknown_loss_defers:
+  {Core.housekeeping_decision("staging", False{}, False{}, True{}, True{}, True{}, False{}, False{}, True{}, True{}, False{}) == HK.HousekeepingDeferLoss{} : HK.Decision}
+
+law housekeeping_readers_defer_cutover:
+  {Core.housekeeping_decision("staging", False{}, False{}, True{}, True{}, True{}, False{}, True{}, True{}, True{}, True{}) == HK.HousekeepingDeferReaders{} : HK.Decision}
+
+law housekeeping_retiring_blocks_new_reader:
+  for held: Bool
+  {Core.housekeeping_acquire(held, False{}, True{}, False{}) == False{} : Bool}
+
+law housekeeping_independent_reader_is_useful:
+  {Core.housekeeping_acquire(True{}, False{}, False{}, False{}) == True{} : Bool}
+
+law housekeeping_original_obligation_is_a_root:
+  for role: String
+  for selected: Bool
+  for terminal: Bool
+  {Core.housekeeping_index_root(role, selected, terminal, True{}) == True{} : Bool}
+
+law housekeeping_terminal_staging_is_not_an_implicit_root:
+  for selected: Bool
+  {Core.housekeeping_index_root("staging", selected, True{}, False{}) == False{} : Bool}
+
+law housekeeping_support_is_an_independent_root:
+  {Core.housekeeping_use_root("support") == True{} : Bool}
+
+law housekeeping_pin_is_an_independent_root:
+  {Core.housekeeping_use_root("pin") == True{} : Bool}
+
+law housekeeping_mention_is_not_a_root:
+  {Core.housekeeping_use_root("mention") == False{} : Bool}
+
+law housekeeping_pressure_enters_at_low:
+  for active: Bool
+  {Core.housekeeping_pressure(active, Budget.BudgetCount{0, 10}, Budget.BudgetCount{0, 10}, Budget.BudgetCount{0, 20}) == True{} : Bool}
+
+law housekeeping_pressure_clears_at_target:
+  for active: Bool
+  {Core.housekeeping_pressure(active, Budget.BudgetCount{0, 20}, Budget.BudgetCount{0, 10}, Budget.BudgetCount{0, 20}) == False{} : Bool}
+
+law housekeeping_pressure_middle_preserves_state:
+  for active: Bool
+  {Core.housekeeping_pressure(active, Budget.BudgetCount{0, 15}, Budget.BudgetCount{0, 10}, Budget.BudgetCount{0, 20}) == active : Bool}

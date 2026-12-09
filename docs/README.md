@@ -16,6 +16,7 @@ Moment's implementation target is a local kernel whose reactions can be explaine
 | Hosts, agents, prompts, messaging, and other systems | [Integration](reference/integration.md) |
 | Managed MCP, shared bindings, attachment, lifecycle, installer contract and human commands | [Managed integration](reference/managed-integration.md) |
 | Capture dispositions, bounded minimization and operator custody | [Capture preservation](reference/captures.md) |
+| Experiment packages, reader/capacity reservations and opt-in maintenance | [Housekeeping](reference/housekeeping.md) |
 | Personal store, repository identity, and retention | [Storage](reference/storage.md) |
 | Exact programmatic boundary shapes | [API declarations](../contracts/index.ts) |
 | Complete proposed evolution API, separate from installed methods | [Evolution declarations](../contracts/evolution.ts) |

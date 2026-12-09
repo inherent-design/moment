@@ -14,6 +14,28 @@ import ./memory-adapters.bend as MA
 import ./memory-retention.bend as Ret
 import ./captures.bend as Caps
 import ./storage.bend as Storage
+import ./housekeeping.bend as Housekeeping
+
+def housekeeping_decision(role: String, protected: Bool, selected: Bool, terminal: Bool, sealed: Bool, coverage: Bool, required: Bool, readers: Bool, policy: Bool, evidence: Bool, loss: Bool) -> Housekeeping.Decision:
+  Housekeeping.decision(role, protected, selected, terminal, sealed, coverage, required, readers, policy, evidence, loss)
+
+def housekeeping_protected_role(role: String) -> Bool:
+  Housekeeping.protected_role(role)
+
+def housekeeping_index_root(role: String, selected: Bool, terminal: Bool, obligation: Bool) -> Bool:
+  Housekeeping.index_root(role, selected, terminal, obligation)
+
+def housekeeping_use_root(use: String) -> Bool:
+  Housekeeping.use_root(use)
+
+def housekeeping_capacity(available: Budget.Count, reservations: +List<Budget.Count>) -> Bool:
+  Housekeeping.capacity(available, reservations)
+
+def housekeeping_acquire(held: Bool, writer: Bool, retiring: Bool, write: Bool) -> Bool:
+  Housekeeping.acquire(held, writer, retiring, write)
+
+def housekeeping_pressure(active: Bool, available: Budget.Count, low: Budget.Count, target: Budget.Count) -> Bool:
+  Housekeeping.pressure(active, available, low, target)
 
 def execution_step(state: Run.State, action: Run.Action) -> Run.Step:
   Run.step(state, action)

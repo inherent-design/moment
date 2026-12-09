@@ -174,3 +174,22 @@ test('a retained startup claim is reclaimed only after its recorded owned candid
   const restarted=await f.service.ensure();assert.equal(restarted.ok,true,JSON.stringify(restarted));assert.equal(f.children.length,2);assert.notEqual(restarted.value.instanceId,ready.instanceId);assert.equal(observed(),undefined);
 
 });
+
+test('a stale socket during live-owner startup waits for authenticated readiness without replacing custody',async t=>{
+ const f=fixture(t),ready=await f.service.ensure();assert.equal(ready.ok,true);
+ const socket=join(f.root,'runtime/moment.sock'),backend=join(f.root,'runtime/startup-backend.sock');renameSync(socket,backend);
+ const {spawn}=await import('node:child_process');
+ const stale=spawn(process.execPath,['--input-type=module','-e',"import net from 'node:net';const server=net.createServer();server.listen(process.argv[1],()=>console.log('bound'));",socket],{stdio:['ignore','pipe','pipe']});
+ let restore;
+ try{
+  await once(stale.stdout,'data');const exited=once(stale,'exit');stale.kill('SIGKILL');await exited;chmodSync(socket,0o600);
+  restore=setTimeout(()=>{unlinkSync(socket);renameSync(backend,socket);},150);
+  const selected=createService({root:f.root,startupMillis:2000,onSpawn:()=>assert.fail('Cannot replace a live owner during socket cutover')});
+  const results=await Promise.all(Array.from({length:3},()=>selected.ensure()));
+  for(const result of results){assert.equal(result.ok,true,JSON.stringify(result));assert.equal(result.value.instanceId,ready.value.instanceId);}
+  assert.equal(f.children.length,1);
+ }finally{
+  clearTimeout(restore);if(stale.exitCode===null&&stale.signalCode===null){const exited=once(stale,'exit');stale.kill('SIGKILL');await exited;}
+  if(existsSync(backend)){if(existsSync(socket))unlinkSync(socket);renameSync(backend,socket);}
+ }
+});

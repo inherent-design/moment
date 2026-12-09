@@ -13,7 +13,7 @@ This record distinguishes owner-established direction from selected engineering 
 | D7 | Selected default | Express API shapes in TypeScript and use JSON-RPC over a local socket. | Concrete implementation handoff without selecting the runtime language or creating multiple schema authorities. Runtime JSON validation remains required work. |
 | D8 | Selected default | Use a bounded declarative policy and reaction language. | Policy evaluation is deterministic; arbitrary programs live behind admitted execution capabilities. |
 | D9 | Selected default | Use explicit capability matching and authenticated peer imports. | Advertisements and imported evidence do not acquire local authority automatically. |
-| D10 | Selected default | Keep the repository private and select no distribution license yet. | No public publication or package release is implied by repository creation. |
+| D10 | Superseded by owner distribution decision | Public distribution is `@inherent.design/moment` under Apache-2.0; qualified previews use the `preview` tag. | Actual publication and host rollout still require their applicable authorization and separate verification. |
 | D11 | Owner direction | Make the next integration MCP-first, with automatic shared-service discovery/startup and central work attachment. | Native tool availability replaces routine manual CLI setup; the kernel remains the authority for domain effects. |
 | D12 | Selected default | Keep a versioned binding catalog inside Moment and derive MCP, selective agents discovery and relevant guidance from checked contracts and source. | Generation detects drift; it does not infer permission or replace runtime admission and execution evidence. |
 | D13 | Selected default | Deliver on-demand service management and explicit instance-bound stop on the current Unix host; keep login-service registration separate. | Multiple bridges share one writer. Persisted wakes resume after restart, without promising execution while the host/service is stopped. |
@@ -31,6 +31,6 @@ This record distinguishes owner-established direction from selected engineering 
 | Q2 | Fine-grained concurrency | Context-wide optimistic guard is the default. | Measured contention showing it obstructs real work, plus read-set and policy consistency tests. |
 | Q3 | Provider isolation | No default claim of process, container, or VM isolation. | A real consumer and tests of the selected host boundary. |
 | Q4 | Automatic prompt and topology selection | Deterministic conditions first; learned proposals remain candidates. | Representative workload outcomes, resource use, and counterexamples to the proposed policy. |
-| Q5 | Publication and licensing | Private, unlicensed development. | Owner distribution decision before public release. |
+| Q5 | Publication and licensing | Resolved: public Apache-2.0 package with qualified preview publication. | Keep exact-artifact integrity, source/capability compatibility, and host rollout as separate checks. |
 
 These choices do not block the contract baseline. Resolve implementation choices when their unit needs them; do not ask the owner to supply an entire architecture in advance.

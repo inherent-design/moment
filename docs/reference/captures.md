@@ -2,7 +2,7 @@
 
 Moment separates a run's durable meaning from the physical custody of its bulky inputs and outputs. A completed incident does not make every embedded file disposable, and a history directory does not require every incidental binary to remain an independent copy forever.
 
-The implementation provides versioned run/disposition records, bounded current-authority and member-page reads, preservation review, active-or-latest-two run selection, and owner-local sharing, classified retirement and materialization through a bounded Darwin adapter. It does not implement generic orphan pruning, automatic raw retirement, archive construction or a host cleanup scheduler. A selected checkout, qualified package and installed service are distinct snapshots; inspect the actual loaded catalog before relying on new representations. The broader artifact API remains proposed. [Storage](storage.md) owns governed database, guidance, memory and recovery custody; those components are outside this legacy payload helper.
+The implementation provides versioned run/disposition records, bounded current-authority and member-page reads, preservation review, active-or-latest-two run selection, governed experiment packages, concurrent read-only preparation, and owner-local sharing, classified retirement and materialization through a bounded Darwin adapter. Foreground capture commands do not perform generic orphan pruning or archive construction. Separately enabled [housekeeping](housekeeping.md) can execute bounded admitted retirement; neither installation nor absent configuration enables it. A selected checkout, qualified package and installed service are distinct snapshots; inspect the actual loaded catalog before relying on new representations. The broader artifact API remains proposed. [Storage](storage.md) owns governed database, guidance, memory and recovery custody; those components are outside this legacy payload helper.
 
 ## Meaning, evidence and representation
 
@@ -51,6 +51,10 @@ The sidecar layout is `incidents/<id>/captures/retention/`: current.json, immuta
 Capture reads report declared availability separately from bounded filesystem presence. present-unverified does not establish a payload hash. An unexpectedly restored path does not erase the earlier retirement record. A present packed representation reports materialization-required rather than silently returning bytes under the old path. Responses preserve omission identities and the manifest record reference within a 1–64 KiB byte budget; graph.query can recover an accessible full manifest that did not fit.
 
 Before materially relying on a stored payload, inspect its current disposition and the needed evidence body, or reuse an actually present verified excerpt. Merely passing a manifest reference or receiving a tool result proves no inspection or comprehension. Unregistered means there is no registered disposition, not that legacy cleanup never occurred: inspect older companion records and relevant owner procedures too. An unread sidecar is insufficient. Preserve path/bytes or defer when an unmodified consumer cannot discover the new availability.
+
+## Experiment packages and coordination
+
+[Housekeeping](housekeeping.md) owns role/resumption packages, cooperative artifact and capacity reservations, producer enrollment, and separately enabled preparation/execution. These operations reuse capture identity and the qualified lifecycle below; a package, reservation, or proposal grants no payload effect authority.
 
 ## Owner-local preview and exact sharing
 
@@ -103,6 +107,8 @@ The plan preserves independent claim identities and outcomes, reconciles their r
 Before a later operation, rebind its private rules and reader frontier to the remaining current IDs and retain any historical references with their exact disposition record/digest. A completed compaction receipt is the basis for removing those retired IDs from current operator selections. Unknown IDs still refuse review; they are not automatically dropped or treated as released dependencies.
 
 ### Event-driven assessment
+
+Concurrent preparation and separately enrolled execution are described in [housekeeping](housekeeping.md#event-driven-preparation). The capture assessment worker below remains read-only.
 
 The daemon has a separate, opt-in, read-only assessment worker. It consumes no model allowance and imports no effect adapter. The owner selects up to eight registered incidents in the private `runtime/capture-assessment.json` file using CaptureAssessmentConfiguration: `formatVersion:1`, `enabled`, `maximumAssessmentsPerHour` (1–128), and `selections`. Each selection supplies an exact `target`, absolute private `policyFile` and `custodyFile`, explicit `payloadIds` (1–128), and `maximumBytes` (1024–65536). No configuration means disabled. Enabling this observer does not enable retirement, a goal, or a cleanup recurrence.
 
