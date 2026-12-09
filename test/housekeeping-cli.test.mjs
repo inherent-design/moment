@@ -63,13 +63,28 @@ test('actual CLI publishes and a fresh consumer retrieves original evidence with
  const third={...continued,id:randomUUID(),idempotencyKey:randomUUID(),expectedRevision:(await call('context.get',{contextId})).revision,order:3};
  assert.equal(run(['housekeeping','verify','--file',save('third.json',third),'--json']).status,0);
  const oldTarget=negative.value.target,executionEvidence={sources:[negative.value.package.record],method:'Only owned isolated producer/consumer fixtures: superseded environment may retire; preserve original negative/report/source and latest2 working packages.',artifactDigests:[negative.value.capture.digest]};
+ const originalEnvironment=run(['captures','read','--context',contextId,'--incident',verification.id,'--payloads','["environment","scratch"]','--json']);
+ const originalBytes=new Map(originalEnvironment.value.payloads.map(row=>[row.path,bytesDigest(readFileSync(join(root,'incidents',verification.id,row.path)))]));
  const effectPolicy=save('execution-policy.json',{formatVersion:1,id:randomUUID(),revision:1,enabled:true,effects:['retire','recover'],scope:[oldTarget],kinds:['cache'],maximumFiles:2,maximumBytes:2097152,authority:executionEvidence,retention:[{target:oldTarget,manifestDigest:negative.value.capture.digest,payloads:['environment','scratch'].map(id=>({id,guarantee:'meaning',lossAcknowledged:true,limitations:['Historical scratch/workspace replay intentionally lost; the useful report, shared input and new bounded resumption remain.'],evidence:executionEvidence})),claims:[]}]});
  const effectCustody=save('execution-custody.json',{formatVersion:1,id:randomUUID(),revision:1,policyDigest:bytesDigest(readFileSync(effectPolicy)),scope:[oldTarget],ownerPid:process.pid,participants:['Owned isolated CLI producer and disposition-aware test consumer'],confirmed:true,unknownWriters:[],exclusions:[],evidence:executionEvidence,consumers:{complete:true,readers:[]}});
  const executionGroup={id:'owned-cli-environments',frontier:[target,negative.value.target,next.value.target,{...target,incidentId:third.id}],reviews:[{target:oldTarget,policyFile:effectPolicy,custodyFile:effectCustody,payloadIds:['environment','scratch']}]};
  const currentPreparation=JSON.parse(readFileSync(join(root,'runtime/housekeeping-preparation.json')));currentPreparation.groups.push(executionGroup);save('runtime/housekeeping-preparation.json',currentPreparation);
  save('runtime/housekeeping-execution.json',{formatVersion:1,enabled:true,groups:[{id:executionGroup.id,selectionDigest:digest(executionGroup)}],maximumBatchesPerHour:4,reconciliationMillis:60000,maximumFiles:2,maximumBytes:2097152,metadataReserveBytes:1048576,foregroundReserveBytes:0,recoveryBytes:0,lowWaterBytes:0,targetWaterBytes:0});
  let executed;
- for(let n=0;n<40;n++){executed=run(['housekeeping','status','--json']);if(['complete','recovery-required'].includes(executed.value?.execution?.jobs[0]?.phase))break;await new Promise(resolve=>setTimeout(resolve,100));}
+ for(let n=0;n<40;n++){executed=run(['housekeeping','status','--json']);if(['complete','recovery-required',...(process.platform==='darwin'?[]:['held'])].includes(executed.value?.execution?.jobs[0]?.phase))break;await new Promise(resolve=>setTimeout(resolve,100));}
+ // Metadata publication, verification, and coordination above work on Linux.
+ // Native file effects remain Darwin-only: an unsupported host must preserve
+ // both availability and the exact original bytes, not pretend to retire them.
+ if(process.platform!=='darwin'){
+  assert.equal(executed.value.execution.jobs[0].phase,'held',JSON.stringify(executed));
+  assert.match(executed.value.execution.jobs[0].reason,/preservation\/readership admission defers/);
+  const kept=run(['captures','read','--context',contextId,'--incident',verification.id,'--payloads','["environment","scratch"]','--json']);
+  assert.equal(kept.value.generation,originalEnvironment.value.generation);
+  assert.equal(kept.value.payloads.length,2);
+  for(const row of kept.value.payloads){assert.equal(row.declared.kind,'present');assert.equal(row.observation,'present-unverified');assert.equal(bytesDigest(readFileSync(join(root,'incidents',verification.id,row.path))),originalBytes.get(row.path));}
+  assert.deepEqual(run(['housekeeping','read','--context',contextId,'--incident',verification.id,'--json']).value.experiment,prior.value.experiment);
+  return;
+ }
  if(executed.value?.execution?.jobs[0]?.phase!=='complete'){const path=executed.value?.execution?.jobs[0]?.journalPath;if(path){const journal=JSON.parse(readFileSync(path));console.log(JSON.stringify({executionFailure:{phase:journal.phase,error:journal.error,hasSource:!!journal.source,hasPlan:!!journal.plan,hasNativeReceipt:!!journal.nativeReceipt}}));}}
  assert.equal(executed.value.execution.jobs[0].phase,'complete',JSON.stringify(executed));
  const minimized=run(['captures','read','--context',contextId,'--incident',verification.id,'--payloads','["scratch","report"]','--json']);assert.equal(minimized.value.payloads.find(row=>row.id==='scratch').observation,'absent');assert.equal(minimized.value.payloads.find(row=>row.id==='scratch').declared.kind,'intentionally-retired');
