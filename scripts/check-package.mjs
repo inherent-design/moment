@@ -59,7 +59,8 @@ try {
  const described=await domain.call('system.describe',{protocolVersion:'0.1'});
  assert.equal(described.ok,true,JSON.stringify(described));assert.equal(described.value.catalog.digest,catalog.identity.digest);assert.equal(described.value.implementationVersion,pkg.version,'Installed domain reports the actual qualified package version');
  const baselines=JSON.parse(readFileSync(join(root,'verification/release-compatibility.json')));
- for(const [name,baseline] of Object.entries(baselines))assert.deepEqual(baseline.implementedOperations.filter(id=>!described.value.methods.includes(id)),[],name+' installed method compatibility');
+ const installedMethods=new Set([...described.value.methods,...tools.tools.map(tool=>catalog.operations.find(operation=>operation.mcpName===tool.name)?.id).filter(Boolean)]);
+ for(const [name,baseline] of Object.entries(baselines))assert.deepEqual(baseline.implementedOperations.filter(id=>!installedMethods.has(id)),[],name+' installed native/MCP method compatibility');
  const status=await domain.call('housekeeping.status',{maximumBytes:65536});assert.equal(status.ok,true,JSON.stringify(status));assert.equal(status.value.execution?.state,'disabled');
  checks.push('Public M2 and installed-housekeeping predecessor method union; default execution disabled');
  const read=await domain.call('context.get',{contextId});assert.equal(read.ok,true,JSON.stringify(read));assert.equal(read.value.id,contextId);
