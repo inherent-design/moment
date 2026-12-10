@@ -3271,6 +3271,16 @@ function $memory_retention_classify(_kind_0) {
   return $Bool_pick($$memory_retention_known_kind(_kind_0), {$: "RetentionValueClass", "category": $$memory_retention_category(_kind_0)}, {$: "RetentionValueUnknown"});
 }
 
+function $captures_cohort_window(_snapshot_0, _current_0, _budget_0, _cursor_0, _total_0) {
+  return $Bool_pick(_snapshot_0, $$Bool_pick($$accounting_le(_cursor_0, _total_0), $$Bool_pick($$accounting_equal(_cursor_0, _total_0), "membership-exhausted", $$Bool_pick(_current_0, $$Bool_pick(_budget_0, "ready", "yielded"), "needs-recovery")), "invalid-cursor"), "different-snapshot");
+}
+
+function $captures_cohort_tune(_current_0, _ceiling_0, _slow_0, _fast_0) {
+  const _bounded_0 = $$Bool_pick((_ceiling_0 < _current_0), _ceiling_0, _current_0);
+  const _halved_0 = (2 === 0 ? 0 : (_bounded_0 / 2) >>> 0);
+  return $Bool_pick(_slow_0, $$Bool_pick((_halved_0 === 0), 1, _halved_0), $$Bool_pick($$Bool_and(_fast_0, (_bounded_0 < _ceiling_0)), ((_bounded_0 + 1) >>> 0), _bounded_0));
+}
+
 function $captures_assessment(_enabled_0, _changed_0, _budget_0) {
   return $Bool_and(_enabled_0, $$Bool_and(_changed_0, _budget_0));
 }
@@ -5313,6 +5323,14 @@ function $capture_work_active(_state_0, _current_0, _parent_terminal_0, _release
   return $captures_work_active(_state_0, _current_0, _parent_terminal_0, _released_0, _retained_0);
 }
 
+function $capture_cohort_window(_snapshot_0, _current_0, _budget_0, _cursor_0, _total_0) {
+  return $captures_cohort_window(_snapshot_0, _current_0, _budget_0, _cursor_0, _total_0);
+}
+
+function $capture_cohort_tune(_current_0, _ceiling_0, _slow_0, _fast_0) {
+  return $captures_cohort_tune(_current_0, _ceiling_0, _slow_0, _fast_0);
+}
+
 function $capture_candidate(_source_0, _target_0, _allowed_0, _used_0, _maximum_0) {
   return $captures_candidate(_source_0, _target_0, _allowed_0, _used_0, _maximum_0);
 }
@@ -6258,6 +6276,8 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "memory-retention:known_basis": run_lib((a0) => run_loop($memory_retention_known_basis(str_in(a0))), 1),
   "memory-retention:availability": run_lib((a0,a1,a2,a3,a4) => run_loop($memory_retention_availability(a0,str_in(a1),a2,str_in(a3),str_in(a4))), 5),
   "memory-retention:classify": run_lib((a0) => run_loop($memory_retention_classify(str_in(a0))), 1),
+  "captures:cohort_window": run_lib((a0,a1,a2,a3,a4) => str_out(run_loop($captures_cohort_window(a0,a1,a2,a3,a4))), 5),
+  "captures:cohort_tune": run_lib((a0,a1,a2,a3) => run_loop($captures_cohort_tune(a0,a1,a2,a3)), 4),
   "captures:assessment": run_lib((a0,a1,a2) => run_loop($captures_assessment(a0,a1,a2)), 3),
   "captures:protected_parts": run_lib(() => run_loop($captures_protected_parts()), 0),
   "captures:protected_kind": run_lib((a0) => run_loop($captures_protected_kind(str_in(a0))), 1),
@@ -6599,6 +6619,8 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "capture_excluded": run_lib((a0,a1,a2) => run_loop($capture_excluded(a0,a1,a2)), 3),
   "capture_assessment": run_lib((a0,a1,a2) => run_loop($capture_assessment(a0,a1,a2)), 3),
   "capture_work_active": run_lib((a0,a1,a2,a3,a4) => run_loop($capture_work_active(str_in(a0),a1,a2,a3,a4)), 5),
+  "capture_cohort_window": run_lib((a0,a1,a2,a3,a4) => str_out(run_loop($capture_cohort_window(a0,a1,a2,a3,a4))), 5),
+  "capture_cohort_tune": run_lib((a0,a1,a2,a3) => run_loop($capture_cohort_tune(a0,a1,a2,a3)), 4),
   "capture_candidate": run_lib((a0,a1,a2,a3,a4) => run_loop($capture_candidate(a0,a1,a2,a3,a4)), 5),
   "capture_observed_pair": run_lib((a0,a1,a2,a3) => run_loop($capture_observed_pair(a0,a1,a2,a3)), 4),
   "capture_targets": run_lib((a0,a1,a2) => run_loop($capture_targets(a0,a1,a2)), 3),

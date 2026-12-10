@@ -74,7 +74,7 @@ export function generateBindings() {
   for (const id of serviceMethods) if (!server.includes(`request.method==='${id}'`)) throw new Error(`Missing service handler ${id}`);
   const adapter = readFileSync(join(root,'runtime/managed.mjs'),'utf8');
   for (const id of managedMethods) if (!adapter.includes(`operation==='${id}'`)) throw new Error(`Missing managed handler ${id}`);
-  const paths = ['contracts/index.ts', 'contracts/captures.ts', 'contracts/housekeeping.ts', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'mise.toml', 'tsconfig.json', 'scripts/schema-compiler.mjs', 'scripts/generate-bindings.mjs'];
+  const paths = ['contracts/index.ts', 'contracts/captures.ts', 'contracts/cohorts.ts', 'contracts/housekeeping.ts', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'mise.toml', 'tsconfig.json', 'scripts/schema-compiler.mjs', 'scripts/generate-bindings.mjs'];
   const walk = directory => {
     for (const entry of readdirSync(join(root, directory), { withFileTypes: true }).sort((a,b) => a.name.localeCompare(b.name, 'en'))) {
       const path = `${directory}/${entry.name}`;
@@ -97,7 +97,7 @@ export function generateBindings() {
     // Installed operations share the source-checked semantic boundary, even
     // when a selected handler only reads metadata from that installed build.
     const semanticSources=implemented?[...semanticBuild.sources.filter(s=>s.path.startsWith('core/')||['runtime/semantic-core.mjs','runtime/semantic-manifest.mjs','runtime/json.mjs'].includes(s.path)).map(s=>s.path),'runtime/generated/semantics.mjs','runtime/generated/semantics.json']:[];
-    const operationSources=[...new Set(['contracts/index.ts',...(id==='captures.read'?['contracts/captures.ts']:[]),...(id.startsWith('housekeeping.')?['contracts/housekeeping.ts','contracts/captures.ts','runtime/captures.mjs']:[]),'runtime/operations.mjs','runtime/input-schemas.mjs','runtime/validation.mjs','runtime/directives.mjs',owner,...(domain?[domain]:[]),...semanticSources])].sort().map(source);
+    const operationSources=[...new Set(['contracts/index.ts',...(id==='captures.read'?['contracts/captures.ts','contracts/cohorts.ts','runtime/capture-cohorts.mjs']:[]),...(id.startsWith('housekeeping.')?['contracts/housekeeping.ts','contracts/captures.ts','runtime/captures.mjs']:[]),'runtime/operations.mjs','runtime/input-schemas.mjs','runtime/validation.mjs','runtime/directives.mjs',owner,...(domain?[domain]:[]),...semanticSources])].sort().map(source);
     // The checked TS shape and the existing admitted refinements both apply.
     // Keep their local-reference namespaces separate in a self-contained document.
     const input = pruneSchema(implemented ? { ...schemas.input, type: 'object', allOf: [{ $ref: '#/$defs/admitted' }], $defs: { ...schemas.input.$defs, admitted: inputSchemas[id], ...defs } } : schemas.input);

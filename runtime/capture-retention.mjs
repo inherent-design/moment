@@ -11,7 +11,7 @@ const live=pid=>{if(!Number.isSafeInteger(pid)||pid<1||pid>0x7fffffff)return fal
 function distinct(values,label){if(new Set(values).size!==values.length)fail('INVALID_ARGUMENT','Duplicate capture '+label);}
 
 /** Read-only review of the selected operator policy, not an effect plan or a recovery proof. */
-export async function reviewCaptureRetention(root,input,domain,{qualifiedRecoveryIds=new Set(),onAnalysis}={}){
+export async function reviewCaptureRetention(root,input,domain,{qualifiedRecoveryIds=new Set(),onAnalysis,retainedBasis,currentDispositionDigest=input.manifestDigest}={}){
   validateSurface('CaptureRetentionReviewInput',input);
   const budget=input.maximumBytes??16384;
   if(!Number.isSafeInteger(budget)||budget<1024||budget>65536)fail('LIMIT_EXCEEDED','Capture review budget must be1024–65536bytes');
@@ -21,8 +21,8 @@ export async function reviewCaptureRetention(root,input,domain,{qualifiedRecover
   if(!policy.scope.some(target=>canonical(target)===selectedScope)||!custody.scope.some(target=>canonical(target)===selectedScope))fail('FORBIDDEN','Capture review is outside its operator policy/custody scope');
   if(custody.policyDigest!==policyDigest)fail('REVISION_CONFLICT','Capture custody names different policy bytes','refresh');
   const context=await domain('context.get',{contextId:input.target.contextId}),incident=await domain('incident.get',{contextId:input.target.contextId,incidentId:input.target.incidentId});
-  const retained=await retainedCapture(root,input.target,domain);
-  if(!retained||retained.head.digest!==input.manifestDigest)fail('REVISION_CONFLICT','Capture review disposition changed or is unavailable','refresh');
+  const currentAtStart=await retainedCapture(root,input.target,domain),retained=retainedBasis??currentAtStart;
+  if(!currentAtStart||currentAtStart.head.digest!==currentDispositionDigest||!retained||retained.head.digest!==input.manifestDigest)fail('REVISION_CONFLICT','Capture review disposition changed or is unavailable','refresh');
   const {head,manifest}=retained,rules=policy.retention??[],frontier=await captureFrontier(manifest,domain),entries=frontier.payloads;
   if(rules.length>64)fail('LIMIT_EXCEEDED','Capture policy exceeds64 retention scopes');
   distinct(rules.map(rule=>canonical(rule.target)),'retention scope');
@@ -66,7 +66,7 @@ export async function reviewCaptureRetention(root,input,domain,{qualifiedRecover
   }
   const policyEvidence=await evidenceAvailable(policy.authority),custodyEvidence=await evidenceAvailable(custody.evidence);
   const namespaceRule=captureNamespaceRule(policy,manifest,head.digest);
-  const namespaceAdmitted=manifest.formatVersion!==3||!!namespaceRule&&await evidenceAvailable(namespaceRule.evidence)&&await evidenceAvailable(manifest.namespace.evidence);
+  const namespaceAdmitted=manifest.formatVersion<3||!!namespaceRule&&await evidenceAvailable(namespaceRule.evidence)&&await evidenceAvailable(manifest.namespace.evidence);
   const originalClaims=new Set(),claimEvidence=new Map();
   for(const claim of manifest.claims){
     const preservation=claims.find(value=>value.id===claim.id);
@@ -105,7 +105,7 @@ export async function reviewCaptureRetention(root,input,domain,{qualifiedRecover
   const required=new Set(core.captureDependencies(roots,entries));
   // Native planning may inspect this same observed semantic basis without
   // pretending that restoration has already been proved.
-  onAnalysis?.({originalRequired:new Set(core.captureDependencies(originalRoots,entries))});
+  onAnalysis?.({originalRequired:new Set(core.captureDependencies(originalRoots,entries)),states,required,entries});
   const packet={target:input.target,contextRevision:context.revision,generation:head.generation,manifestDigest:head.digest,policyDigest,custodyDigest,basis,items:[],omittedPayloadIds:[...ids],omittedFields:[],limitations:['Read-only semantic candidates; no native effect is admitted or performed.','Evidence bodies were retrieved under current access; retrieval proves no semantic inspection, supersession, or recoverability.','Consumer completeness is an operator declaration, not OS isolation or universal reverse-reference discovery.','Original manifests and their schema identities are unchanged.','Exact recovery and reconstruction protocols are not qualified by this review.']};
   const fits=()=>Buffer.byteLength(canonical(packet))<=budget;
   for(const id of ids){
@@ -121,6 +121,6 @@ export async function reviewCaptureRetention(root,input,domain,{qualifiedRecover
   packet.omittedPayloadIds=ids.filter(id=>packet.omittedPayloadIds.includes(id));
   if(!fits())fail('LIMIT_EXCEEDED','Capture review basis and omissions exceed its response budget');
   if(bytesDigest(readPrivateBytes(input.policyFile))!==policyDigest||bytesDigest(readPrivateBytes(input.custodyFile))!==custodyDigest)fail('REVISION_CONFLICT','Capture review policy/custody changed during retrieval','refresh');
-  const current=await retainedCapture(root,input.target,domain);if(current?.head.digest!==head.digest)fail('REVISION_CONFLICT','Capture review disposition changed during retrieval','refresh');
+  const current=await retainedCapture(root,input.target,domain);if(current?.head.digest!==currentDispositionDigest)fail('REVISION_CONFLICT','Capture review disposition changed during retrieval','refresh');
   validateSurface('CaptureRetentionReview',packet);return packet;
 }

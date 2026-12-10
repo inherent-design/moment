@@ -2,7 +2,7 @@ import * as core from './semantic-core.mjs';
 import {mkdirSync,lstatSync,openSync,closeSync,unlinkSync,constants} from 'node:fs';
 import {join,resolve,dirname,relative} from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {canonical,digest,fail} from './json.mjs';
+import {canonical,digest,fail,DomainError} from './json.mjs';
 import {readPrivateJson,publishPrivate,replacePrivate} from './private-files.mjs';
 import {catalog,validateSurface,validateBoundary} from './bindings.mjs';
 
@@ -10,7 +10,7 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const hash=/^sha256:[0-9a-f]{64}$/;
 const maximumManifestBytes=262144;
 const maximumPublicationBytes=524288,maximumJournalBytes=2097152;
-const manifestSurface=manifest=>manifest?.formatVersion===3?'CaptureNamespacedManifest':manifest?.formatVersion===2?'CaptureTreeManifest':'CaptureManifest';
+const manifestSurface=manifest=>manifest?.formatVersion===4?'CaptureIndexedManifest':manifest?.formatVersion===3?'CaptureNamespacedManifest':manifest?.formatVersion===2?'CaptureTreeManifest':'CaptureManifest';
 export const captureSchema=manifest=>({name:'local.capture-manifest',version:String(manifest?.formatVersion??1),digest:digest(catalog.surfaceSchemas[manifestSurface(manifest)])});
 export const captureMembershipSchema=()=>({name:'local.capture-membership',version:'1',digest:digest(catalog.surfaceSchemas.CaptureMembershipPage)});
 export const captureTreeDigest=tree=>digest({formatVersion:1,id:tree.id,path:tree.path,bytes:tree.bytes,membership:tree.membership});
@@ -97,7 +97,7 @@ export function captureDirectory(root,target,{create=false}={}){
   captureTarget(target);return capturePath(root,'incidents/'+target.incidentId+'/captures/retention',{create});
 }
 function namespacePath(manifest){
-  const path=manifest?.formatVersion===3?manifest.namespace.path:'captures';
+  const path=manifest?.formatVersion>=3?manifest.namespace.path:'captures';
   if(path!=='captures'&&(!path.startsWith('coordination/')||path.length>1024||path.split('/').length>12||path.includes('\\')||path.includes(String.fromCharCode(0))||path.split('/').some(part=>!part||part==='.'||part==='..')||core.captureProtectedPath(path)))fail('INVALID_ARGUMENT','Capture namespace must name one bounded coordination cohort or incident captures');
   return path;
 }
@@ -110,7 +110,7 @@ export function captureRoots(root,target,manifest){
 }
 /** Private operator admission is separate from the public path declaration. */
 export function captureNamespaceRule(policy,manifest,manifestDigest){
-  if(manifest.formatVersion!==3)return;
+  if(manifest.formatVersion<3)return;
   const rules=policy.formatVersion===2?policy.namespaces??[]:[];
   if(rules.length>64)fail('LIMIT_EXCEEDED','Capture policy exceeds64 namespace scopes');
   if(new Set(rules.map(rule=>canonical(rule.target))).size!==rules.length)fail('INVALID_ARGUMENT','Duplicate capture namespace scope');
@@ -123,9 +123,13 @@ export function payloadPath(root,target,name,manifest){
   captureTarget(target);return capturePath(root,name.startsWith('captures/')?'incidents/'+target.incidentId+'/'+name:name);
 }
 export function validateCaptureManifest(manifest){
-  if(![1,2,3].includes(manifest?.formatVersion))fail('UNSUPPORTED_VERSION','Unsupported capture manifest version; preserve its exact state');
+  if(![1,2,3,4].includes(manifest?.formatVersion))fail('UNSUPPORTED_VERSION','Unsupported capture manifest version; preserve its exact state');
   validateSurface(manifestSurface(manifest),manifest);captureTarget(manifest.target);
-  if(manifest.formatVersion===3){
+  if(manifest.formatVersion===4){
+    if(manifest.cohorts.length>8||new Set(manifest.cohorts.map(row=>row.operationId)).size!==manifest.cohorts.length)fail('LIMIT_EXCEEDED','Indexed disposition retains at most8 distinct hot operations; preserve older exact history links');
+    for(const cohort of manifest.cohorts)if(!core.sameValue(cohort.snapshot.target,manifest.target)||cohort.snapshot.namespace!==manifest.namespace.path||cohort.snapshot.id!==cohort.snapshotId||cohort.snapshot.snapshotDigest!==cohort.snapshotDigest||cohort.snapshot.coverage!=='complete'||!hash.test(cohort.planDigest))fail('IDENTITY_CONFLICT','Cohort summary differs from its complete same-scope membership snapshot');
+  }
+  if(manifest.formatVersion>=3){
     namespacePath(manifest);
     const worlds=manifest.taskWorlds??[];
     if(worlds.length>16||new Set(worlds.map(world=>world.id)).size!==worlds.length)fail('LIMIT_EXCEEDED','Select at most16 distinct task worlds');
@@ -164,7 +168,7 @@ export function validateCaptureManifest(manifest){
   for(const claim of manifest.claims){string(claim.id,'claim ID',128);if(!core.textSubset(claim.payloadIds,[...ids]))fail('INVALID_ARGUMENT','Claim references an unknown payload');}
   // A claim may preserve a historical observation with an explicit limitation,
   // but retirement must never masquerade as directly accessible evidence.
-  for(const p of manifest.payloads)if(!core.captureProtectedAvailability(p.kind,p.availability.kind)&&!(p.kind==='world'&&manifest.formatVersion===3&&manifest.taskWorlds?.some(world=>p.path.startsWith(world.root+'/'))&&p.availability.kind==='intentionally-retired'))fail('FORBIDDEN','Protected capture payloads cannot be minimized by this protocol');
+  for(const p of manifest.payloads)if(!core.captureProtectedAvailability(p.kind,p.availability.kind)&&!(p.kind==='world'&&manifest.formatVersion>=3&&manifest.taskWorlds?.some(world=>p.path.startsWith(world.root+'/'))&&p.availability.kind==='intentionally-retired'))fail('FORBIDDEN','Protected capture payloads cannot be minimized by this protocol');
   if(manifest.formatVersion>=2){
     if(core.captureSum(manifest.payloads.map(p=>p.kind==='tree'?p.membership.files:1))>4096)fail('LIMIT_EXCEEDED','Capture disposition exceeds 4096 total member files');
     for(const p of manifest.payloads)if(manifest.payloads.some(other=>other!==p&&(within(p.path,other.path)||within(other.path,p.path))))fail('IDENTITY_CONFLICT','Capture root payload paths overlap');
@@ -182,7 +186,7 @@ function validateMembershipPage(page,manifest,tree,descriptor){
   for(const p of page.members){
     string(p.id,'member ID',128);string(p.path,'member path');integer(p.bytes,'member bytes');
     if(ids.has(p.id)||paths.has(p.path)||!hash.test(p.digest)||!within(p.path,tree.path)||p.path.includes('\\')||p.path.includes(String.fromCharCode(0))||p.path.split('/').some(part=>!part||part==='.'||part==='..'))fail('IDENTITY_CONFLICT','Capture member identity/path is invalid or outside its tree');
-    if(!core.captureDeclaration(p)||!core.captureProtectedAvailability(p.kind,p.availability.kind)&&!(p.kind==='world'&&manifest.formatVersion===3&&manifest.taskWorlds?.some(world=>p.path.startsWith(world.root+'/'))&&p.availability.kind==='intentionally-retired')||!core.textSubset(p.requiredBy,claims))fail('FORBIDDEN','Capture member declaration loses protected or unknown support');
+    if(!core.captureDeclaration(p)||!core.captureProtectedAvailability(p.kind,p.availability.kind)&&!(p.kind==='world'&&manifest.formatVersion>=3&&manifest.taskWorlds?.some(world=>p.path.startsWith(world.root+'/'))&&p.availability.kind==='intentionally-retired')||!core.textSubset(p.requiredBy,claims))fail('FORBIDDEN','Capture member declaration loses protected or unknown support');
     referenceDeclaration(p,manifest);
     ids.add(p.id);paths.add(p.path);
   }
@@ -255,14 +259,14 @@ async function graphRecord(domain,contextId,id){
   const q=await domain('graph.query',{contextId,selector:{ids:[id],assertionStatus:'asserted'},limit:1});
   const item=q.items.find(x=>x.record.ref.id===id);if(!item)fail('NOT_FOUND','Capture manifest is not currently accessible');return item;
 }
-async function historicalCapture(target,selection,domain){
+export async function historicalCapture(target,selection,domain){
   if(!selection?.record||Object.keys(selection.record).sort().join(',')!=='contextId,id,systemId'||!uuid.test(selection.record.id)||!hash.test(selection.digest))fail('INVALID_ARGUMENT','Select an exact historical capture record and digest');
   if(selection.record.systemId!==target.systemId||selection.record.contextId!==target.contextId)fail('FORBIDDEN','Historical capture selection is outside its current target authority');
   const item=await graphRecord(domain,target.contextId,selection.record.id),record=item.record.value;
   if(record.kind!=='atom'||canonical(record.schema)!==canonical(captureSchema(record.value)))fail('UNSUPPORTED_VERSION','Historical capture schema is not supported');
   const manifest=validateCaptureManifest(record.value);
   if(digest(manifest)!==selection.digest||canonical(manifest.target)!==canonical(target))fail('IDENTITY_CONFLICT','Historical capture identity differs');
-  return {manifest,head:{digest:selection.digest,record:selection.record,generation:manifest.generation}};
+  return {manifest,head:{digest:selection.digest,record:selection.record,generation:manifest.generation},recordDigest:item.record.digest,support:item.support};
 }
 export async function retainedCapture(root,target,domain){
   const head=readCaptureHead(root,target);if(!head)return;
@@ -307,9 +311,17 @@ export async function captureRead(root,input,domain){
   if(packet.lifecycle===undefined)delete packet.lifecycle;
   if(!selected)return packet;
   const {head,manifest}=selected,budget=input.maximumBytes??16384;
+  if(manifest.formatVersion===4&&!input.cohort){
+    const error=new DomainError('CAPABILITY_UNAVAILABLE','This disposition uses indexed cohorts. Select cohort:{} (CLI --cohort "{}") with a qualified current reader, or select an exact earlier disposition; older strict response shapes are not silently widened.');
+    error.details={reason:'INDEXED_COHORT_READER_REQUIRED',path:'cohort',target,record:head.record,manifestDigest:head.digest,nextRead:{cohort:{}}};throw error;
+  }
+  const cohortOverlay=!input.historical&&manifest.formatVersion===4?(await import('./capture-cohorts.mjs')).cohortAvailability:undefined;
+  const cohortObservations=new Map(),overlay=path=>cohortOverlay?.(root,target,manifest,payloadPath(root,target,path,manifest),cohortObservations);
+  const indexedObservation=(value,fallback)=>!value?fallback:value.availability==='intentionally-retired'?'absent':value.availability==='unknown'?'absent':value.availability;
   Object.assign(packet,{generation:head.generation,manifestDigest:head.digest,record:head.record});
   if(input.includeHistory&&manifest.history)packet.history=manifest.history;
-  const ids=input.payloadIds??(input.membership?[input.membership.payloadId]:manifest.payloads.map(x=>x.id)),payloads=ids.flatMap(id=>{const p=manifest.payloads.find(x=>x.id===id);if(!p&&!packet.history)fail('NOT_FOUND','Selected capture payload ID is unavailable');return p?[p]:[];});
+  if(input.cohort&&input.membership)fail('INVALID_ARGUMENT','Select a legacy membership page or an indexed cohort window');
+  const ids=input.payloadIds??(input.cohort?[]:input.membership?[input.membership.payloadId]:manifest.payloads.map(x=>x.id)),payloads=ids.flatMap(id=>{const p=manifest.payloads.find(x=>x.id===id);if(!p&&!packet.history)fail('NOT_FOUND','Selected capture payload ID is unavailable');return p?[p]:[];});
   let members=[];
   if(input.membership){
     const tree=manifest.payloads.find(p=>p.id===input.membership.payloadId);integer(input.membership.page,'member page');
@@ -327,14 +339,22 @@ export async function captureRead(root,input,domain){
     const actual=input.historical?undefined:optionalStat(payloadPath(root,target,p.path,manifest));
     if(actual&&(p.kind==='tree'?!actual.isDirectory():!actual.isFile()))fail('IDENTITY_CONFLICT','Capture payload filesystem kind differs from its declaration');
     const archive=!input.historical&&['packed','referenced'].includes(p.availability.kind)&&!actual?optionalStat(payloadPath(root,target,p.availability.path,manifest)):undefined,observation=input.historical?'historical-declaration':p.kind==='tree'?'membership-required':core.captureObservation(p.availability.kind,!!actual,!!archive?.isFile());
-    const prior=packet.omittedPayloadIds;packet.omittedPayloadIds=prior.filter(x=>x!==p.id);packet.payloads.push({id:p.id,path:p.path,declared:p.availability,observation});
+    const cohort=p.kind==='tree'?undefined:overlay(p.path);
+    const prior=packet.omittedPayloadIds;packet.omittedPayloadIds=prior.filter(x=>x!==p.id);packet.payloads.push({id:p.id,path:p.path,declared:p.availability,observation:indexedObservation(cohort,observation),...(cohort?{cohort}:{})});
     if(!fits()){packet.payloads.pop();packet.omittedPayloadIds=prior;}
   }
   for(const member of members){
     const actual=input.historical?undefined:optionalStat(payloadPath(root,target,member.path,manifest));if(actual&&!actual.isFile())fail('IDENTITY_CONFLICT','Capture member is not a regular file');
     const archive=!input.historical&&['packed','referenced'].includes(member.availability.kind)&&!actual?optionalStat(payloadPath(root,target,member.availability.path,manifest)):undefined;
-    const previous=packet.membership.omittedMemberIds;packet.membership.omittedMemberIds=previous.filter(id=>id!==member.id);packet.membership.members.push({payload:member,observation:input.historical?'historical-declaration':core.captureObservation(member.availability.kind,!!actual,!!archive?.isFile())});
+    const cohort=overlay(member.path);
+    const previous=packet.membership.omittedMemberIds;packet.membership.omittedMemberIds=previous.filter(id=>id!==member.id);packet.membership.members.push({payload:member,observation:indexedObservation(cohort,input.historical?'historical-declaration':core.captureObservation(member.availability.kind,!!actual,!!archive?.isFile())),...(cohort?{cohort}:{})});
     if(!fits()){packet.membership.members.pop();packet.membership.omittedMemberIds=previous;}
+  }
+  if(input.cohort){
+    const {readCaptureCohort}=await import('./capture-cohorts.mjs');
+    const available=budget-Buffer.byteLength(canonical(packet))-16;
+    packet.cohort=readCaptureCohort(root,target,input.cohort,selected,{maximumBytes:available,historical:!!input.historical});
+    if(!fits())fail('LIMIT_EXCEEDED','Indexed cohort response exceeds the selected total read budget');
   }
   return packet;
 }

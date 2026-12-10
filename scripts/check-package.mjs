@@ -11,6 +11,7 @@ import {exposedOperations} from '../runtime/bindings.mjs';
 import {openHome} from '../runtime/home.mjs';
 import {captureSource,verifySource,verifyPackedSource} from './release-source.mjs';
 import {qualifyPackagedHousekeeping,qualifyPackagedProducer} from '../verification/package-housekeeping.mjs';
+import {qualifyPackagedCohorts} from '../verification/package-cohorts.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url)),pkg=JSON.parse(readFileSync(join(root,'package.json'))),dist=join(root,'dist');
 const hash=(bytes,algorithm='sha256')=>createHash(algorithm).update(bytes).digest(algorithm==='sha512'?'base64':'hex');
@@ -20,7 +21,7 @@ const env=Object.fromEntries(Object.entries({PATH:process.env.PATH,HOME:recipien
 function run(command,args,cwd=root){return execFileSync(command,args,{cwd,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:180000,maxBuffer:8*1024*1024});}
 mkdirSync(dist,{recursive:true});
 const archive=join(dist,pkg.name.replace('@','').replace('/','-')+'-'+pkg.version+'.tgz');
-const checks=[];let client,transport,installed,housekeeping,housekeepingSettled=true;
+const checks=[];let client,transport,installed,housekeeping,cohort,housekeepingSettled=true,cohortSettled=true;
 try {
  const sourceSnapshot=captureSource(root);
  run('pnpm',['pack','--skip-manifest-obfuscation','--out',archive]);
@@ -66,6 +67,8 @@ try {
  const read=await domain.call('context.get',{contextId});assert.equal(read.ok,true,JSON.stringify(read));assert.equal(read.value.id,contextId);
  await client.close();client=null;
  assert.equal((await domain.call('context.get',{contextId})).ok,true,'Closing bridge stopped shared service');
+ cohortSettled=false;cohort=await qualifyPackagedCohorts({installed,home,bin,recipient,description:described.value,contextId,domain,run});cohortSettled=true;
+ checks.push('Installed indexed cohort inspection and explicit capability boundary; Darwin81-member retirement, selected exact materialization and resting consumer preservation, or Linux no-effect refusal');
  if(process.platform==='darwin'){
   housekeepingSettled=false;housekeeping=await qualifyPackagedHousekeeping({installed,home,bin,recipient,description:described.value,contextId,domain,run});housekeepingSettled=true;
   checks.push('Exact installed CLI native family enrollment, retirement, original negative, actual daemon restart and useful fresh resumption');
@@ -75,7 +78,7 @@ try {
  const stop=JSON.parse(run(bin,['stop','--json'],recipient));assert.equal(stop.ok,true,JSON.stringify(stop));assert.equal(stop.value.retired,true);
  checks.push('Installed MCP discovery/domain call, authenticated typed client and service retirement');
  const consumer=join(recipient,'consumer.mts');
- writeFileSync(consumer,`import {createClient} from '${pkg.name}/client';\nimport type {Input} from '${pkg.name}/contracts';\nconst input:Input<'system.describe'>={protocolVersion:'0.1'};\nconst client=createClient('/test-owned/example');\nconst result=await client.call('system.describe',input);\nif(result.ok) result.value.systemId satisfies string;\nconst housekeeping:Input<'housekeeping.status'>={maximumBytes:65536};\nconst status=await client.call('housekeeping.status',housekeeping);\nif(status.ok) status.value.state satisfies string;\n`);
+ writeFileSync(consumer,`import {createClient} from '${pkg.name}/client';\nimport type {Input} from '${pkg.name}/contracts';\nconst input:Input<'system.describe'>={protocolVersion:'0.1',includeCohorts:true};\nconst client=createClient('/test-owned/example');\nconst result=await client.call('system.describe',input);\nif(result.ok) result.value.systemId satisfies string;\nconst cohort:Input<'captures.read'>={target:{systemId:'system',contextId:'context',incidentId:'incident'},cohort:{}};\nconst indexed=await client.call('captures.read',cohort);\nif(indexed.ok) indexed.value.cohort?.snapshot.snapshotDigest satisfies string | undefined;\nconst housekeeping:Input<'housekeeping.status'>={maximumBytes:65536};\nconst status=await client.call('housekeeping.status',housekeeping);\nif(status.ok) status.value.state satisfies string;\n`);
  run('pnpm',['exec','tsc','--ignoreConfig','--noEmit','--strict','--module','NodeNext','--moduleResolution','NodeNext','--target','ES2022',consumer]);
  checks.push('Independent TypeScript client/contract exports');
  verifySource(root,sourceSnapshot);
@@ -83,6 +86,7 @@ try {
  const bytes=readFileSync(archive),report={name:pkg.name,version:pkg.version,archive:archive.slice(root.length),sha256:hash(bytes),integrity:'sha512-'+hash(bytes,'sha512'),bytes:bytes.length,catalog:catalog.identity,sourceCount:catalog.sources.length,qualifierDigest:'sha256:'+hash(readFileSync(fileURLToPath(import.meta.url))),platform:process.platform,arch:process.arch,node:process.version,pnpm:run('pnpm',['--version']).trim(),checks,inventory,limitations:['No inference, primary Codex or real personal store exercised','Optional Darwin COW helper not exercised','Qualification applies to this source/catalog, artifact and platform']};
  report.sourceSnapshot=sourceSnapshot;
  if(housekeeping)report.housekeeping=housekeeping;
+ if(cohort)report.cohort=cohort;
  writeFileSync(join(dist,'package-verification.json'),JSON.stringify(report,null,2)+'\n');
  console.log(JSON.stringify({name:report.name,version:report.version,archive:report.archive,sha256:report.sha256,integrity:report.integrity,bytes:report.bytes,sourceCount:report.sourceCount,checks}));
 } finally {
@@ -92,5 +96,5 @@ try {
   try {const stopped=JSON.parse(run(join(recipient,'node_modules/.bin/moment'),['stop','--json'],recipient));assert.equal(stopped.ok,true);assert.equal(stopped.value.retired,true);}
   catch(error) {throw new Error('Test-owned service retirement is unconfirmed; retained recovery at '+scratch,{cause:error});}
  }
- if(housekeepingSettled)rmSync(scratch,{recursive:true,force:true});else console.error('Unsettled owned package-family evidence retained at '+scratch);
+ if(housekeepingSettled&&cohortSettled)rmSync(scratch,{recursive:true,force:true});else console.error('Unsettled owned package qualification retained at '+scratch);
 }

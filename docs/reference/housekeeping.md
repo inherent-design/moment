@@ -4,6 +4,8 @@ Housekeeping keeps useful experiment meaning separate from duplicated environmen
 
 ## Choose the boundary
 
+Large owner-selected cohorts use the separate [foreground indexed route](captures.md#foreground-indexed-cohorts). It does not enlarge a background batch, enroll a producer, or resume a task. `housekeeping.acquire` can reserve the selected pending/completed cohort operation; its physical/source intersections remain protected across later snapshots. `housekeeping.status` can observe1–64 exact `handleIds` as held, absent, or unavailable without releasing them. Preserve exact handles after uncertainty; no heartbeat or guessed PID expiry grants a release.
+
 | Need | Entry point | Effect |
 | --- | --- | --- |
 | Retain or retrieve an experiment's meaning | `housekeeping.record`, `housekeeping.read` | Writes a package and continuation, or reads it; no payload change. |

@@ -672,6 +672,14 @@ export const captureObservedPair=(source,target,a,b)=>captureTag(Core.capture_ob
 export const captureTargets=(ids,maximum)=>coreBoolean(Core.capture_targets(count(ids.length),count(maximum),codecTexts(ids)));
 export const captureSurvivors=(sources,targets)=>coreBoolean(Core.capture_survivors(codecTexts(sources),codecTexts(targets)));
 export const captureCapacity=(files,maximumFiles,bytes,maximumBytes)=>coreBoolean(Core.capture_capacity(count(files),count(maximumFiles),amount(bytes),count(maximumBytes)));
+export function captureCohortWindow(snapshot,current,budget,cursor,total){
+ if([snapshot,current,budget].some(value=>typeof value!=='boolean'))fail('INVALID_ARGUMENT','Cohort window requires explicit current observations');
+ return codecText(Core.capture_cohort_window(snapshot,current,budget,count(cursor),count(total)));
+}
+export function captureCohortTune(current,ceiling,slow,fast){
+ if(!Number.isSafeInteger(current)||!Number.isSafeInteger(ceiling)||current<1||ceiling<1||current>4096||ceiling>4096||typeof slow!=='boolean'||typeof fast!=='boolean')fail('INVALID_ARGUMENT','Cohort adaptation requires bounded measured observations');
+ return Core.capture_cohort_tune(current,ceiling,slow,fast);
+}
 export const captureRunCompare=(a,b)=>coreComparison(Core.capture_run_compare(count(a.order),codecText(a.id),count(b.order),codecText(b.id)));
 export const captureIdCompare=(a,b)=>coreComparison(Core.capture_id_compare(codecText(a),codecText(b)));
 export function captureRunGroup(manifest){

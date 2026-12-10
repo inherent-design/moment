@@ -1,5 +1,25 @@
 namespace Moment
 
+def cohortWindow (snapshot current budget : Bool) (cursor total : Nat) : String :=
+  if !snapshot then "different-snapshot" else if cursor > total then "invalid-cursor"
+  else if cursor == total then "membership-exhausted" else if !current then "needs-recovery"
+  else if budget then "ready" else "yielded"
+
+def cohortTune (current ceiling : Nat) (slow fast : Bool) : Nat :=
+  let bounded := min current ceiling
+  if slow then max 1 (bounded / 2) else if fast && bounded < ceiling then bounded + 1 else bounded
+
+theorem cohort_snapshot_mismatch (current budget : Bool) (cursor total : Nat) :
+    cohortWindow false current budget cursor total = "different-snapshot" := rfl
+
+theorem cohort_exhaustion_yields : cohortWindow true true false 0 1 = "yielded" := rfl
+theorem cohort_current_work_is_useful : cohortWindow true true true 0 1 = "ready" := rfl
+theorem cohort_backoff_bounded : cohortTune 64 64 true true = 32 := rfl
+#print axioms cohort_snapshot_mismatch
+#print axioms cohort_exhaustion_yields
+#print axioms cohort_current_work_is_useful
+#print axioms cohort_backoff_bounded
+
 inductive Truth | yes | no | unknown deriving DecidableEq, Repr
 inductive Decision | permit | deny | indeterminate deriving DecidableEq, Repr
 
@@ -3332,6 +3352,15 @@ def storageInitializationCases : IO Unit := do
         IO.println s!"case|stInitialization|{mask}|{version}|{stage}|{Moment.stInitialization (capFlag mask 0) (capFlag mask 1) version (if capFlag mask 2 then "memory" else "other") stage (if capFlag mask 3 then "system" else "other") "system" (if capFlag mask 4 then "plan" else "other") "plan"}"
 
 def captureRetentionCases : IO Unit := do
+  for mask in List.range 8 do
+    for cursor in [0,1,2,64,131072] do
+      for total in [0,1,2,64,131072] do
+        IO.println s!"case|cohortWindow|{capFlag mask 0}|{capFlag mask 1}|{capFlag mask 2}|{cursor}|{total}|{Moment.cohortWindow (capFlag mask 0) (capFlag mask 1) (capFlag mask 2) cursor total}"
+  for current in [1,2,16,64,128,512,4096] do
+    for ceiling in [1,2,16,64,128,512,4096] do
+      for slow in [false,true] do
+        for fast in [false,true] do
+          IO.println s!"case|cohortTune|{current}|{ceiling}|{slow}|{fast}|{Moment.cohortTune current ceiling slow fast}"
   for mask in List.range 32 do
     IO.println s!"case|capWorldReleased|{capFlag mask 0}|{capFlag mask 1}|{capFlag mask 2}|{capFlag mask 3}|{capFlag mask 4}|{Moment.capWorldReleased (capFlag mask 0) (capFlag mask 1) (capFlag mask 2) (capFlag mask 3) (capFlag mask 4)}"
   for kind in ["world","authored","state","recovery","private","archive","cache","observation","binary"] do

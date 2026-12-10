@@ -16,6 +16,25 @@ import ./captures.bend as Caps
 import ./storage.bend as Storage
 import ./housekeeping.bend as HK
 
+law cohort_snapshot_mismatch:
+  for current: Bool
+  for budget: Bool
+  for cursor: Budget.Count
+  for total: Budget.Count
+  {Core.capture_cohort_window(False{}, current, budget, cursor, total) == "different-snapshot" : String}
+
+law cohort_exhaustion_is_yielded:
+  {Core.capture_cohort_window(True{}, True{}, False{}, Budget.zero(), Budget.one()) == "yielded" : String}
+
+law cohort_authority_change_needs_recovery:
+  {Core.capture_cohort_window(True{}, False{}, True{}, Budget.zero(), Budget.one()) == "needs-recovery" : String}
+
+law cohort_progress_is_useful:
+  {Core.capture_cohort_window(True{}, True{}, True{}, Budget.zero(), Budget.one()) == "ready" : String}
+
+law cohort_backoff_is_bounded:
+  {Core.capture_cohort_tune(64, 64, True{}, True{}) == 32 : U32}
+
 law deny_precedence:
   for permits: Core.Truth
   {Core.policy.combine(Core.Yes{}, permits) == Core.Deny{} : Core.Decision}

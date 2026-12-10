@@ -2,6 +2,22 @@ import Base
 import ./accounting.bend as Budget
 import ./collections.bend as Text
 
+# Immutable membership identity, current admission and position are independent.
+# A window never creates new membership or renews a budget by moving its cursor.
+def cohort_window(snapshot: Bool, current: Bool, budget: Bool, +cursor: Budget.Count, +total: Budget.Count) -> String:
+  Bool.pick(String, snapshot,
+    Bool.pick(String, Budget.le(cursor, total),
+      Bool.pick(String, Budget.equal(cursor, total), "membership-exhausted",
+        Bool.pick(String, current, Bool.pick(String, budget, "ready", "yielded"), "needs-recovery")), "invalid-cursor"), "different-snapshot")
+
+# Bounded additive increase and multiplicative backoff. Measurements belong to
+# the port; this executed definition owns the adjustment and hard ceiling.
+def cohort_tune(+current: U32, +ceiling: U32, slow: Bool, fast: Bool) -> U32:
+  +bounded = Bool.pick(U32, U32.is_lt(ceiling, current), ceiling, current)
+  +halved = U32.div(bounded, 2)
+  Bool.pick(U32, slow, Bool.pick(U32, U32.is_zero(halved), 1, halved),
+    Bool.pick(U32, Bool.and(fast, U32.is_lt(bounded, ceiling)), U32.add(bounded, 1), bounded))
+
 # Assessment is read-only. Unchanged holds and exhausted budgets rest.
 def assessment(enabled: Bool, changed: Bool, budget: Bool) -> Bool:
   Bool.and(enabled, Bool.and(changed, budget))

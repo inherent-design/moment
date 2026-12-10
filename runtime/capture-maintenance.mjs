@@ -115,7 +115,7 @@ export async function planCaptureMaintenance(root,input,domain,backend=nativeCap
   const description=input.admission==='scoped'?await scopedDescription(domain,input.target):undefined;
   const context=await captureContext(domain,input.target,!!description),incident=await domain('incident.get',{contextId:input.target.contextId,incidentId:input.target.incidentId});
   const retained=await retainedCapture(root,input.target,domain);if(!retained||retained.head.digest!==input.manifestDigest)fail('REVISION_CONFLICT','Selected capture disposition changed or is unavailable','refresh');
-  if(retained.manifest.formatVersion===3)fail('CAPABILITY_UNAVAILABLE','Namespaced captures require the scoped lifecycle route; this exact-sharing route accepts incident-only dispositions');
+  if(retained.manifest.formatVersion>=3)fail('CAPABILITY_UNAVAILABLE','Namespaced captures require the scoped lifecycle route; this exact-sharing route accepts incident-only dispositions');
   const manifest=retained.manifest,frontier=await captureFrontier(manifest,domain),entries=frontier.payloads,roots=[join(root,'incidents',input.target.incidentId,'captures')],protectedPaths=[...entries.filter(x=>core.captureProtection(x)).map(x=>payloadPath(root,input.target,x.path)),...custody.exclusions.map(x=>payloadPath(root,input.target,x))],items=[],deferred=[];
   if(!core.captureSurvivors(input.pairs.map(x=>x.sourceId),input.pairs.map(x=>x.targetId)))fail('INVALID_ARGUMENT','A retained survivor cannot also be replaced in the same plan');
   let bytes=0;

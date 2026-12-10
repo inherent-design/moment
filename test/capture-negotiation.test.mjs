@@ -26,3 +26,10 @@ test('explicit capture negotiation reports actual capability and a durable curre
  assert.equal(f.call('system.describe',{protocolVersion:'0.1',includeCapabilities:'yes'}).error.code,'INVALID_ARGUMENT');
  assert.equal(f.call('context.get',{contextId:f.contextId,includeAuthorityRevision:'yes'}).error.code,'INVALID_ARGUMENT');
 });
+
+test('indexed cohorts have a distinct opt-in capability without changing old explicit discovery replies',t=>{
+ const f=setup(t),old=f.call('system.describe',{protocolVersion:'0.1',includeCapabilities:true}).value;
+ assert.equal(Object.hasOwn(old,'captureCohorts'),false);
+ const selected=f.call('system.describe',{protocolVersion:'0.1',includeCapabilities:true,includeCohorts:true});assert.equal(selected.ok,true);assert.equal(selected.value.captureCohorts,'indexed-v1');assert.equal(selected.value.captureAdmission,'scoped-v1');
+ assert.equal(f.call('system.describe',{protocolVersion:'0.1',includeCohorts:'yes'}).error.code,'INVALID_ARGUMENT');
+});

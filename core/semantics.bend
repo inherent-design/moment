@@ -1281,6 +1281,12 @@ def capture_assessment(enabled: Bool, changed: Bool, budget: Bool) -> Bool:
 def capture_work_active(state: String, current: Bool, parent_terminal: Bool, released: Bool, retained: Bool) -> Bool:
   Caps.work_active(state, current, parent_terminal, released, retained)
 
+def capture_cohort_window(snapshot: Bool, current: Bool, budget: Bool, cursor: Budget.Count, total: Budget.Count) -> String:
+  Caps.cohort_window(snapshot, current, budget, cursor, total)
+
+def capture_cohort_tune(current: U32, ceiling: U32, slow: Bool, fast: Bool) -> U32:
+  Caps.cohort_tune(current, ceiling, slow, fast)
+
 
 def capture_candidate(source: Caps.Payload, target: Caps.Payload, +allowed: +List<String>, used: Budget.Amount, maximum: Budget.Count) -> Caps.Candidate:
   Caps.candidate(source, target, allowed, used, maximum)

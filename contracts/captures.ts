@@ -1,4 +1,5 @@
 import type {Id,Revision,Digest,Instant,Ref,Evidence,Json} from './index.js';
+import type {CaptureIndexedManifest,CaptureCohortReadSelection,CaptureCohortPacket,CaptureCohortAvailability} from './cohorts.js';
 
 /** Legacy capture custody; a manifest is evidence and never grants host authority. */
 export interface CaptureTarget { systemId:Id; contextId:Id; incidentId:Id; }
@@ -67,7 +68,7 @@ export interface CaptureNamespacedManifest {
   taskWorlds?:{id:string; root:string; creator:Evidence; terminal:Evidence; limitations:string[]}[];
 }
 export interface CaptureHistoryLink {record:Ref; digest:Digest; generation:Revision; limitations:string[];}
-export type CaptureDisposition = CaptureManifest|CaptureTreeManifest|CaptureNamespacedManifest;
+export type CaptureDisposition = CaptureManifest|CaptureTreeManifest|CaptureNamespacedManifest|CaptureIndexedManifest;
 /** Each immutable page contains at most64 regular-file declarations, never nested trees. */
 export interface CaptureMembershipPage {
   formatVersion:1; target:CaptureTarget; treeId:string; root:string; index:number;
@@ -78,7 +79,7 @@ export interface CapturePublication {
   membershipPages?:{id:Id; page:CaptureMembershipPage}[];
 }
 export interface CapturePublicationResult {target:CaptureTarget; generation:Revision; digest:Digest; record:Ref; replayed:boolean;}
-export interface CaptureReadSelection {target:CaptureTarget; payloadIds?:string[]; maximumBytes?:number; membership?:{payloadId:string; page:number}; includeHistory?:boolean;}
+export interface CaptureReadSelection {target:CaptureTarget; payloadIds?:string[]; maximumBytes?:number; membership?:{payloadId:string; page:number}; includeHistory?:boolean; cohort?:CaptureCohortReadSelection;}
 export type CaptureReadInput = CaptureReadSelection & (
   {historical?:never; includeLifecycle?:boolean} |
   {historical:{record:Ref; digest:Digest}; includeLifecycle?:false}
@@ -87,10 +88,11 @@ export interface CapturePacket {
   target:CaptureTarget; availability:'unregistered'|'registered';
   generation?:Revision; manifestDigest?:Digest; record?:Ref; manifest?:CaptureDisposition;
   history?:CaptureHistoryLink; historical?:{currentManifestDigest:Digest};
-  payloads:{id:string; path:string; declared:CaptureAvailability|CaptureReferencedAvailability|{kind:'members'}; observation:'present-unverified'|'absent'|'unexpectedly-present'|'materialization-required'|'membership-required'|'historical-declaration';}[];
-  membership?:{payloadId:string; page:number; pageDigest:Digest; record:Ref; totalPages:number; totalFiles:number; members:{payload:CaptureFilePayload; observation:'present-unverified'|'absent'|'unexpectedly-present'|'materialization-required'|'historical-declaration'}[]; omittedMemberIds:string[]};
+  payloads:{id:string; path:string; declared:CaptureAvailability|CaptureReferencedAvailability|{kind:'members'}; observation:'present-unverified'|'absent'|'unexpectedly-present'|'materialization-required'|'membership-required'|'historical-declaration';cohort?:CaptureCohortAvailability;}[];
+  membership?:{payloadId:string; page:number; pageDigest:Digest; record:Ref; totalPages:number; totalFiles:number; members:{payload:CaptureFilePayload; observation:'present-unverified'|'absent'|'unexpectedly-present'|'materialization-required'|'historical-declaration';cohort?:CaptureCohortAvailability}[]; omittedMemberIds:string[]};
   /** Opt-in projection keeps older strict readers' default response shape intact. */
   lifecycle?:{planDigest:Digest; state:'pending'|'effects-complete'|'complete'|'unknown'; controllerPath:string; journalPath:string; completedItems:number; files:number; limitations:string[]};
+  cohort?:CaptureCohortPacket;
   omittedPayloadIds:string[]; omittedFields:string[];
 }
 

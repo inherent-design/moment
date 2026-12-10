@@ -181,12 +181,13 @@ export class HousekeepingRuntime{
   }
   return {job,proposalDigest:proposal?.digest??null};
  }
- status({job,proposalDigest,maximumBytes=16384}={},admitted){
+ status({job,proposalDigest,maximumBytes=16384,handleIds}={},admitted){
   if(!Number.isSafeInteger(maximumBytes)||maximumBytes<1024||maximumBytes>65536)fail('INVALID_ARGUMENT','Preparation status budget must be1024–65536bytes');
   if(proposalDigest&&!job)fail('INVALID_ARGUMENT','Select --job with its exact proposal digest');
   const jobs=this.ledger?this.ledger.db.prepare('SELECT id FROM preparations ORDER BY id').all().map(row=>{const value=this.ledger.readPreparation(row.id);return {id:row.id,phase:value.phase,...(value.proposal?{proposalDigest:value.proposal.digest}:{})};}):[];
   let unloaded=false;if(!this.ledger)try{lstatSync(join(this.dir,'coordination.sqlite'));unloaded=true;}catch(error){if(error.code!=='ENOENT')unloaded=true;}
   const value={...this.state,...(this.ledger?{coordinationRevision:this.ledger.revision()}:{}),jobs,...(this.executionStatus?{execution:this.executionStatus()}:{}),...(this.family.config||this.family.error||this.family.saved?{family:this.family.status()}:{}),omittedFields:unloaded?['retainedJobs']:[],limitations};
+  if(handleIds){if(!Array.isArray(handleIds)||handleIds.length<1||handleIds.length>64||new Set(handleIds).size!==handleIds.length)fail('INVALID_ARGUMENT','Observe1–64 distinct exact handle IDs');value.handles=this.ledger?this.ledger.observeHandles(handleIds):handleIds.map(id=>({id,state:unloaded?'unavailable':'absent'}));}
   if(job){
    if(!this.ledger)fail(unloaded?'CAPABILITY_UNAVAILABLE':'NOT_FOUND',unloaded?'Retained preparation is not loaded; inspect the reported configuration/custody fault':'No preparation is retained');
    if(admitted&&admitted.job!==job)fail('IDENTITY_CONFLICT','Preparation read admission names a different job');

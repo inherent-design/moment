@@ -56,6 +56,7 @@ export interface HousekeepingPreparationConfiguration {
 export interface HousekeepingPreparationStatus {
  state:'disabled'|'ready'|'preparing'|'budget'|'unavailable'; reason:string;
  coordinationRevision?:number;
+ handles?:{id:Id; state:'held'|'absent'|'unavailable'; digest?:Digest}[];
  jobs:{id:string; phase:string; proposalDigest?:Digest}[];
  proposal?:{digest:Digest; value:import('./index.js').Json};
  omittedFields:string[]; limitations:string[];
@@ -121,6 +122,7 @@ export interface HousekeepingLease {id:string; group:string; fence:number; mode:
 export interface HousekeepingCapacityReservation {id:string; volume:string; bytes:number; token:string; holder:string;}
 export type HousekeepingAcquire = {expectedRevision:number; idempotencyKey:string; holder:string} & (
  {kind:'artifacts'; target:CaptureTarget; manifestDigest:Digest; payloadIds:string[]; mode:'read'|'write'; support?:boolean} |
+ {kind:'cohort'; target:CaptureTarget; manifestDigest:Digest; operationId:Id; snapshotDigest:Digest; mode:'read'|'write'} |
  {kind:'capacity'; bytes:number; recoveryBytes:number}
 );
 export interface HousekeepingAcquireResult {revision:number; leases?:HousekeepingLease[]; reservation?:HousekeepingCapacityReservation; observation?:{availableBytes:number; volume:string};}

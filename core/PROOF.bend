@@ -3,6 +3,21 @@ import ./semantics.bend as Core
 import ./accounting.bend as Budget
 import ./LAWS.bend as Laws
 
+def Laws.cohort_snapshot_mismatch(current, budget, cursor, total):
+  {==}
+
+def Laws.cohort_exhaustion_is_yielded():
+  {==}
+
+def Laws.cohort_authority_change_needs_recovery():
+  {==}
+
+def Laws.cohort_progress_is_useful():
+  {==}
+
+def Laws.cohort_backoff_is_bounded():
+  {==}
+
 def Laws.deny_precedence(permits):
   {==}
 

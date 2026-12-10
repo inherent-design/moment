@@ -163,8 +163,17 @@ export class HousekeepingLedger{
   if(!Array.isArray(input.leases)||!input.leases.length||input.leases.length>64||new Set(input.leases.map(lease=>lease.id)).size!==input.leases.length)fail('INVALID_ARGUMENT','Release1–64 distinct exact artifact reservations');
   return this.change('release-observed',input,()=>{
    for(const lease of input.leases){const row=this.db.prepare('SELECT * FROM holders WHERE id=?').get(lease.id);if(!row||row.token!==lease.token||row.fence!==lease.fence||row.group_id!==lease.group||row.mode!==lease.mode||row.holder!==lease.holder)fail('LEASE_STALE','One selected artifact reservation differs; none were released');}
-   for(const lease of input.leases)this.db.prepare('DELETE FROM holders WHERE id=?').run(lease.id);return {released:true};
+   for(const lease of input.leases)this.db.prepare('DELETE FROM holders WHERE id=?').run(lease.id);
+   // Cohort history lives in the immutable disposition/catalogue. Its released
+   // rebuildable group has no lifetime slot, retry or expiry semantics of its own.
+   const referenced=new Set(this.db.prepare('SELECT basis FROM operations').all().flatMap(row=>JSON.parse(row.basis).map(group=>group.group)));
+   for(const lease of input.leases)if(lease.group.startsWith('cohort:')&&!referenced.has(lease.group)&&!this.db.prepare('SELECT 1 FROM holders WHERE group_id=?').get(lease.group))this.db.prepare('DELETE FROM groups WHERE id=? AND retiring IS NULL').run(lease.group);
+   return {released:true};
   });
+ }
+ observeHandles(ids){
+  if(!Array.isArray(ids)||ids.length<1||ids.length>64||new Set(ids).size!==ids.length)fail('INVALID_ARGUMENT','Observe1–64 distinct exact handle IDs');
+  return ids.map(id=>{const row=this.db.prepare('SELECT * FROM holders WHERE id=?').get(id);return row?{id,state:'held',digest:digest({id:row.id,group:row.group_id,fence:row.fence,mode:row.mode,token:row.token,holder:row.holder})}:{id,state:'absent'};});
  }
  begin(input){
   text(input.operationDigest,'Operation');if(!Array.isArray(input.groups)||!input.groups.length||input.groups.length>64||new Set(input.groups.map(x=>x.group)).size!==input.groups.length)fail('INVALID_ARGUMENT','Select1–64 distinct artifact groups');

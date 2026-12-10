@@ -5,7 +5,7 @@ import {parseJson} from './wire.mjs';
 import {payloadPath,retainedCapture,captureRoots} from './captures.mjs';
 import {validateSurface} from './bindings.mjs';
 
-export const taskWorldFor=(manifest,payload)=>payload.kind==='world'&&manifest.formatVersion===3?manifest.taskWorlds?.find(world=>payload.path.startsWith(world.root+'/')):undefined;
+export const taskWorldFor=(manifest,payload)=>payload.kind==='world'&&manifest.formatVersion>=3?manifest.taskWorlds?.find(world=>payload.path.startsWith(world.root+'/')):undefined;
 
 export async function snapshotCaptureWorld(root,input,domain){
  validateSurface('CaptureWorldSnapshotRequest',input);
