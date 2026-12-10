@@ -1,6 +1,7 @@
 // Opt-in G5: actual SDK MCP, persisted native history, restart/reload and one child.
 import assert from 'node:assert/strict';
-import { constants,openSync,closeSync,fstatSync,readSync,mkdtempSync,realpathSync,mkdirSync,writeFileSync,readFileSync,readdirSync,rmSync,existsSync } from 'node:fs';
+import { constants,openSync,closeSync,fstatSync,readSync,mkdtempSync,realpathSync,mkdirSync,writeFileSync,readFileSync,readdirSync,rmSync,existsSync,lstatSync } from 'node:fs';
+import {spawnSync} from 'node:child_process';
 import { join,isAbsolute } from 'node:path';
 import { randomUUID,randomBytes } from 'node:crypto';
 import { createClient } from '../runtime/client.mjs';
@@ -39,6 +40,14 @@ const selected={formatVersion:1,gate:'G5',startedAt:new Date().toISOString(),own
 const progress=text=>process.stderr.write('Moment native check: '+text+'\n');
 const onItem=item=>{if(item.type==='mcpToolCall')progress(item.tool+': '+item.status+(item.result?.structuredContent?.result?.error?.code?' ('+item.result.structuredContent.result.error.code+')':''));};
 const children=items=>[...new Set(items.flatMap(item=>item.type==='subAgentActivity' && item.kind==='started'?[item.agentThreadId]:item.type==='collabAgentToolCall' && /spawn/i.test(item.tool)?item.receiverThreadIds:[]))];
+// Keep a cleanup race investigable without retrying deletion or reading bodies.
+function remainingState() {
+  const entries=[],queue=[{path:root,depth:0}];let truncated=false;
+  while(queue.length&&entries.length<64){const {path,depth}=queue.shift();try{const st=lstatSync(path);entries.push({path:path.slice(root.length)||'.',kind:st.isSymbolicLink()?'link':st.isDirectory()?'directory':st.isFile()?'file':'other',ino:String(st.ino),bytes:st.size,mtimeMs:st.mtimeMs});if(st.isDirectory()&&!st.isSymbolicLink()&&st.uid===process.getuid()&&depth<3){for(const name of readdirSync(path)){if(entries.length+queue.length>=64){truncated=true;break;}queue.push({path:join(path,name),depth:depth+1});}}}catch(error){entries.push({path:path.slice(root.length)||'.',error:error.code??'unavailable'});}}
+  let openFiles={state:'unavailable'};
+  if(process.platform==='darwin'&&existsSync('/usr/sbin/lsof')){const seen=spawnSync('/usr/sbin/lsof',['-nP','-Fpcfn','+D',root],{encoding:'utf8',timeout:3000,maxBuffer:65536});openFiles={state:seen.error?'partial':'observed',status:seen.status,error:seen.error?.code,stdout:seen.stdout?.slice(0,16384),stderr:seen.stderr?.slice(0,2048)};}
+  return {entries,truncated:truncated||queue.length>0,openFiles,limitations:['Owned fixture metadata and scoped FD observations only; no file bodies, inferred writer attribution, deletion retry, or retirement waiver.']};
+}
 try {
   const env=nativeEnvironment(root),qualification=qualifyNative(root,env,workspace);
   configureNative(env);selected.codex={version:qualification.version,schemaDigests:qualification.schemaDigests};selected.catalog=catalogIdentity;
@@ -168,10 +177,10 @@ try {
 } finally {
   selected.qualificationCompleted=selected.completed;
   const cleanupErrors=[];
-  try{await native?.close();}catch(error){cleanupErrors.push({component:'native',message:error.message});}
-  try{if(daemon)await stop(daemon);}catch(error){cleanupErrors.push({component:'moment',message:error.message});}
+  try{if(native){await native.close();selected.nativeRetirement={pid:native.child.pid,exitCode:native.child.exitCode,signalCode:native.child.signalCode};}}catch(error){cleanupErrors.push({component:'native',message:error.message});}
+  try{if(daemon){await stop(daemon);selected.momentRetirement={pid:daemon.pid,exitCode:daemon.exitCode,signalCode:daemon.signalCode};}}catch(error){cleanupErrors.push({component:'moment',message:error.message});}
   if(selected.completed && !cleanupErrors.length)try{rmSync(root,{recursive:true,force:true});}catch(error){cleanupErrors.push({component:'owned-state',code:error.code,message:error.message});}
   if(cleanupErrors.length){selected.completed=false;selected.cleanupErrors=cleanupErrors;process.exitCode=1;}
-  selected.ownedTemporaryStateRemoved=!existsSync(root);if(!selected.ownedTemporaryStateRemoved){selected.retainedRecoveryRoot=root;selected.remainingRootEntries=readdirSync(root).slice(0,40);}
+  selected.ownedTemporaryStateRemoved=!existsSync(root);if(!selected.ownedTemporaryStateRemoved){selected.retainedRecoveryRoot=root;selected.remainingRootEntries=readdirSync(root).slice(0,40);selected.remainingState=remainingState();}
   console.log(JSON.stringify(selected,null,2));
 }
