@@ -6,7 +6,9 @@ import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import {upgradeHost,inspectUpgradeGuards,switchCurrent,clientProcesses,renderUpgradeScript} from '../scripts/upgrade-host.mjs';
+import {upgradeHost,inspectUpgradeGuards,switchCurrent,clientProcesses,renderUpgradeScript,reconcileProducer} from '../scripts/upgrade-host.mjs';
+import {canonical,digest} from '../runtime/json.mjs';
+import {fileURLToPath} from 'node:url';
 
 const archive=Buffer.from('Owned fixture archive'),release={name:'@inherent.design/moment',version:'0.2.0-preview.7',supportedFrom:['0.2.0-preview.5','0.2.0-preview.7'],sha256:createHash('sha256').update(archive).digest('hex'),integrity:'sha512-'+createHash('sha512').update(archive).digest('base64'),catalogDigest:'sha256:fixture'};
 function fixture(t,scenario={}) {
@@ -70,4 +72,31 @@ test('current-link CAS refuses stale expected identity and generated standalone 
  const f=fixture(t);assert.throws(()=>switchCurrent(f.link,'not-the-old-link',f.next),/changed/);assert.equal(readlinkSync(f.link),f.old);
  const script=join(f.home,'upgrade.sh');writeFileSync(script,renderUpgradeScript(release));execFileSync('/bin/bash',['-n',script]);assert.ok(!readFileSync(script,'utf8').includes("from './"));
  const callers=clientProcesses('12 codex codex\n13 node /a/runtime/cli.mjs mcp\n14 node /a/runtime/cli.mjs serve\n');assert.deepEqual(callers.map(row=>row.pid),[12,13]);
+});
+
+function producerFixture(t){
+ const f=fixture(t),configuration={enabled:true,producer:'reform.native-platform/1',sourceDigest:'old',maximumFiles:2,maximumBytes:16777216},state={configurationDigest:digest(configuration),children:[{id:'first-original'},{id:'second-original'}],pending:false,lastOrder:3,admissionRevision:32,retiredCount:0,epoch:{ownerPid:1,files:[]}},sourceDigest='qualified-new-source';
+ const configPath=join(f.moment,'runtime/housekeeping-producer.json'),statePath=join(f.moment,'runtime/housekeeping/producer/state.json'),proofPath=join(f.home,'qualification.json'),run=join(f.home,'reconciliation');mkdirSync(join(f.moment,'runtime/housekeeping/producer'),{recursive:true});mkdirSync(run);
+ writeFileSync(configPath,canonical(configuration)+'\n',{mode:0o600});writeFileSync(statePath,canonical(state)+'\n',{mode:0o600});
+ writeFileSync(proofPath,JSON.stringify({status:'EXACT_EXISTING_PRODUCER_REBIND_QUALIFIED',catalog:{sourceDigest},retainedChildren:2,eligibleArtifacts:0,stagedEpochHasEffectRoute:false,oldConfigDigest:digest(configuration),newConfigDigest:digest({...configuration,sourceDigest})}),{mode:0o600});
+ const hash=path=>createHash('sha256').update(readFileSync(path)).digest('hex'),expected={configurationSha256:hash(configPath),stateSha256:hash(statePath),qualificationPath:proofPath,qualificationSha256:hash(proofPath)};
+ return {...f,configuration,state,sourceDigest,configPath,statePath,expected,run,build:fileURLToPath(new URL('../',import.meta.url))};
+}
+test('explicit producer reconciliation preserves original runs and changes only qualified bindings',async t=>{
+ const f=producerFixture(t),steps=[];await reconcileProducer(f.moment,f.build,f.expected,f.sourceDigest,f.run,step=>steps.push(step));
+ assert.deepEqual(steps,['disabled','state-rebound','enabled']);
+ assert.deepEqual(JSON.parse(readFileSync(f.configPath)),{...f.configuration,sourceDigest:f.sourceDigest});assert.deepEqual(JSON.parse(readFileSync(f.statePath)),{...f.state,configurationDigest:digest({...f.configuration,sourceDigest:f.sourceDigest})});
+ assert.deepEqual(JSON.parse(readFileSync(join(f.run,'producer-state-before.json'))),f.state);
+});
+test('producer reconciliation refuses changed enrollment or proof before any configuration write',async t=>{
+ for(const pathKey of ['configPath','statePath']){const f=producerFixture(t),before=readFileSync(f.configPath);writeFileSync(f[pathKey],readFileSync(f[pathKey],'utf8')+' ');await assert.rejects(reconcileProducer(f.moment,f.build,f.expected,f.sourceDigest,f.run),/basis changed/);assert.equal(readFileSync(f.configPath,'utf8'),before.toString()+(pathKey==='configPath'?' ':''));}
+});
+test('even a hash-matched pending producer requires native recovery instead of rebinding',async t=>{
+ const f=producerFixture(t),before=readFileSync(f.configPath);writeFileSync(f.statePath,canonical({...f.state,pending:true})+'\n');f.expected.stateSha256=createHash('sha256').update(readFileSync(f.statePath)).digest('hex');
+ await assert.rejects(reconcileProducer(f.moment,f.build,f.expected,f.sourceDigest,f.run),/separate recovery/);assert.deepEqual(readFileSync(f.configPath),before);assert.equal(existsSync(join(f.run,'producer-reconciliation-intent.json')),false);
+});
+test('interrupted producer reconciliation leaves disabled enrollment and exact partial state',async t=>{
+ for(const stop of ['disabled','state-rebound']){const f=producerFixture(t);await assert.rejects(reconcileProducer(f.moment,f.build,f.expected,f.sourceDigest,f.run,step=>{if(step===stop)throw Error('Owned interruption');}),/Owned interruption/);
+ assert.deepEqual(JSON.parse(readFileSync(f.configPath)),{...f.configuration,enabled:false});assert.deepEqual(JSON.parse(readFileSync(f.statePath)),stop==='disabled'?f.state:{...f.state,configurationDigest:digest({...f.configuration,sourceDigest:f.sourceDigest})});assert.ok(existsSync(join(f.run,'producer-reconciliation-intent.json')));assert.equal(existsSync(join(f.run,'producer-reconciliation-result.json')),false);
+ }
 });

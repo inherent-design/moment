@@ -4,6 +4,7 @@ import {homedir} from 'node:os';
 import {createHash,randomUUID} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
+import {pathToFileURL} from 'node:url';
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const optional=path=>{try{return lstatSync(path);}catch(error){if(error.code==='ENOENT')return;throw error;}};
@@ -69,6 +70,35 @@ export function switchCurrent(link,expected,next) {
   requireThat(readlinkSync(link)===expected,'Current installation changed during cutover');renameSync(temporary,link);
   const fd=openSync(dirname(link),'r');try{fsyncSync(fd);}finally{closeSync(fd);}
  }finally{if(optional(temporary))unlinkSync(temporary);}
+}
+/** Explicit, version-bound reconciliation; absent selection preserves policies. */
+export async function reconcileProducer(root,build,expected,sourceDigest,run,onStep=()=>{}) {
+ for(const path of [root,join(root,'runtime'),join(root,'runtime/housekeeping'),join(root,'runtime/housekeeping/producer')])directory(path);
+ const configPath=join(root,'runtime/housekeeping-producer.json'),statePath=join(root,'runtime/housekeeping/producer/state.json');
+ const beforeConfig=regular(configPath),beforeState=regular(statePath),proof=regular(expected.qualificationPath);
+ requireThat(sha(beforeConfig)===expected.configurationSha256&&sha(beforeState)===expected.stateSha256&&sha(proof)===expected.qualificationSha256,'Producer reconciliation basis changed; preserve its current enrollment');
+ const qualification=JSON.parse(proof),config=JSON.parse(beforeConfig),state=JSON.parse(beforeState);
+ const {canonical,digest}=await import(pathToFileURL(join(build,'runtime/json.mjs')));
+ requireThat(qualification.status==='EXACT_EXISTING_PRODUCER_REBIND_QUALIFIED'&&qualification.catalog.sourceDigest===sourceDigest&&qualification.retainedChildren===2&&qualification.eligibleArtifacts===0&&qualification.stagedEpochHasEffectRoute===false,'Producer has no matching qualified no-loss reconciliation');
+ requireThat(config.enabled===true&&config.producer==='reform.native-platform/1'&&state.children?.length===2&&state.pending===false&&state.epoch?.files?.length===0&&!state.epoch.group&&state.configurationDigest===digest(config),'Retained producer work requires its separate recovery procedure');
+ const nextConfig={...config,sourceDigest},nextState={...state,configurationDigest:digest(nextConfig)};
+ requireThat(qualification.oldConfigDigest===digest(config)&&qualification.newConfigDigest===digest(nextConfig),'Qualified producer scope differs');
+ durable(join(run,'producer-configuration-before.json'),beforeConfig,true);durable(join(run,'producer-state-before.json'),beforeState,true);
+ const replace=(path,before,after)=>{
+  const prior=lstatSync(path);requireThat(prior.isFile()&&!prior.isSymbolicLink()&&!(prior.mode&0o077)&&sha(regular(path))===sha(before),'Producer state changed before replacement');
+  const temporary=path+'.upgrade-'+randomUUID();durable(temporary,after,true);
+  try {
+   const now=lstatSync(path);requireThat(now.dev===prior.dev&&now.ino===prior.ino&&sha(regular(path))===sha(before),'Producer state changed during replacement');renameSync(temporary,path);
+   const fd=openSync(dirname(path),'r');try{fsyncSync(fd);}finally{closeSync(fd);}
+  }finally{if(optional(temporary))unlinkSync(temporary);}
+ };
+ const disabled=Buffer.from(canonical({...config,enabled:false})+'\n'),configBytes=Buffer.from(canonical(nextConfig)+'\n'),stateBytes=Buffer.from(canonical(nextState)+'\n');
+ durable(join(run,'producer-reconciliation-intent.json'),{configurationBefore:sha(beforeConfig),stateBefore:sha(beforeState),configurationAfter:sha(configBytes),stateAfter:sha(stateBytes),changes:['configuration.sourceDigest','state.configurationDigest'],childrenPreserved:2},true);
+ // A stopped-service failure between these writes leaves a disabled policy.
+ // No old controller can execute against a partly rebound enrollment.
+ replace(configPath,beforeConfig,disabled);onStep('disabled');replace(statePath,beforeState,stateBytes);onStep('state-rebound');replace(configPath,disabled,configBytes);onStep('enabled');
+ requireThat(sha(regular(configPath))===sha(configBytes)&&sha(regular(statePath))===sha(stateBytes),'Producer reconciliation readback differs');
+ const result={configurationSha256:sha(configBytes),stateSha256:sha(stateBytes),sourceDigest,childrenPreserved:2,retiredOrEnrolledRuns:0};durable(join(run,'producer-reconciliation-result.json'),result,true);return result;
 }
 /** All subprocesses are bounded and waited. Failed writes retain their receipts. */
 export async function upgradeHost(release,options={}) {
@@ -143,6 +173,10 @@ export async function upgradeHost(release,options={}) {
   const preview=call('connect-preview',next,['connect','--codex-home',codex,'--moment-home',moment,'--json']);
   requireThat(['planned','unchanged'].includes(preview.state),'MCP registration conflicts or needs recovery; current installation is preserved');
   quiet();requireThat(sha(regular(join(moment,'registry.json')))===registryHash,'Project registry changed; inspect the current selected store');
+  if(release.producerReconciliation){
+   const selected=release.producerReconciliation;
+   requireThat(sha(regular(join(moment,'runtime/housekeeping-producer.json')))===selected.configurationSha256&&sha(regular(join(moment,'runtime/housekeeping/producer/state.json')))===selected.stateSha256,'Producer changed since qualification; keep the current service and inspect its new work');
+  }
   if(old!==next){
    state.status='STOPPING_OLD_SERVICE';save();
    const stopped=call('old-stop',old,['stop','--json']);
@@ -152,16 +186,25 @@ export async function upgradeHost(release,options={}) {
   }
   const applied=call('connect-apply',next,['connect','--codex-home',codex,'--moment-home',moment,'--apply','--json']);
   requireThat(['applied','unchanged'].includes(applied.state),'MCP registration is not settled; retain the exact installer journal before retrying');
+  if(release.producerReconciliation){
+   state.producerReconciliation=await reconcileProducer(moment,next,release.producerReconciliation,offline[0].catalog.sourceDigest,run);
+   before[join(moment,'runtime/housekeeping-producer.json')]=state.producerReconciliation.configurationSha256;save();
+  }
   requireThat(JSON.stringify(preserved())===JSON.stringify(before),'A hook or maintenance policy changed; preserve it and inspect before starting new work');
   // Raw `call` deliberately does not start a service. This supported managed
   // read performs authenticated matching-build startup, without enabling work.
-  call('new-managed-status',next,['housekeeping','status','--maximum-bytes','65536','--json']);
+  let maintenance=call('new-managed-status',next,['housekeeping','status','--maximum-bytes','65536','--json']);
+  if(release.producerReconciliation){
+   const until=Date.now()+30000;
+   while((maintenance.state!=='ready'||maintenance.family?.state!=='ready')&&Date.now()<until){await new Promise(resolve=>setTimeout(resolve,100));maintenance=call('producer-status-'+state.steps.length,next,['housekeeping','status','--maximum-bytes','65536','--json']);}
+   requireThat(maintenance.state==='ready'&&maintenance.family?.state==='ready'&&maintenance.family.children===2,'Producer reconciliation is not ready; preserve its exact receipts and original witnesses');
+  }
   const description=call('new-description',next,['call','system.describe',JSON.stringify({protocolVersion:'0.1',includeCapabilities:true,includeCohorts:true})]);
   requireThat(description.systemId===registry.systemId&&description.catalog?.digest===release.catalogDigest&&description.captureAdmission==='scoped-v1'&&description.captureCohorts==='indexed-v1','Running service/catalog/cohort capability differs');
   const context=call('new-context-read',next,['call','context.get',JSON.stringify({contextId})]);
   requireThat(context.id===contextId&&typeof context.label==='string'&&(!previousContext||context.label===previousContext.label),'Existing context readback differs; retain receipts and inspect');
   state.status='COMPLETE';state.catalog=description.catalog;state.preservedPoliciesAndHooks=true;save();
-  console.log(`Moment ${release.version} is installed and verified. Reopen Codex/TUIs now.\nReceipts: ${run}\nSource-bound maintenance enrollment was preserved; it may hold until separately requalified.`);
+  console.log(`Moment ${release.version} is installed and verified. Reopen Codex/TUIs now.\nReceipts: ${run}\n`+(release.producerReconciliation?'The separately qualified producer enrollment was reconciled; both retained runs were preserved.':'Source-bound maintenance enrollment was preserved; it may hold until separately requalified.'));
   return state;
  }catch(error){
   state.status='STOPPED_FOR_INSPECTION';state.error=error.message;state.observedCurrent=optional(link)?.isSymbolicLink()?readlinkSync(link):null;

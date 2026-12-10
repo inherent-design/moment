@@ -8,7 +8,33 @@ import {readPrivateJson,replacePrivate} from './private-files.mjs';
 import {sameValue} from './semantic-core.mjs';
 
 const present=path=>{try{return lstatSync(path);}catch(error){if(error.code==='ENOENT')return;throw error;}};
-const schema=kind=>({name:'local.housekeeping-'+kind,version:'1',digest:digest(catalog.surfaceSchemas[kind==='experiment'?'HousekeepingExperiment':'HousekeepingHistory'])});
+// Persisted v1 identities do not follow incidental TypeScript union ordering.
+// Preview7 emitted a second equivalent experiment encoding; retain its exact
+// records/journals and publish new v1 packages with the original encoding.
+const experimentOriginal='sha256:1c97f33fa25557618274a1b9f16a8e3c64adb1b5fbb49f0a0ccba8c520f8fffa';
+const experimentPreview7='sha256:b0d614424853698f840dde29d9f7726efca660e00d892bc2ed3e72937e50317f';
+const historyOriginal='sha256:db1564f673b48bab9707c735a9cc86c733e8aec2741f5e72c36201fe092cbcd0';
+function supportedSchema(value,kind){return value?.name==='local.housekeeping-'+kind&&value.version==='1'&&(kind==='experiment'?[experimentOriginal,experimentPreview7]:[historyOriginal]).includes(value.digest);}
+function schemaDocument(kind,identity){
+ const current=catalog.surfaceSchemas[kind==='experiment'?'HousekeepingExperiment':'HousekeepingHistory'];
+ if(digest(current)===identity.digest)return current;
+ if(kind==='experiment'&&identity.digest===experimentOriginal&&digest(current)===experimentPreview7){
+  const original=structuredClone(current);original.$defs.t7.properties.availability.anyOf=[{const:'present'},{const:'unavailable'},{const:'fetch-required'},{const:'rebuild-required'}];
+  if(digest(original)===experimentOriginal)return original;
+ }
+ fail('UNSUPPORTED_VERSION','Housekeeping schema changed beyond the qualified v1 encodings; preserve its original records');
+}
+function schema(kind,journal){
+ const step=journal?.steps[kind==='experiment'?'experimentSchema':'historySchema']?.request;
+ const changes=journal?.steps.graph?.request?.changes;
+ if(changes!==undefined&&!Array.isArray(changes))fail('IDENTITY_CONFLICT','Retained housekeeping graph request changed');
+ const stored=changes?.filter(change=>change?.kind==='record.put'&&change.record?.schema?.name==='local.housekeeping-'+kind).map(change=>change.record.schema)??[];
+ const selected=step?.schema??stored[0]??journal?.schemas?.[kind]??{name:'local.housekeeping-'+kind,version:'1',digest:kind==='experiment'?experimentOriginal:historyOriginal};
+ if(!supportedSchema(selected,kind)||stored.some(value=>!sameValue(value,selected))||journal?.schemas?.[kind]&&!sameValue(journal.schemas[kind],selected))fail('IDENTITY_CONFLICT','Retained housekeeping schema identities disagree');
+ const document=schemaDocument(kind,selected);
+ if(step&&!sameValue(step.document,document))fail('IDENTITY_CONFLICT','Retained housekeeping schema document changed');
+ return selected;
+}
 const ref=(target,id)=>({systemId:target.systemId,contextId:target.contextId,id});
 const limits=['Registered role/resumption evidence does not authorize retirement or prove successful resumption.','Current capture availability must be inspected before relying on raw paths; historical publication and current physical availability differ.'];
 
@@ -44,20 +70,21 @@ async function observedPackage(root,experiment,domain){
 }
 function validateJournal(journal,input,identity){
  if(!journal||journal.formatVersion!==1||journal.identity!==identity||!sameValue(journal.input,input)||!Array.isArray(journal.assertionIds)||journal.assertionIds.length!==2||!journal.steps||!journal.before)fail('IDENTITY_CONFLICT','Housekeeping publication journal differs from its exact input');
- if(Object.keys(journal).some(k=>!['formatVersion','identity','input','historyId','assertionIds','before','steps','result'].includes(k))||Object.keys(journal.steps).some(k=>!['experimentSchema','historySchema','graph','pointer'].includes(k)))fail('UNSUPPORTED_VERSION','Unsupported housekeeping publication state; preserve it');
+ if(Object.keys(journal).some(k=>!['formatVersion','identity','input','historyId','assertionIds','before','steps','result','schemas'].includes(k))||Object.keys(journal.steps).some(k=>!['experimentSchema','historySchema','graph','pointer'].includes(k)))fail('UNSUPPORTED_VERSION','Unsupported housekeeping publication state; preserve it');
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
  if(!uuid.test(journal.historyId)||journal.assertionIds.some(id=>!uuid.test(id)))fail('IDENTITY_CONFLICT','Publication support identities are invalid');
  validateBoundary('incident.get','output',journal.before);
  const target=input.experiment.target;
  if(journal.before.digest!==digest(journal.before.value)||!sameValue(journal.before.ref,ref(target,target.incidentId)))fail('IDENTITY_CONFLICT','Retained continuation basis is invalid');
+ if(journal.schemas&&(Object.keys(journal.schemas).some(k=>!['experiment','history'].includes(k))||!journal.schemas.experiment||!journal.schemas.history))fail('IDENTITY_CONFLICT','Retained housekeeping schema selection is incomplete');
  const records=publicationRecords(input,journal);
  for(const [name,step]of Object.entries(journal.steps)){
   if(!step||!step.request||Object.keys(step).some(k=>!['request','result'].includes(k))||!Number.isSafeInteger(step.request.expectedRevision)||step.request.expectedRevision<input.expectedRevision)fail('IDENTITY_CONFLICT','Publication step is incomplete or invalid');
   let expected,method;
   const revision=step.request.expectedRevision;
   if(name==='experimentSchema'||name==='historySchema'){
-   const kind=name==='experimentSchema'?'experiment':'history',surface=kind==='experiment'?'HousekeepingExperiment':'HousekeepingHistory';method='schema.publish';
-   expected={contextId:input.contextId,expectedRevision:revision,idempotencyKey:input.idempotencyKey+':'+name,schema:schema(kind),document:catalog.surfaceSchemas[surface]};
+   const kind=name==='experimentSchema'?'experiment':'history';method='schema.publish';
+   const selected=schema(kind,journal);expected={contextId:input.contextId,expectedRevision:revision,idempotencyKey:input.idempotencyKey+':'+name,schema:selected,document:schemaDocument(kind,selected)};
   }else if(name==='graph'){
    method='graph.transact';expected={contextId:input.contextId,expectedRevision:revision,idempotencyKey:input.idempotencyKey+':graph',changes:publicationChanges(input,journal,records)};
   }else{
@@ -74,7 +101,7 @@ function validateJournal(journal,input,identity){
 }
 function publicationRecords(input,journal){
  const target=input.experiment.target,history={formatVersion:1,target,previousContinuation:journal.before.value.continuation,evidence:input.experiment.evidence};
- return [{kind:'atom',id:input.id,schema:schema('experiment'),value:input.experiment},{kind:'atom',id:journal.historyId,schema:schema('history'),value:history}];
+ return [{kind:'atom',id:input.id,schema:schema('experiment',journal),value:input.experiment},{kind:'atom',id:journal.historyId,schema:schema('history',journal),value:history}];
 }
 function publicationChanges(input,journal,records){return records.flatMap((r,i)=>[{kind:'record.put',record:r},{kind:'assertion.put',assertion:{id:journal.assertionIds[i],record:ref(input.experiment.target,r.id),evidence:input.experiment.evidence}}]);}
 async function pointerReceipt(domain,input,journal){
@@ -95,7 +122,7 @@ export async function publishHousekeeping(root,input,domain){
  if(journal?.result){
   validateSurface('HousekeepingPublicationResult',journal.result);
   const admitted=await record(domain,journal.result.record);
-  if(!sameValue(admitted.value,{kind:'atom',id:input.id,schema:schema('experiment'),value:input.experiment})||journal.result.digest!==digest(input.experiment))fail('IDENTITY_CONFLICT','Published package retry no longer has its exact admitted source');
+  if(!sameValue(admitted.value,{kind:'atom',id:input.id,schema:schema('experiment',journal),value:input.experiment})||journal.result.digest!==digest(input.experiment))fail('IDENTITY_CONFLICT','Published package retry no longer has its exact admitted source');
   await pointerReceipt(domain,input,journal);settleCaptureLock(root,target,identity);return {...journal.result,replayed:true};
  }
  const observed=await observedPackage(root,input.experiment,domain);
@@ -118,11 +145,20 @@ export async function publishHousekeeping(root,input,domain){
    const capture=await retainedCapture(root,target,domain);if(capture?.head.digest!==input.experiment.manifestDigest)fail('REVISION_CONFLICT','Selected capture changed during publication','reconcile');
    return domain('context.get',{contextId:input.contextId});
   };
-  for(const [name,kind,surface]of [['experimentSchema','experiment','HousekeepingExperiment'],['historySchema','history','HousekeepingHistory']]){
+  if(!journal.schemas){
+   const chosen={experiment:schema('experiment',journal),history:schema('history',journal)};
+   if(!journal.steps.experimentSchema&&!journal.steps.graph){
+    try{await domain('schema.get',{contextId:input.contextId,schema:chosen.experiment});}
+    catch(error){if(error.code!=='NOT_FOUND')throw error;const alternate={...chosen.experiment,digest:experimentPreview7};try{await domain('schema.get',{contextId:input.contextId,schema:alternate});chosen.experiment=alternate;}catch(other){if(other.code!=='NOT_FOUND')throw other;}}
+   }
+   journal.schemas=chosen;save();
+  }
+  for(const [name,kind]of [['experimentSchema','experiment'],['historySchema','history']]){
    if(journal.steps[name])await step(name,'schema.publish',()=>fail('INTERNAL','Missing retained schema request'));
    else{
-    try{await domain('schema.get',{contextId:input.contextId,schema:schema(kind)});}
-    catch(error){if(error.code!=='NOT_FOUND')throw error;await step(name,'schema.publish',async()=>({contextId:input.contextId,expectedRevision:(await current()).revision,idempotencyKey:input.idempotencyKey+':'+name,schema:schema(kind),document:catalog.surfaceSchemas[surface]}));}
+    const selected=schema(kind,journal);
+    try{await domain('schema.get',{contextId:input.contextId,schema:selected});}
+    catch(error){if(error.code!=='NOT_FOUND')throw error;await step(name,'schema.publish',async()=>({contextId:input.contextId,expectedRevision:(await current()).revision,idempotencyKey:input.idempotencyKey+':'+name,schema:selected,document:schemaDocument(kind,selected)}));}
    }
   }
   const records=publicationRecords(input,journal);
@@ -143,7 +179,7 @@ export async function readHousekeeping(root,input,domain){
  const selected=input.record??incident.value.continuation[0];if(!selected)return packet;
  if(selected.systemId!==target.systemId||selected.contextId!==target.contextId){if(input.record)fail('NOT_FOUND','Package source is outside the selected target');return packet;}
  const observed=await record(domain,selected),value=observed.value;
- if(value.kind!=='atom'||!sameValue(value.schema,schema('experiment'))){if(input.record||value.schema?.name==='local.housekeeping-experiment')fail('UNSUPPORTED_VERSION','Selected reference is not a supported housekeeping source');return packet;}
+ if(value.kind!=='atom'||!supportedSchema(value.schema,'experiment')){if(input.record||value.schema?.name==='local.housekeeping-experiment')fail('UNSUPPORTED_VERSION','Selected reference is not a supported housekeeping source');return packet;}
  boundedExperiment(value.value);if(!sameValue(value.value.target,target))fail('IDENTITY_CONFLICT','Package source names a different target');
  Object.assign(packet,{availability:'registered',record:selected,sourceDigest:digest(value.value),current:sameValue(incident.value.continuation[0]??null,selected),experiment:value.value});
  try{const capture=await retainedCapture(root,target,domain);packet.capture=capture?{state:capture.head.digest===value.value.manifestDigest?'matching':'changed',digest:capture.head.digest,generation:capture.head.generation}:{state:'unregistered'};}

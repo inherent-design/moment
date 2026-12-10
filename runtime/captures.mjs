@@ -5,14 +5,36 @@ import {randomUUID} from 'node:crypto';
 import {canonical,digest,fail,DomainError} from './json.mjs';
 import {readPrivateJson,publishPrivate,replacePrivate} from './private-files.mjs';
 import {catalog,validateSurface,validateBoundary} from './bindings.mjs';
+import preview5Schemas from './capture-preview5-schemas.mjs';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const hash=/^sha256:[0-9a-f]{64}$/;
 const maximumManifestBytes=262144;
 const maximumPublicationBytes=524288,maximumJournalBytes=2097152;
 const manifestSurface=manifest=>manifest?.formatVersion===4?'CaptureIndexedManifest':manifest?.formatVersion===3?'CaptureNamespacedManifest':manifest?.formatVersion===2?'CaptureTreeManifest':'CaptureManifest';
-export const captureSchema=manifest=>({name:'local.capture-manifest',version:String(manifest?.formatVersion??1),digest:digest(catalog.surfaceSchemas[manifestSurface(manifest)])});
-export const captureMembershipSchema=()=>({name:'local.capture-membership',version:'1',digest:digest(catalog.surfaceSchemas.CaptureMembershipPage)});
+export const captureSchema=manifest=>({name:'local.capture-manifest',version:String(manifest?.formatVersion??1),digest:digest(preview5Schemas[manifestSurface(manifest)]??catalog.surfaceSchemas[manifestSurface(manifest)])});
+export const captureMembershipSchema=()=>({name:'local.capture-membership',version:'1',digest:digest(preview5Schemas.CaptureMembershipPage)});
+// Closed historical schema identities: enum/intersection traversal order changed
+// in preview7, without changing these persisted JSON meanings.
+const preview5Digests={CaptureManifest:'63745acdf66f358badd2e719bb12fc6f0402326237f3a2fec7d0613a4d565612',CaptureTreeManifest:'3f95cd7d6ea0b6f554ed9f14ea8c32a5dedcbbec30bf89739244df2ab23517c4',CaptureNamespacedManifest:'1f17400fee0d1475ac08f34f1d4ea6dfb11e40713768e567140a74fed6c6de3a',CaptureMembershipPage:'8171b6d8c704cf1855b02ecf5a2afa28ea0fcc8031562191ca4a9689cabab4d1'};
+function schemaDocument(surface,identity){
+ const current=catalog.surfaceSchemas[surface];if(identity.digest===digest(current))return current;
+ const original=preview5Schemas[surface];if(original&&identity.digest==='sha256:'+preview5Digests[surface]&&digest(original)===identity.digest)return original;
+ fail('UNSUPPORTED_VERSION','Capture schema is outside its supported stored encodings; preserve its original record');
+}
+function selectedSchema(manifest,journal,membership=false){
+ const standard=membership?captureMembershipSchema():captureSchema(manifest),name=membership?'membershipSchema':'schema',surface=membership?'CaptureMembershipPage':manifestSurface(manifest);
+ const request=journal?.steps[name]?.request,recordId=membership?undefined:manifest.id;
+ const stored=(journal?.steps.record?.request?.changes??[]).filter(c=>c?.kind==='record.put'&&c.record?.schema?.name===standard.name&&(membership||c.record.id===recordId)).map(c=>c.record.schema);
+ const selected=request?.schema??stored[0]??journal?.schemas?.[name]??standard;
+ if(selected.name!==standard.name||selected.version!==standard.version||stored.some(s=>!core.sameValue(s,selected))||journal?.schemas?.[name]&&!core.sameValue(journal.schemas[name],selected))fail('IDENTITY_CONFLICT','Retained capture schema identities disagree');
+ const document=schemaDocument(surface,selected);if(request&&!core.sameValue(request.document,document))fail('IDENTITY_CONFLICT','Retained capture schema document changed');return selected;
+}
+function supportedCaptureSchema(manifest,schema,membership=false){
+ const standard=membership?captureMembershipSchema():captureSchema(manifest);
+ if(schema?.name!==standard.name||schema?.version!==standard.version)return false;
+ try{schemaDocument(membership?'CaptureMembershipPage':manifestSurface(manifest),schema);return true;}catch(error){if(error.code==='UNSUPPORTED_VERSION')return false;throw error;}
+}
 export const captureTreeDigest=tree=>digest({formatVersion:1,id:tree.id,path:tree.path,bytes:tree.bytes,membership:tree.membership});
 const optionalStat=p=>{try{return lstatSync(p);}catch(e){if(e.code==='ENOENT')return;throw e;}};
 const within=(path,root)=>path.startsWith(root+'/');
@@ -21,11 +43,11 @@ function referenceDeclaration(payload,manifest){
   if(value.sourceId===payload.id||!value.sourceId||value.path===payload.path||!logicalPayloadPath(manifest,value.path)||core.captureProtectedPath(value.path)||value.before.size!==payload.bytes||'sha256:'+value.before.sha256!==payload.digest||!hash.test(value.operationDigest))fail('IDENTITY_CONFLICT','Capture recovery reference differs from its retained payload identity');
 }
 
-function publicationRecords(input){
-  return [{id:input.manifest.id,kind:'atom',schema:captureSchema(input.manifest),value:input.manifest},...(input.membershipPages??[]).map(item=>({id:item.id,kind:'atom',schema:captureMembershipSchema(),value:item.page}))];
+function publicationRecords(input,journal){
+  return [{id:input.manifest.id,kind:'atom',schema:selectedSchema(input.manifest,journal),value:input.manifest},...(input.membershipPages??[]).map(item=>({id:item.id,kind:'atom',schema:selectedSchema(input.manifest,journal,true),value:item.page}))];
 }
-function publicationChanges(input,ids){
-  return publicationRecords(input).flatMap((record,index)=>[{kind:'record.put',record},{kind:'assertion.put',assertion:{id:ids[index],record:{systemId:input.manifest.target.systemId,contextId:input.contextId,id:record.id},evidence:input.manifest.evidence}}]);
+function publicationChanges(input,ids,journal){
+  return publicationRecords(input,journal).flatMap((record,index)=>[{kind:'record.put',record},{kind:'assertion.put',assertion:{id:ids[index],record:{systemId:input.manifest.target.systemId,contextId:input.contextId,id:record.id},evidence:input.manifest.evidence}}]);
 }
 const publicationRevision=(input,journal)=>['schema','membershipSchema'].reduce((revision,name)=>journal.steps[name]?.result?core.counterNext(revision):revision,input.expectedRevision);
 
@@ -54,19 +76,20 @@ function borrowedLock(root,target,lease){
   return()=>{};
 }
 function publicationJournal(value,input,identity){
-  storedVersion(value,'publication journal');privateRecord(value,['formatVersion','input','identity','steps','initialized','before'],['schemaPresent','membershipSchemaPresent','result'],'publication journal');
+  storedVersion(value,'publication journal');privateRecord(value,['formatVersion','input','identity','steps','initialized','before'],['schemaPresent','membershipSchemaPresent','result','schemas'],'publication journal');
   if(value.identity!==identity||!core.sameValue(value.input,input))fail('IDEMPOTENCY_CONFLICT','Capture retry key names different content');
   if(value.initialized!==true||['schemaPresent','membershipSchemaPresent'].some(key=>value[key]!==undefined&&value[key]!==true))fail('IDENTITY_CONFLICT','Capture publication preparation is invalid');
   if(value.before!==null)captureHead(value.before,input.manifest.target);
   privateRecord(value.steps,[],['schema','record',...(input.membershipPages?.length?['membershipSchema']:[])],'publication steps');
-  const schema=captureSchema(input.manifest),manifest=input.manifest,ref={systemId:manifest.target.systemId,contextId:input.contextId,id:manifest.id};
+  if(value.schemas){privateRecord(value.schemas,['schema'],input.membershipPages?.length?['membershipSchema']:[],'publication schemas');selectedSchema(input.manifest,value);if(value.schemas.membershipSchema)selectedSchema(input.manifest,value,true);}
+  const schema=selectedSchema(input.manifest,value),manifest=input.manifest,ref={systemId:manifest.target.systemId,contextId:input.contextId,id:manifest.id};
   for(const [name,step] of Object.entries(value.steps)){
     privateRecord(step,['request'],['result'],'publication step');let expected;
-    if(name==='schema')expected={contextId:input.contextId,expectedRevision:input.expectedRevision,idempotencyKey:input.idempotencyKey+':schema',schema,document:catalog.surfaceSchemas[manifestSurface(manifest)]};
-    else if(name==='membershipSchema')expected={contextId:input.contextId,expectedRevision:value.steps.schema?.result?core.counterNext(input.expectedRevision):input.expectedRevision,idempotencyKey:input.idempotencyKey+':membershipSchema',schema:captureMembershipSchema(),document:catalog.surfaceSchemas.CaptureMembershipPage};
+    if(name==='schema')expected={contextId:input.contextId,expectedRevision:input.expectedRevision,idempotencyKey:input.idempotencyKey+':schema',schema,document:schemaDocument(manifestSurface(manifest),schema)};
+    else if(name==='membershipSchema')expected={contextId:input.contextId,expectedRevision:value.steps.schema?.result?core.counterNext(input.expectedRevision):input.expectedRevision,idempotencyKey:input.idempotencyKey+':membershipSchema',schema:selectedSchema(manifest,value,true),document:schemaDocument('CaptureMembershipPage',selectedSchema(manifest,value,true))};
     else{
-      const ids=publicationRecords(input).map((_record,index)=>step.request?.changes?.[index*2+1]?.assertion?.id);if(ids.some(id=>typeof id!=='string'||!uuid.test(id)))fail('IDENTITY_CONFLICT','Capture publication support identity is invalid');
-      expected={contextId:input.contextId,expectedRevision:publicationRevision(input,value),idempotencyKey:input.idempotencyKey+':record',changes:publicationChanges(input,ids)};
+      const ids=publicationRecords(input,value).map((_record,index)=>step.request?.changes?.[index*2+1]?.assertion?.id);if(ids.some(id=>typeof id!=='string'||!uuid.test(id)))fail('IDENTITY_CONFLICT','Capture publication support identity is invalid');
+      expected={contextId:input.contextId,expectedRevision:publicationRevision(input,value),idempotencyKey:input.idempotencyKey+':record',changes:publicationChanges(input,ids,value)};
     }
     if(!core.sameValue(step.request,expected))fail('IDENTITY_CONFLICT','Retained capture publication request differs from its exact input');
   }
@@ -197,7 +220,7 @@ async function membershipPage(manifest,tree,descriptor,domain,supplied=new Map()
   let page=supplied.get(descriptor.record.id)?.page,basis;
   if(!page){
     const item=await graphRecord(domain,manifest.target.contextId,descriptor.record.id);
-    if(item.record.value.kind!=='atom'||!core.sameValue(item.record.value.schema,captureMembershipSchema()))fail('UNSUPPORTED_VERSION','Capture membership schema is unavailable');
+    if(item.record.value.kind!=='atom'||!supportedCaptureSchema(manifest,item.record.value.schema,true))fail('UNSUPPORTED_VERSION','Capture membership schema is unavailable');
     page=item.record.value.value;
     basis={ref:item.record.ref,digest:item.record.digest,supportDigest:digest(item.support)};
   }
@@ -263,7 +286,7 @@ export async function historicalCapture(target,selection,domain){
   if(!selection?.record||Object.keys(selection.record).sort().join(',')!=='contextId,id,systemId'||!uuid.test(selection.record.id)||!hash.test(selection.digest))fail('INVALID_ARGUMENT','Select an exact historical capture record and digest');
   if(selection.record.systemId!==target.systemId||selection.record.contextId!==target.contextId)fail('FORBIDDEN','Historical capture selection is outside its current target authority');
   const item=await graphRecord(domain,target.contextId,selection.record.id),record=item.record.value;
-  if(record.kind!=='atom'||canonical(record.schema)!==canonical(captureSchema(record.value)))fail('UNSUPPORTED_VERSION','Historical capture schema is not supported');
+  if(record.kind!=='atom'||!supportedCaptureSchema(record.value,record.schema))fail('UNSUPPORTED_VERSION','Historical capture schema is not supported');
   const manifest=validateCaptureManifest(record.value);
   if(digest(manifest)!==selection.digest||canonical(manifest.target)!==canonical(target))fail('IDENTITY_CONFLICT','Historical capture identity differs');
   return {manifest,head:{digest:selection.digest,record:selection.record,generation:manifest.generation},recordDigest:item.record.digest,support:item.support};
@@ -271,7 +294,7 @@ export async function historicalCapture(target,selection,domain){
 export async function retainedCapture(root,target,domain){
   const head=readCaptureHead(root,target);if(!head)return;
   const item=await graphRecord(domain,target.contextId,head.record.id),record=item.record.value;
-  if(record.kind!=='atom'||canonical(record.schema)!==canonical(captureSchema(record.value)))fail('UNSUPPORTED_VERSION','Capture manifest schema is not supported by this installed build');
+  if(record.kind!=='atom'||!supportedCaptureSchema(record.value,record.schema))fail('UNSUPPORTED_VERSION','Capture manifest schema is not supported by this installed build');
   const manifest=validateCaptureManifest(record.value);
   if(digest(manifest)!==head.digest||manifest.generation!==head.generation||canonical(manifest.target)!==canonical(target))fail('IDENTITY_CONFLICT','Capture pointer and admitted immutable manifest differ');
   const snapshot=readPrivateJson(join(captureDirectory(root,target),head.generation+'-'+head.digest.slice(7)+'.json'),maximumManifestBytes+4096);
@@ -392,7 +415,22 @@ export async function publishCapture(root,input,domain,{lease}={}){
       const request=old?.request??await build();if(!old){journal.steps[name]={request};save();}
       const result=await domain(method,request);journal.steps[name].result=result;save();return result;
     }
-    for(const [name,schema,document] of [['schema',captureSchema(manifest),catalog.surfaceSchemas[manifestSurface(manifest)]],...(input.membershipPages?.length?[['membershipSchema',captureMembershipSchema(),catalog.surfaceSchemas.CaptureMembershipPage]]:[])]){
+    if(!journal.schemas){
+      journal.schemas={};
+      for(const [name,membership]of [['schema',false],...(input.membershipPages?.length?[['membershipSchema',true]]:[])]){
+        const selected=selectedSchema(manifest,journal,membership),surface=membership?'CaptureMembershipPage':manifestSurface(manifest),alternate={...selected,digest:digest(catalog.surfaceSchemas[surface])};
+        let chosen=selected;
+        // Existing context schemas have one immutable name/version binding.
+        // Reuse its exact known encoding instead of redefining the version.
+        if(!journal.steps[name]&&!journal.steps.record&&alternate.digest!==selected.digest){
+          try{await domain('schema.get',{contextId:input.contextId,schema:selected});}
+          catch(error){if(error.code!=='NOT_FOUND')throw error;try{await domain('schema.get',{contextId:input.contextId,schema:alternate});chosen=alternate;}catch(other){if(other.code!=='NOT_FOUND')throw other;}}
+        }
+        journal.schemas[name]=chosen;
+      }
+      save();
+    }
+    for(const [name,schema,document] of [['schema',selectedSchema(manifest,journal),schemaDocument(manifestSurface(manifest),selectedSchema(manifest,journal))],...(input.membershipPages?.length?[['membershipSchema',selectedSchema(manifest,journal,true),schemaDocument('CaptureMembershipPage',selectedSchema(manifest,journal,true))]]:[])]){
       const flag=name+'Present';
       if(journal.steps[name]){
         // Existence is not our receipt. An uncertain schema write must replay
@@ -405,10 +443,10 @@ export async function publishCapture(root,input,domain,{lease}={}){
     }
     const ref={systemId:target.systemId,contextId:target.contextId,id:manifest.id};
     await step('record','graph.transact',async()=>{
-      const request={contextId:input.contextId,expectedRevision:publicationRevision(input,journal),idempotencyKey:input.idempotencyKey+':record',changes:publicationChanges(input,publicationRecords(input).map(()=>randomUUID()))};
+      const request={contextId:input.contextId,expectedRevision:publicationRevision(input,journal),idempotencyKey:input.idempotencyKey+':record',changes:publicationChanges(input,publicationRecords(input,journal).map(()=>randomUUID()),journal)};
       if(Buffer.byteLength(canonical(request))>1048576)fail('LIMIT_EXCEEDED','Capture record batch exceeds the native 1 MiB frame');return request;
     });
-    for(const record of publicationRecords(input)){const item=await graphRecord(domain,target.contextId,record.id);if(canonical(item.record.value)!==canonical(record))fail('IDENTITY_CONFLICT','Capture immutable admission readback differs');}
+    for(const record of publicationRecords(input,journal)){const item=await graphRecord(domain,target.contextId,record.id);if(canonical(item.record.value)!==canonical(record))fail('IDENTITY_CONFLICT','Capture immutable admission readback differs');}
     const current=readCaptureHead(root,target),value={manifest,digest:digest(manifest),record:ref};
     if(!core.capturePointer(current,journal.before,value.digest))fail('REVISION_CONFLICT','Capture pointer advanced; preserve the admitted earlier operation','reconcile');
     const generationPath=join(dir,manifest.generation+'-'+value.digest.slice(7)+'.json');

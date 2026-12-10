@@ -1,0 +1,363 @@
+{
+  "$defs": {
+    "t1": {
+      "additionalProperties": false,
+      "properties": {
+        "contextId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "incidentId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "systemId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "systemId",
+        "contextId",
+        "incidentId"
+      ],
+      "type": "object"
+    },
+    "t10": {
+      "additionalProperties": false,
+      "properties": {
+        "payloadId": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/t1"
+        }
+      },
+      "required": [
+        "target",
+        "payloadId"
+      ],
+      "type": "object"
+    },
+    "t11": {
+      "items": {
+        "$ref": "#/$defs/t12"
+      },
+      "type": "array"
+    },
+    "t12": {
+      "additionalProperties": false,
+      "properties": {
+        "payloadId": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/t1"
+        },
+        "use": {
+          "anyOf": [
+            {
+              "const": "mention"
+            },
+            {
+              "const": "support"
+            },
+            {
+              "const": "runtime"
+            },
+            {
+              "const": "pin"
+            }
+          ]
+        }
+      },
+      "required": [
+        "use",
+        "target",
+        "payloadId"
+      ],
+      "type": "object"
+    },
+    "t13": {
+      "additionalProperties": false,
+      "properties": {
+        "artifactDigests": {
+          "$ref": "#/$defs/t5"
+        },
+        "method": {
+          "type": "string"
+        },
+        "sources": {
+          "$ref": "#/$defs/t14"
+        }
+      },
+      "required": [
+        "sources",
+        "method",
+        "artifactDigests"
+      ],
+      "type": "object"
+    },
+    "t14": {
+      "items": {
+        "$ref": "#/$defs/t15"
+      },
+      "type": "array"
+    },
+    "t15": {
+      "additionalProperties": false,
+      "properties": {
+        "contextId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "systemId": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "systemId",
+        "contextId",
+        "id"
+      ],
+      "type": "object"
+    },
+    "t2": {
+      "items": {
+        "$ref": "#/$defs/t3"
+      },
+      "type": "array"
+    },
+    "t3": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "role": {
+          "anyOf": [
+            {
+              "const": "source"
+            },
+            {
+              "const": "release"
+            },
+            {
+              "const": "state"
+            },
+            {
+              "const": "unknown"
+            },
+            {
+              "const": "private"
+            },
+            {
+              "const": "environment"
+            },
+            {
+              "const": "world"
+            },
+            {
+              "const": "recovery"
+            },
+            {
+              "const": "shared-input"
+            },
+            {
+              "const": "staging"
+            },
+            {
+              "const": "intermediate"
+            },
+            {
+              "const": "result"
+            },
+            {
+              "const": "witness"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "role"
+      ],
+      "type": "object"
+    },
+    "t4": {
+      "additionalProperties": false,
+      "properties": {
+        "dependencies": {
+          "$ref": "#/$defs/t11"
+        },
+        "inputs": {
+          "$ref": "#/$defs/t6"
+        },
+        "limitations": {
+          "$ref": "#/$defs/t5"
+        },
+        "nextAction": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "recipe": {
+          "$ref": "#/$defs/t5"
+        },
+        "replayability": {
+          "anyOf": [
+            {
+              "const": "runnable"
+            },
+            {
+              "const": "exact-materialization"
+            },
+            {
+              "const": "rebuild-with-effort"
+            },
+            {
+              "const": "intentionally-unavailable"
+            }
+          ]
+        },
+        "unresolved": {
+          "$ref": "#/$defs/t5"
+        },
+        "witnesses": {
+          "$ref": "#/$defs/t8"
+        }
+      },
+      "required": [
+        "question",
+        "outcome",
+        "nextAction",
+        "unresolved",
+        "inputs",
+        "witnesses",
+        "dependencies",
+        "recipe",
+        "replayability",
+        "limitations"
+      ],
+      "type": "object"
+    },
+    "t5": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "t6": {
+      "items": {
+        "$ref": "#/$defs/t7"
+      },
+      "type": "array"
+    },
+    "t7": {
+      "additionalProperties": false,
+      "properties": {
+        "availability": {
+          "anyOf": [
+            {
+              "const": "present"
+            },
+            {
+              "const": "unavailable"
+            },
+            {
+              "const": "fetch-required"
+            },
+            {
+              "const": "rebuild-required"
+            }
+          ]
+        },
+        "effort": {
+          "type": "string"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "identity",
+        "availability",
+        "effort"
+      ],
+      "type": "object"
+    },
+    "t8": {
+      "items": {
+        "$ref": "#/$defs/t9"
+      },
+      "type": "array"
+    },
+    "t9": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact": {
+          "$ref": "#/$defs/t10"
+        },
+        "rationale": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "artifact",
+        "rationale"
+      ],
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "artifacts": {
+      "$ref": "#/$defs/t2"
+    },
+    "evidence": {
+      "$ref": "#/$defs/t13"
+    },
+    "formatVersion": {
+      "const": 1
+    },
+    "id": {
+      "type": "string"
+    },
+    "manifestDigest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "parent": {
+      "$ref": "#/$defs/t1"
+    },
+    "resumption": {
+      "$ref": "#/$defs/t4"
+    },
+    "target": {
+      "$ref": "#/$defs/t1"
+    }
+  },
+  "required": [
+    "formatVersion",
+    "id",
+    "target",
+    "manifestDigest",
+    "artifacts",
+    "resumption",
+    "evidence"
+  ],
+  "type": "object"
+}
