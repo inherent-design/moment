@@ -5,10 +5,17 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {verifyPackage} from '../scripts/publish-package.mjs';
+import {verifyPackage,registryPublication} from '../scripts/publish-package.mjs';
 import {captureSource,verifySource,verifyPackedSource,verifyPublicationTag} from '../scripts/release-source.mjs';
 
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+test('an already public exact npm release resumes GitHub publication without a second upload',()=>{
+ const report={name:'@inherent.design/moment',version:'0.2.0-fixture',integrity:'sha512-exact'};
+ assert.equal(registryPublication(report,404,null),'not-published');
+ assert.equal(registryPublication(report,200,{name:report.name,version:report.version,dist:{integrity:report.integrity}}),'already-published');
+ assert.throws(()=>registryPublication(report,200,{name:report.name,version:report.version,dist:{integrity:'changed'}}),/differs/);
+ assert.throws(()=>registryPublication(report,503,null),/unavailable/);
+});
 function fixture(t) {
  const root=mkdtempSync(join(tmpdir(),'moment-release-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
  for(const path of ['dist','scripts','runtime/generated','docs'])mkdirSync(join(root,path),{recursive:true});

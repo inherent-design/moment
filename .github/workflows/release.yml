@@ -1,4 +1,4 @@
-name: Publish qualified npm preview
+name: Publish qualified npm and GitHub release
 on:
   push:
     tags: ['v*']
@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
-      contents: read
+      contents: write
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,3 +49,8 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         # npm can accept an upload before scanning makes it installable.
         run: node scripts/publish-package.mjs --publish
+      - name: Publish matching GitHub release and exact artifacts
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/publish-github-release.mjs

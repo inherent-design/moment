@@ -18,12 +18,23 @@ export function verifyPackage(directory) {
  const source=verifySource(directory,report.sourceSnapshot);
  return {name:pkg.name,version:pkg.version,archive,sha256:report.sha256,integrity:report.integrity,sourceRevision:source.revision,platform:report.platform,arch:report.arch};
 }
+export function registryPublication(report,status,value) {
+ if(status===404)return 'not-published';
+ if(status!==200)throw Error('Registry state is unavailable; reconcile before publishing');
+ if(value?.name!==report.name||value?.version!==report.version||value?.dist?.integrity!==report.integrity)throw Error('Existing npm version differs from the qualified release; never overwrite it');
+ return 'already-published';
+}
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
  const mode=process.argv[2];if(!['--check','--publish'].includes(mode)||process.argv.length!==3)throw Error('Use --check, or --publish inside the authorized tag workflow');
  const report=verifyPackage(root);console.log(JSON.stringify(report));
  if(mode==='--publish') {
   verifyPublicationTag(root,report);
-  const result=spawnSync('pnpm',['publish',report.archive,'--access','public','--tag','preview','--provenance','--no-git-checks','--ignore-scripts','--skip-manifest-obfuscation','--publish-wait-timeout','900000','--json'],{cwd:root,stdio:'inherit'});
-  if(result.error||result.status!==0)throw Error('Publication was refused or uncertain; reconcile the exact version/integrity before retrying');
+  const response=await fetch('https://registry.npmjs.org/'+encodeURIComponent(report.name)+'/'+report.version,{signal:AbortSignal.timeout(30000)});
+  const decision=registryPublication(report,response.status,response.status===200?await response.json():null);
+  if(decision==='already-published')console.log('Exact npm version is already public; continuing with matching release publication without re-uploading it');
+  else {
+   const result=spawnSync('pnpm',['publish',report.archive,'--access','public','--tag','preview','--provenance','--no-git-checks','--ignore-scripts','--skip-manifest-obfuscation','--publish-wait-timeout','900000','--json'],{cwd:root,stdio:'inherit'});
+   if(result.error||result.status!==0)throw Error('Publication was refused or uncertain; reconcile the exact version/integrity before retrying');
+  }
  }
 }
