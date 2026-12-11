@@ -135,7 +135,7 @@ export async function upgradeHost(release,options={}) {
   requireThat(!callers.length,`Close Codex/TUIs and Moment callers, then rerun. Live caller PIDs: ${callers.map(row=>row.pid).join(', ')}`);
   return (options.inspectGuards??inspectUpgradeGuards)(moment);
  };
- const preservedPaths=[join(codex,'hooks.json'),...['housekeeping-producer.json','housekeeping-family.json','housekeeping-preparation.json','housekeeping-execution.json','capture-assessment.json'].map(name=>join(moment,'runtime',name))];
+ const preservedPaths=[join(codex,'hooks.json'),...['managed-host.json','managed-setup.json','housekeeping-producer.json','housekeeping-family.json','housekeeping-preparation.json','housekeeping-execution.json','capture-assessment.json'].map(name=>join(moment,'runtime',name))];
  const preserved=()=>Object.fromEntries(preservedPaths.map(path=>[path,optional(path)?sha(regular(path)):null]));
  let before;
  try {

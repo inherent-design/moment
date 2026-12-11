@@ -1,0 +1,197 @@
+import proof.Composition
+
+set_option autoImplicit false
+
+namespace Moment.Managed
+
+def enrollment (kind : String) (authenticated policy off capability budget : Bool) : String :=
+  if off then "off-explicit" else if !(kind == "work" || kind == "helper") then "excluded-kind"
+  else if !authenticated then "awaiting-host" else if !policy then "policy-required"
+  else if !capability then "capability-unavailable" else if budget then "enabled" else "resource-held"
+
+def attachment (exact shared : Nat) (origin current : Bool) : String :=
+  if !current then "stale-checkout" else if exact > 1 then "ambiguous-project"
+  else if exact == 1 then "matched-location" else if shared > 1 then "ambiguous-project"
+  else if shared == 1 then "matched-worktree" else if origin then "origin-hint" else "unbound"
+
+def participation (authority scope current conflict : Bool) : String :=
+  if !authority then "authority-denied" else if !scope then "scope-unresolved"
+  else if !current then "stale-basis" else if conflict then "resource-conflict" else "ready"
+
+def head (authority current evidence history : Bool) : String :=
+  if !authority then "authority-denied" else if !current then "stale-basis"
+  else if !evidence then "evidence-required" else if history then "ready" else "history-required"
+
+def review (event : String) (terminal condition budget : Bool) : String :=
+  if !(["run-sealed","successor-accepted","reference-released","review-due","pressure"].contains event) then "irrelevant-event"
+  else if !terminal then "active-run" else if !condition then "condition-pending"
+  else if budget then "review-queued" else "resource-held"
+
+def profileCondition (name state secondary : String) (count : Nat) : Bool :=
+  if name == "native-command" then state == "none"
+  else if name == "gradle-java" then state == "build-only" && count > 0
+  else if name == "native-review" then state == "reviewed" && count > 0
+  else if name == "node-web" then ["test","private-preview"].contains state && ["none","closed"].contains secondary
+  else if name == "edge-deployment" then state == "not-started" || (state == "verified" && count > 0)
+  else if name == "cargo-package" then state == "settled" && count > 0
+  else if name == "formal-model" then state == "proved" || (state == "counterexample" && count > 0)
+  else false
+
+def profile (name state secondary : String) (count : Nat) (role : String) (required : Bool) : String :=
+  if !(["environment","staging","intermediate"].contains role) then "role-held"
+  else if required then "dependency-held"
+  else if profileCondition name state secondary count then "declaration-current" else "profile-condition-held"
+
+def edge (use : String) : String :=
+  if ["original","support","runtime","pin","recovery","current","witness"].contains use then "required"
+  else if ["mention","historical"].contains use then "historical" else "unknown"
+
+def collectible (complete saved undo plan active recovery : Bool) : Bool :=
+  complete && !(saved || undo || plan || active || recovery)
+
+def finalization (matched terminal known success : Bool) : String :=
+  if matched && terminal && known then if success then "complete" else "known-failure" else "unknown"
+
+def reopen (terminal authority current evidence criteria history : Bool) : String :=
+  if !terminal then "not-terminal" else if !authority then "authority-denied"
+  else if !current then "stale-basis" else if !evidence then "evidence-required"
+  else if !criteria then "criteria-change-unadmitted" else if history then "ready" else "history-required"
+
+def handoff (authority current released uncertain scope : Bool) : String :=
+  if !authority then "authority-denied" else if !current then "stale-basis"
+  else if uncertain || !released then "custody-held" else if scope then "ready" else "scope-unresolved"
+
+def admission (candidate authority current preservation readers capacity : Bool) : String :=
+  if !candidate then "not-selected" else if !authority then "authority-denied"
+  else if !current then "stale-basis" else if !preservation then "preservation-held"
+  else if readers then "reader-held" else if capacity then "native-candidate" else "resource-held"
+
+theorem explicit_off_wins (kind : String) (a p c b : Bool) : enrollment kind a p true c b = "off-explicit" := rfl
+theorem internal_is_not_recursively_enrolled (a p c b : Bool) : enrollment "internal" a p false c b = "excluded-kind" := rfl
+theorem new_managed_work_is_useful : enrollment "work" true true false true true = "enabled" := rfl
+theorem untrusted_session_waits (p c b : Bool) : enrollment "work" false p false c b = "awaiting-host" := rfl
+theorem origin_is_only_a_hint : attachment 0 0 true true = "origin-hint" := rfl
+theorem conflict_cannot_claim : participation true true true true = "resource-conflict" := rfl
+theorem scope_is_not_authority (s c x : Bool) : participation false s c x = "authority-denied" := rfl
+theorem stale_head_cannot_publish (e h : Bool) : head true false e h = "stale-basis" := rfl
+theorem head_needs_history : head true true true false = "history-required" := rfl
+theorem turn_completion_is_not_producer_review (t c b : Bool) : review "turn-completed" t c b = "irrelevant-event" := rfl
+theorem context_compaction_is_not_review (t c b : Bool) : review "context-compacted" t c b = "irrelevant-event" := rfl
+theorem real_sealed_review_is_useful : review "run-sealed" true true true = "review-queued" := rfl
+theorem source_role_is_not_transient (name state secondary : String) (n : Nat) (required : Bool) : profile name state secondary n "source" required = "role-held" := rfl
+theorem client_is_not_build_terminal : profile "gradle-java" "client" "" 1 "staging" false = "profile-condition-held" := rfl
+theorem provider_acceptance_is_not_verification : profile "edge-deployment" "accepted" "" 1 "staging" false = "profile-condition-held" := rfl
+theorem known_command_declaration_is_useful : profile "native-command" "none" "" 0 "staging" false = "declaration-current" := rfl
+theorem mention_does_not_hold_raw : edge "mention" = "historical" := rfl
+theorem original_support_is_a_root : edge "original" = "required" := rfl
+theorem unknown_edge_is_explicit : edge "unrecognized" = "unknown" := rfl
+theorem incomplete_roots_cannot_collect (s u p a r : Bool) : collectible false s u p a r = false := rfl
+theorem plan_is_a_retained_root (c s u a r : Bool) : collectible c s u true a r = false := by simp [collectible]
+theorem recovery_is_a_retained_root (c s u p a : Bool) : collectible c s u p a true = false := by simp [collectible]
+theorem settled_unneeded_artifact_can_be_nominated : collectible true false false false false false = true := rfl
+theorem cancellation_is_not_receipt (m k s : Bool) : finalization m false k s = "unknown" := by cases m <;> rfl
+theorem missing_ack_is_unknown (m t s : Bool) : finalization m t false s = "unknown" := by cases m <;> cases t <;> rfl
+theorem original_success_is_useful : finalization true true true true = "complete" := rfl
+theorem changed_criteria_need_admission (h : Bool) : reopen true true true true false h = "criteria-change-unadmitted" := rfl
+theorem authorized_reopen_is_useful : reopen true true true true true true = "ready" := rfl
+theorem uncertain_handoff_keeps_custody (r s : Bool) : handoff true true r true s = "custody-held" := by cases r <;> rfl
+theorem released_handoff_is_useful : handoff true true true false true = "ready" := rfl
+theorem pressure_cannot_waive_preservation (r b : Bool) : admission true true true false r b = "preservation-held" := rfl
+theorem reader_blocks_native_candidate (b : Bool) : admission true true true true true b = "reader-held" := rfl
+theorem fully_admitted_candidate_is_useful : admission true true true true false true = "native-candidate" := rfl
+
+structure Version where
+  key : String
+  revision : String
+  deriving DecidableEq, Repr
+
+def fresh (required actual : List Version) : Bool :=
+  required.all fun item => actual.any (fun row => row.key == item.key) &&
+    actual.all (fun row => row.key != item.key || row.revision == item.revision)
+
+theorem joined_dependencies_are_both_required (a b actual : List Version) :
+    fresh (a ++ b) actual = (fresh a actual && fresh b actual) := by simp [fresh, List.all_append]
+theorem missing_version_refuses (k r : String) : fresh [⟨k,r⟩] [] = false := rfl
+
+def versionSets : List (List Version) := [[],[⟨"a","1"⟩],[⟨"a","2"⟩],[⟨"b","1"⟩],
+  [⟨"a","1"⟩,⟨"b","1"⟩],[⟨"a","1"⟩,⟨"a","2"⟩]]
+
+def flag (mask index : Nat) : Bool := mask.testBit index
+
+def modelCases : IO Unit := do
+  let scenarios : List (String × String × String × Nat) := [
+    ("native-command","none","",0),("native-command","unknown","",0),
+    ("gradle-java","build-only","",0),("gradle-java","build-only","",1),("gradle-java","client","",1),("gradle-java","server","",1),("gradle-java","unknown","",1),
+    ("native-review","pending","",0),("native-review","reviewed","",0),("native-review","reviewed","",1),
+    ("node-web","test","none",0),("node-web","private-preview","closed",0),("node-web","issued","closed",0),("node-web","unknown","none",0),("node-web","test","unknown",0),
+    ("edge-deployment","not-started","",0),("edge-deployment","accepted","",1),("edge-deployment","deployed","",1),("edge-deployment","verified","",0),("edge-deployment","verified","",1),("edge-deployment","unknown","",1),
+    ("cargo-package","settled","",0),("cargo-package","settled","",1),("cargo-package","unknown","",1),
+    ("formal-model","proved","",0),("formal-model","counterexample","",0),("formal-model","counterexample","",1),("formal-model","inconclusive","",1),("unknown","none","",0)]
+  for (name,state,secondary,n) in scenarios do
+    for role in ["environment","staging","intermediate","source","world","witness","unknown"] do
+      for required in [false,true] do
+        IO.println s!"case|managedProfile|{name}|{state}|{secondary}|{n}|{role}|{required}|{profile name state secondary n role required}"
+  for (required,ri) in versionSets.zipIdx do
+    for (actual,ai) in versionSets.zipIdx do
+      IO.println s!"case|compositionFresh|{ri}|{ai}|{fresh required actual}"
+  for kind in ["work","helper","internal","test","private","unknown"] do
+    for m in List.range 32 do
+      IO.println s!"case|managedEnrollment|{kind}|{m}|{enrollment kind (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
+  for e in [0,1,2] do
+    for s in [0,1,2] do
+      for m in List.range 4 do
+        IO.println s!"case|managedAttachment|{e}|{s}|{m}|{attachment e s (flag m 0) (flag m 1)}"
+  for m in List.range 16 do
+    IO.println s!"case|managedParticipation|{m}|{participation (flag m 0) (flag m 1) (flag m 2) (flag m 3)}"
+    IO.println s!"case|managedHead|{m}|{head (flag m 0) (flag m 1) (flag m 2) (flag m 3)}"
+    IO.println s!"case|managedFinalization|{m}|{finalization (flag m 0) (flag m 1) (flag m 2) (flag m 3)}"
+  for event in ["run-sealed","successor-accepted","reference-released","review-due","pressure","turn-completed","context-compacted"] do
+    for m in List.range 8 do
+      IO.println s!"case|managedReview|{event}|{m}|{review event (flag m 0) (flag m 1) (flag m 2)}"
+  for use in ["original","support","runtime","pin","recovery","current","witness","mention","historical","unrecognized"] do
+    IO.println s!"case|managedEdge|{use}|{edge use}"
+  for m in List.range 64 do
+    IO.println s!"case|managedCollectible|{m}|{collectible (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4) (flag m 5)}"
+    IO.println s!"case|managedReopen|{m}|{reopen (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4) (flag m 5)}"
+    IO.println s!"case|managedAdmission|{m}|{admission (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4) (flag m 5)}"
+  for m in List.range 32 do
+    IO.println s!"case|managedHandoff|{m}|{handoff (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
+
+end Moment.Managed
+
+#print axioms Moment.Managed.explicit_off_wins
+#print axioms Moment.Managed.internal_is_not_recursively_enrolled
+#print axioms Moment.Managed.new_managed_work_is_useful
+#print axioms Moment.Managed.untrusted_session_waits
+#print axioms Moment.Managed.origin_is_only_a_hint
+#print axioms Moment.Managed.conflict_cannot_claim
+#print axioms Moment.Managed.scope_is_not_authority
+#print axioms Moment.Managed.stale_head_cannot_publish
+#print axioms Moment.Managed.head_needs_history
+#print axioms Moment.Managed.turn_completion_is_not_producer_review
+#print axioms Moment.Managed.context_compaction_is_not_review
+#print axioms Moment.Managed.real_sealed_review_is_useful
+#print axioms Moment.Managed.source_role_is_not_transient
+#print axioms Moment.Managed.client_is_not_build_terminal
+#print axioms Moment.Managed.provider_acceptance_is_not_verification
+#print axioms Moment.Managed.known_command_declaration_is_useful
+#print axioms Moment.Managed.mention_does_not_hold_raw
+#print axioms Moment.Managed.original_support_is_a_root
+#print axioms Moment.Managed.unknown_edge_is_explicit
+#print axioms Moment.Managed.incomplete_roots_cannot_collect
+#print axioms Moment.Managed.plan_is_a_retained_root
+#print axioms Moment.Managed.recovery_is_a_retained_root
+#print axioms Moment.Managed.settled_unneeded_artifact_can_be_nominated
+#print axioms Moment.Managed.cancellation_is_not_receipt
+#print axioms Moment.Managed.missing_ack_is_unknown
+#print axioms Moment.Managed.original_success_is_useful
+#print axioms Moment.Managed.changed_criteria_need_admission
+#print axioms Moment.Managed.authorized_reopen_is_useful
+#print axioms Moment.Managed.uncertain_handoff_keeps_custody
+#print axioms Moment.Managed.released_handoff_is_useful
+#print axioms Moment.Managed.pressure_cannot_waive_preservation
+#print axioms Moment.Managed.reader_blocks_native_candidate
+#print axioms Moment.Managed.fully_admitted_candidate_is_useful
+
+#print axioms Moment.Managed.joined_dependencies_are_both_required
+#print axioms Moment.Managed.missing_version_refuses

@@ -1,4 +1,5 @@
 import {watch,mkdirSync,lstatSync} from 'node:fs';
+import {MetadataSignals} from './metadata-signals.mjs';
 import {join,dirname,resolve} from 'node:path';
 import {canonical,digest,bytesDigest,fail,DomainError} from './json.mjs';
 import {readPrivateBytes,readPrivateJson,replacePrivate} from './private-files.mjs';
@@ -8,7 +9,7 @@ import {captureDirectory,captureTarget,retainedCapture,captureFrontier} from './
 import {reviewCaptureRetention} from './capture-retention.mjs';
 import * as core from './semantic-core.mjs';
 
-const limitations=['Read-only latest assessment; no model, native effect, goal activation or consumer contact.','A candidate is neither an admitted operation nor a recovery proof. Follow actual review basis and current availability before acting.','Filesystem notifications are cooperative hints, not a universal reader detector. Restart or explicit review reconciles missed notifications.'];
+const limitations=['Read-only latest assessment; no model, native effect, goal activation or consumer contact.','A candidate is neither an admitted operation nor a recovery proof. Follow actual review basis and current availability before acting.','Filesystem notifications are cooperative hints, not a universal reader detector. Bounded reconciliation of declared metadata paths recovers missed notifications; it does not establish reader or payload coverage.'];
 const optional=(path,maximumBytes)=>{try{return readPrivateBytes(path,maximumBytes);}catch(error){if(error.code==='ENOENT')return;throw error;}};
 const key=target=>digest(target).slice(7);
 const directory=root=>join(root,'runtime/capture-assessments');
@@ -41,18 +42,20 @@ export class CaptureAssessmentRuntime {
     this.root=root;this.domain=domain;this.now=now;this.watchFiles=watchFiles;this.pending=new Map();this.dependencies=new Map();this.watchers=[];
     this.configPath=join(root,'runtime/capture-assessment.json');this.statePath=join(directory(root),'budget.json');
     this.state={state:'disabled',reason:'Capture assessment is not configured'};
-    if(watchFiles)try{this.configWatcher=watch(join(root,'runtime'),(_type,name)=>{if(name?.toString()==='capture-assessment.json')this.reload();}).on('error',()=>this.disable('Capture assessment configuration watch is unavailable; reload the service after checking custody'));}
-    catch{this.disable('Capture assessment configuration watch is unavailable; inspect its directory custody');return;}
+    this.onConfigurationSignal=()=>this.reload();this.configurationSignals=()=>[{path:this.configPath,notify:this.onConfigurationSignal}];this.signals=new MetadataSignals({automatic:watchFiles});this.signals.select(this.configurationSignals());
+    if(watchFiles)try{this.configWatcher=watch(join(root,'runtime'),(_type,name)=>{if(name?.toString()==='capture-assessment.json')this.reload();}).on('error',()=>{this.watchIssue='Configuration notifications unavailable; bounded metadata reconciliation remains active';});}
+    catch{this.watchIssue='Configuration notifications unavailable; bounded metadata reconciliation remains active';}
     this.reload();
   }
-  status(){return {...this.state};}
-  disable(reason){this.config=undefined;this.pending.clear();for(const watcher of this.watchers)watcher.close();this.watchers=[];this.state={state:'unavailable',reason};}
+  status(){return {...this.state,...(this.watchIssue?{reason:this.state.reason+'; '+this.watchIssue}:{})};}
+  disable(reason){this.signals.select(this.configurationSignals());this.config=undefined;this.pending.clear();for(const watcher of this.watchers)watcher.close();this.watchers=[];this.state={state:'unavailable',reason};}
   reload(){
-    if(this.closed)return;this.generation=(this.generation??0)+1;for(const watcher of this.watchers)watcher.close();this.watchers=[];
+    if(this.closed)return;this.signals.select(this.configurationSignals(),{refresh:true});this.generation=(this.generation??0)+1;for(const watcher of this.watchers)watcher.close();this.watchers=[];
     try{
       const bytes=optional(this.configPath);this.config=bytes?configuration(parseJson(bytes.toString('utf8'))):undefined;
       this.pending.clear();this.state={state:this.config?.enabled?'ready':'disabled',reason:this.config?.enabled?'Read-only capture assessment is enabled':'Capture assessment is not enabled'};
-      if(!this.config?.enabled)return;
+      if(!this.config?.enabled){this.signals.select(this.configurationSignals());return;}
+      this.signals.select([...this.configurationSignals(),...this.config.selections.flatMap(selection=>{const notify=()=>this.enqueue(selection);return [selection.policyFile,selection.custodyFile,join(captureDirectory(this.root,selection.target),'current.json')].map(path=>({path,notify}));})]);
       if(this.watchFiles){
         const watched=new Map();
         for(const selection of this.config.selections){
@@ -61,14 +64,14 @@ export class CaptureAssessmentRuntime {
         }
         for(const [dir,files]of watched){
           const stat=lstatSync(dir);if(!stat.isDirectory()||stat.isSymbolicLink()||stat.uid!==process.getuid())fail('IDENTITY_CONFLICT','Capture assessment watches only existing owned input directories');
-          const watcher=watch(dir,(_type,name)=>{for(const [file,selections]of files)if(!name||join(dir,name.toString())===file)for(const selection of selections)this.enqueue(selection);});
-          watcher.on('error',()=>this.disable('Capture assessment input watch is unavailable; check custody and reload its configuration'));this.watchers.push(watcher);
+          let watcher;try{watcher=watch(dir,(_type,name)=>{for(const [file,selections]of files)if(!name||join(dir,name.toString())===file)for(const selection of selections)this.enqueue(selection);});}catch{this.watchIssue='Input notifications unavailable; bounded metadata reconciliation remains active';continue;}
+          watcher.on('error',()=>{this.watchIssue='Input notifications unavailable; bounded metadata reconciliation remains active';watcher.close();});this.watchers.push(watcher);
         }
       }
       for(const selection of this.config.selections)this.enqueue(selection);
     }catch(error){this.disable(error.code??'Capture assessment configuration is unavailable');}
   }
-  enqueue(selection){if(this.closed||!this.config?.enabled)return;this.pending.set(key(selection.target),selection);if(!this.scheduled&&!this.running)this.scheduled=setImmediate(()=>{this.scheduled=undefined;this.running=this.drain().finally(()=>{this.running=undefined;if(this.pending.size&&!this.closed)this.enqueue(this.pending.values().next().value);});});}
+  enqueue(selection){if(this.closed||!this.config?.enabled||!this.config.selections.some(current=>canonical(current)===canonical(selection)))return;this.pending.set(key(selection.target),selection);if(!this.scheduled&&!this.running)this.scheduled=setImmediate(()=>{this.scheduled=undefined;this.running=this.drain().finally(()=>{this.running=undefined;if(this.pending.size&&!this.closed)this.enqueue(this.pending.values().next().value);});});}
   committed({contextId,method,subjectRefs=[]}){
     if(!this.config?.enabled)return;
     for(const selection of this.config.selections){
@@ -133,6 +136,8 @@ export class CaptureAssessmentRuntime {
       }catch(error){this.state={state:'unavailable',reason:error.code??'Capture assessment custody needs inspection'};}
     }
   }
-  async idle(){while(this.scheduled||this.running){if(this.scheduled)await new Promise(resolve=>setImmediate(resolve));if(this.running)await this.running;}}
-  async close(){this.closed=true;clearImmediate(this.scheduled);this.scheduled=undefined;this.pending.clear();this.configWatcher?.close();for(const watcher of this.watchers)watcher.close();if(this.running)await this.running;}
+  nextDelay(){return this.signals.nextDelay();}
+  maintain(){this.signals.poll();}
+  async idle(){this.signals.poll(true);while(this.scheduled||this.running){if(this.scheduled)await new Promise(resolve=>setImmediate(resolve));if(this.running)await this.running;}}
+  async close(){this.closed=true;this.signals.close();clearImmediate(this.scheduled);this.scheduled=undefined;this.pending.clear();this.configWatcher?.close();for(const watcher of this.watchers)watcher.close();if(this.running)await this.running;}
 }

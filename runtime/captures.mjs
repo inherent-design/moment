@@ -6,12 +6,13 @@ import {canonical,digest,fail,DomainError} from './json.mjs';
 import {readPrivateJson,publishPrivate,replacePrivate} from './private-files.mjs';
 import {catalog,validateSurface,validateBoundary} from './bindings.mjs';
 import preview5Schemas from './capture-preview5-schemas.mjs';
+import {managedNamespacePath,admitManagedNamespace,managedCaptureLocation} from './capture-managed-namespace.mjs';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const hash=/^sha256:[0-9a-f]{64}$/;
 const maximumManifestBytes=262144;
 const maximumPublicationBytes=524288,maximumJournalBytes=2097152;
-const manifestSurface=manifest=>manifest?.formatVersion===4?'CaptureIndexedManifest':manifest?.formatVersion===3?'CaptureNamespacedManifest':manifest?.formatVersion===2?'CaptureTreeManifest':'CaptureManifest';
+const manifestSurface=manifest=>manifest?.formatVersion===5?'CaptureManagedManifest':manifest?.formatVersion===4?'CaptureIndexedManifest':manifest?.formatVersion===3?'CaptureNamespacedManifest':manifest?.formatVersion===2?'CaptureTreeManifest':'CaptureManifest';
 export const captureSchema=manifest=>({name:'local.capture-manifest',version:String(manifest?.formatVersion??1),digest:digest(preview5Schemas[manifestSurface(manifest)]??catalog.surfaceSchemas[manifestSurface(manifest)])});
 export const captureMembershipSchema=()=>({name:'local.capture-membership',version:'1',digest:digest(preview5Schemas.CaptureMembershipPage)});
 // Closed historical schema identities: enum/intersection traversal order changed
@@ -121,6 +122,7 @@ export function captureDirectory(root,target,{create=false}={}){
 }
 function namespacePath(manifest){
   const path=manifest?.formatVersion>=3?manifest.namespace.path:'captures';
+  if(manifest?.formatVersion===5){if(!managedNamespacePath(path))fail('INVALID_ARGUMENT','Managed captures require a stable native artifact namespace');return path;}
   if(path!=='captures'&&(!path.startsWith('coordination/')||path.length>1024||path.split('/').length>12||path.includes('\\')||path.includes(String.fromCharCode(0))||path.split('/').some(part=>!part||part==='.'||part==='..')||core.captureProtectedPath(path)))fail('INVALID_ARGUMENT','Capture namespace must name one bounded coordination cohort or incident captures');
   return path;
 }
@@ -129,6 +131,7 @@ function logicalPayloadPath(manifest,name){
 }
 export function captureRoots(root,target,manifest){
   captureTarget(target);const path=namespacePath(manifest);
+  if(manifest?.formatVersion===5)return [managedCaptureLocation(manifest)];
   return [capturePath(root,path==='captures'?'incidents/'+target.incidentId+'/captures':path)];
 }
 /** Private operator admission is separate from the public path declaration. */
@@ -143,14 +146,18 @@ export function captureNamespaceRule(policy,manifest,manifestDigest){
 }
 export function payloadPath(root,target,name,manifest){
   if(!logicalPayloadPath(manifest,name))fail('INVALID_ARGUMENT','Payload is outside its declared capture namespace');
-  captureTarget(target);return capturePath(root,name.startsWith('captures/')?'incidents/'+target.incidentId+'/'+name:name);
+  captureTarget(target);if(manifest?.formatVersion===5)return capturePath(managedCaptureLocation(manifest),name.slice(manifest.namespace.path.length+1));return capturePath(root,name.startsWith('captures/')?'incidents/'+target.incidentId+'/'+name:name);
 }
 export function validateCaptureManifest(manifest){
-  if(![1,2,3,4].includes(manifest?.formatVersion))fail('UNSUPPORTED_VERSION','Unsupported capture manifest version; preserve its exact state');
+  if(![1,2,3,4,5].includes(manifest?.formatVersion))fail('UNSUPPORTED_VERSION','Unsupported capture manifest version; preserve its exact state');
   validateSurface(manifestSurface(manifest),manifest);captureTarget(manifest.target);
-  if(manifest.formatVersion===4){
+  if(manifest.formatVersion>=4){
     if(manifest.cohorts.length>8||new Set(manifest.cohorts.map(row=>row.operationId)).size!==manifest.cohorts.length)fail('LIMIT_EXCEEDED','Indexed disposition retains at most8 distinct hot operations; preserve older exact history links');
-    for(const cohort of manifest.cohorts)if(!core.sameValue(cohort.snapshot.target,manifest.target)||cohort.snapshot.namespace!==manifest.namespace.path||cohort.snapshot.id!==cohort.snapshotId||cohort.snapshot.snapshotDigest!==cohort.snapshotDigest||cohort.snapshot.coverage!=='complete'||!hash.test(cohort.planDigest))fail('IDENTITY_CONFLICT','Cohort summary differs from its complete same-scope membership snapshot');
+    for(const cohort of manifest.cohorts)if(!core.sameValue(cohort.snapshot.target,manifest.target)||cohort.snapshot.namespace!==(manifest.formatVersion===5&&manifest.namespaceMode==='per-cohort'?cohort.managedNamespace?.path:manifest.namespace.path)||cohort.snapshot.id!==cohort.snapshotId||cohort.snapshot.snapshotDigest!==cohort.snapshotDigest||cohort.snapshot.coverage!=='complete'||!hash.test(cohort.planDigest))fail('IDENTITY_CONFLICT','Cohort summary differs from its complete same-scope membership snapshot');
+  }
+  if(manifest.formatVersion===5){
+    if(manifest.payloads.length||manifest.taskWorlds?.length)fail('CAPABILITY_UNAVAILABLE','Managed manifests use indexed regular-file declarations; legacy payload/tree/world representations require separate qualification');
+    for(const row of manifest.cohorts)if(!managedNamespacePath(row.managedNamespace?.path)||manifest.namespaceMode!=='per-cohort'&&row.managedNamespace.path!==manifest.namespace.path)fail('IDENTITY_CONFLICT','Managed cohort and artifact namespace differ');
   }
   if(manifest.formatVersion>=3){
     namespacePath(manifest);
@@ -334,11 +341,17 @@ export async function captureRead(root,input,domain){
   if(packet.lifecycle===undefined)delete packet.lifecycle;
   if(!selected)return packet;
   const {head,manifest}=selected,budget=input.maximumBytes??16384;
-  if(manifest.formatVersion===4&&!input.cohort){
+  if(manifest.formatVersion>=4&&!input.cohort){
     const error=new DomainError('CAPABILITY_UNAVAILABLE','This disposition uses indexed cohorts. Select cohort:{} (CLI --cohort "{}") with a qualified current reader, or select an exact earlier disposition; older strict response shapes are not silently widened.');
     error.details={reason:'INDEXED_COHORT_READER_REQUIRED',path:'cohort',target,record:head.record,manifestDigest:head.digest,nextRead:{cohort:{}}};throw error;
   }
-  const cohortOverlay=!input.historical&&manifest.formatVersion===4?(await import('./capture-cohorts.mjs')).cohortAvailability:undefined;
+  let managedCohortScope;
+  if(manifest.formatVersion===5&&!input.historical){
+    if(manifest.namespaceMode!=='per-cohort')await admitManagedNamespace(manifest,target,domain);
+    const {readCatalogueOperation}=await import('./capture-cohort-catalogue.mjs'),selectedOperation=readCatalogueOperation(root,target,manifest,input.cohort);
+    if(selectedOperation){managedCohortScope={namespace:selectedOperation.managedNamespace};await admitManagedNamespace(managedCohortScope,target,domain);}
+  }
+  const cohortOverlay=!input.historical&&manifest.formatVersion>=4?(await import('./capture-cohorts.mjs')).cohortAvailability:undefined;
   const cohortObservations=new Map(),overlay=path=>cohortOverlay?.(root,target,manifest,payloadPath(root,target,path,manifest),cohortObservations);
   const indexedObservation=(value,fallback)=>!value?fallback:value.availability==='intentionally-retired'?'absent':value.availability==='unknown'?'absent':value.availability;
   Object.assign(packet,{generation:head.generation,manifestDigest:head.digest,record:head.record});
@@ -376,7 +389,7 @@ export async function captureRead(root,input,domain){
   if(input.cohort){
     const {readCaptureCohort}=await import('./capture-cohorts.mjs');
     const available=budget-Buffer.byteLength(canonical(packet))-16;
-    packet.cohort=readCaptureCohort(root,target,input.cohort,selected,{maximumBytes:available,historical:!!input.historical});
+    packet.cohort=readCaptureCohort(root,target,input.cohort,selected,{maximumBytes:available,historical:!!input.historical,managedScope:managedCohortScope});
     if(!fits())fail('LIMIT_EXCEEDED','Indexed cohort response exceeds the selected total read budget');
   }
   return packet;
@@ -394,7 +407,12 @@ export async function publishCapture(root,input,domain,{lease}={}){
   if(Buffer.byteLength(canonical(input))>maximumPublicationBytes)fail('LIMIT_EXCEEDED','Capture publication exceeds 524288 bytes; publish reusable pages in bounded graph batches first');
   if(input.contextId!==target.contextId)fail('INVALID_ARGUMENT','Capture publication context differs');
   await domain('incident.get',{contextId:target.contextId,incidentId:target.incidentId});
-  if(manifest.history){const historical=await historicalCapture(target,manifest.history,domain);if(historical.manifest.generation!==manifest.history.generation)fail('IDENTITY_CONFLICT','Capture history generation differs from its admitted body');}
+  let previous;
+  if(manifest.history){const historical=await historicalCapture(target,manifest.history,domain);if(historical.manifest.generation!==manifest.history.generation)fail('IDENTITY_CONFLICT','Capture history generation differs from its admitted body');previous=historical.manifest;}
+  if(manifest.formatVersion===5){
+    if(manifest.namespaceMode!=='per-cohort')await admitManagedNamespace(manifest,target,domain);
+    for(const summary of manifest.cohorts)if(!previous?.cohorts?.some(old=>canonical(old)===canonical(summary)))await admitManagedNamespace({namespace:summary.managedNamespace},target,domain);
+  }
   string(input.idempotencyKey,'publication retry key',input.membershipPages?.length?111:121);integer(input.expectedRevision,'expected revision');
   const dir=captureDirectory(root,target,{create:true}),key=digest({contextId:input.contextId,idempotencyKey:input.idempotencyKey}),journalPath=join(dir,'publication-'+key.slice(7)+'.json'),identity=digest(input);
   const journal=optionalStat(journalPath)?publicationJournal(readPrivateJson(journalPath,maximumJournalBytes),input,identity):{formatVersion:1,input,identity,steps:{}};

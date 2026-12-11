@@ -7,6 +7,9 @@ export function memoryStatus(packet) {
   const lines=[`Automatic memory ${packet.subscription.enabled?'on':'off'} (configuration ${packet.subscription.revision}; ${packet.automation.state}). ${packet.automation.reason}`,
     `Session memory revision ${packet.cacheRevision}; processed ${packet.processedThrough} of ${packet.observedThrough} observed inputs; ${packet.pending.length} pending; ${packet.gapCount} gaps. ${packet.worker?.reason??''}`,
     'Coverage describes selected intake, not active-set retention. Host hook installation, trust, and loaded state are not established by this read.'];
+  if(packet.limits?.inputMetadata)lines.push(`Input metadata ${packet.limits.inputMetadata.retainedBytes} bytes; completion reserve ${packet.limits.inputMetadata.completionReservedBytes} bytes; limit ${packet.limits.inputMetadata.maximum} bytes.`);
+  if(packet.limits?.processingSessions)lines.push(`Processing sessions ${packet.limits.processingSessions.retained} of ${packet.limits.processingSessions.maximum}; retained conversation histories are separate.`);
+  if(packet.assessmentContext)lines.push('Assessment context '+packet.assessmentContext.state+': '+packet.assessmentContext.reason);
   if(packet.focus)lines.push(`Active working set ${packet.focus.workingSetId}; focus revision ${packet.focus.revision}. Selected ${packet.workingSet.id}; set revision ${packet.workingSet.revision}: ${packet.workingSet.label}.`);
   if(packet.limits)lines.push(`Retained working sets ${packet.limits.workingSets.retained}/${packet.limits.workingSets.maximum}; selected original entries ${packet.limits.selectedEntries.retained}/${packet.limits.selectedEntries.maximum}. Capacity does not trigger automatic eviction.`);
   const work=packet.bindings?.work;
@@ -38,6 +41,7 @@ export function memoryMap(packet,maximumBytes) {
   if(packet.subscription)field(map,'enrollment',{enabled:packet.subscription.enabled,revision:packet.subscription.revision,intake:packet.automation.state});
   field(map,'limits',packet.limits);
   field(map,'focus',packet.focus);
+  field(map,'assessmentContext',packet.assessmentContext);
   if(packet.workingSet)field(map,'workingSet',{id:packet.workingSet.id,revision:packet.workingSet.revision});
   const assessment=value=>({dispatchId:value.dispatchId,sequence:value.sequence,...(value.workingSetId?{workingSetId:value.workingSetId}:{}),...(value.basisAvailability?{basisAvailability:value.basisAvailability}:{})});
   if(packet.lastAssessment)field(map,'lastAssessment',assessment(packet.lastAssessment));

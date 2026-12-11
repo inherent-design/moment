@@ -765,3 +765,29 @@ export function housekeepingPressure(facts){
 }
 
 export const storageInitialization=(source,stage,intent,system,plan)=>coreBoolean(Core.storage_initialization(source===null,intent!==undefined,count(storageVersion(intent?.formatVersion)?intent.formatVersion:0),codecText(typeof intent?.component==='string'?intent.component:''),codecText(stage),codecText(typeof intent?.systemId==='string'?intent.systemId:''),codecText(system),codecText(typeof intent?.planDigest==='string'?intent.planDigest:''),codecText(plan)));
+
+// Native managed-work codecs. Context/policy observations remain port-owned.
+function managedFacts(value, signature) {
+ if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==signature.length||signature.some(([key])=>!Object.hasOwn(value,key)))fail('INVALID_ARGUMENT','Managed facts must contain the exact declared fields');
+ return signature.map(([key,type])=>{const item=value[key];if(type==='bool'&&typeof item!=='boolean'||type==='text'&&(typeof item!=='string'||Buffer.byteLength(item)>2048)||type==='word'&&(!Number.isSafeInteger(item)||item<0||item>4294967295))fail('INVALID_ARGUMENT','Invalid managed observation: '+key);return item;});
+}
+export const managedEnrollment=value=>Core.managed_enrollment(...managedFacts(value,[["kind","text"],["authenticated","bool"],["policy","bool"],["off","bool"],["capability","bool"],["budget","bool"]]));
+export const managedAttachment=value=>Core.managed_attachment(...managedFacts(value,[["exact","word"],["shared","word"],["origin","bool"],["current","bool"]]));
+export const managedParticipation=value=>Core.managed_participation(...managedFacts(value,[["authority","bool"],["scope","bool"],["current","bool"],["conflict","bool"]]));
+export const managedHead=value=>Core.managed_head(...managedFacts(value,[["authority","bool"],["current","bool"],["evidence","bool"],["history","bool"]]));
+export const managedReview=value=>Core.managed_review(...managedFacts(value,[["event","text"],["terminal","bool"],["condition","bool"],["budget","bool"]]));
+export const managedProfile=value=>Core.managed_profile(...managedFacts(value,[["profile","text"],["state","text"],["secondary","text"],["evidenceCount","word"],["role","text"],["required","bool"]]));
+export const managedEdge=value=>Core.managed_edge(...managedFacts(value,[["use","text"]]));
+export const managedCollectible=value=>Core.managed_collectible(...managedFacts(value,[["complete","bool"],["saved","bool"],["undo","bool"],["plan","bool"],["active","bool"],["recovery","bool"]]));
+export const managedFinalization=value=>Core.managed_finalization(...managedFacts(value,[["matches","bool"],["terminal","bool"],["known","bool"],["success","bool"]]));
+export const managedReopen=value=>Core.managed_reopen(...managedFacts(value,[["terminal","bool"],["authority","bool"],["current","bool"],["evidence","bool"],["criteria","bool"],["history","bool"]]));
+export const managedHandoff=value=>Core.managed_handoff(...managedFacts(value,[["authority","bool"],["current","bool"],["released","bool"],["uncertain","bool"],["scope","bool"]]));
+export const managedAdmission=value=>Core.managed_admission(...managedFacts(value,[["candidate","bool"],["authority","bool"],["current","bool"],["preservation","bool"],["readers","bool"],["capacity","bool"]]));
+export function compositionPublish(allowed,old,candidate) {
+ if(typeof allowed!=='boolean'||typeof old!=='string'||typeof candidate!=='string')fail('INVALID_ARGUMENT','Publication comparison requires Boolean and exact text observations');
+ return Core.composition_publish(allowed,old,candidate);
+}
+export function compositionFresh(required,actual) {
+ const encode=values=>{if(!Array.isArray(values)||values.length>256)fail('LIMIT_EXCEEDED','Select at most256 version dependencies');return list(values.map(value=>{const [key,revision]=managedFacts(value,[['key','text'],['revision','text']]);if(!key||!revision)fail('INVALID_ARGUMENT','Version identities must be nonempty');return {$:'Version',key,revision};}));};
+ return Core.composition_fresh(encode(required),encode(actual));
+}

@@ -107,3 +107,17 @@ test('unknown assessment custody survives reopen and immutable value corruption 
   assert.throws(()=>reopened.readAssessments({session,assessmentId:dispatch.id}),{code:'IDENTITY_CONFLICT'});
   assert.throws(()=>reopened.readAssessments({session:{...session,sessionId:randomUUID()},assessmentId:dispatch.id}),{code:'NOT_FOUND'});
 });
+
+
+test('assessment context is qualified against current purpose without rewriting notes or original sources',t=>{
+ const {memory,session}=fixture(t);
+ memory.focus({session,expectedFocusRevision:0,idempotencyKey:'select-release',action:{kind:'select',purposeKey:'release',purpose:'Qualify the selected release',returnPoint:'Inspect the retained candidate'}},'owned-actor');
+ const input=memory.observe({session,deliveryId:randomUUID(),workingSetId:memory.read({session}).focus.workingSetId,message:{text:'Keep this conditional preference attributed to its original.',authorship:'human'}});
+ const dispatch=memory.claim(provider);memory.finish(dispatch.id,selected(input.sourceIds[0]));
+ const first=memory.read({session});assert.equal(first.assessmentContext.state,'current');const originalNotes=structuredClone(first.entries),assessment=memory.readAssessments({session,assessmentId:dispatch.id,maximumBytes:262144});
+ memory.focus({session,expectedFocusRevision:first.focus.revision,idempotencyKey:'update-release-return',action:{kind:'select',purposeKey:'release',purpose:'Qualify the selected release',returnPoint:'Release accepted; prepare forward installation'}},'owned-actor');
+ const changed=memory.read({session});assert.equal(changed.assessmentContext.state,'changed');assert.deepEqual(changed.entries,originalNotes);assert.equal(changed.assessmentContext.assessmentId,dispatch.id);
+ assert.deepEqual(memory.readAssessments({session,assessmentId:dispatch.id,maximumBytes:262144}),assessment);assert.equal(memory.read({session,sourceIds:input.sourceIds}).sources[0].text,'Keep this conditional preference attributed to its original.');
+ memory.observe({session,deliveryId:randomUUID(),workingSetId:memory.read({session}).focus.workingSetId,message:{text:'The next useful assessment sees the new return point.',authorship:'human'}});const next=memory.claim(provider);memory.finish(next.id,{kind:'unchanged',explanation:'Keep the original preference under the new purpose context.'});
+ assert.equal(memory.read({session}).assessmentContext.state,'current');
+});

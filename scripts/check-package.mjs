@@ -12,6 +12,7 @@ import {openHome} from '../runtime/home.mjs';
 import {captureSource,verifySource,verifyPackedSource} from './release-source.mjs';
 import {qualifyPackagedHousekeeping,qualifyPackagedProducer} from '../verification/package-housekeeping.mjs';
 import {qualifyPackagedCohorts} from '../verification/package-cohorts.mjs';
+import {qualifyPackagedManagedWork} from '../verification/package-managed-work.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url)),pkg=JSON.parse(readFileSync(join(root,'package.json'))),dist=join(root,'dist');
 const hash=(bytes,algorithm='sha256')=>createHash(algorithm).update(bytes).digest(algorithm==='sha512'?'base64':'hex');
@@ -21,7 +22,7 @@ const env=Object.fromEntries(Object.entries({PATH:process.env.PATH,HOME:recipien
 function run(command,args,cwd=root){return execFileSync(command,args,{cwd,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:180000,maxBuffer:8*1024*1024});}
 mkdirSync(dist,{recursive:true});
 const archive=join(dist,pkg.name.replace('@','').replace('/','-')+'-'+pkg.version+'.tgz');
-const checks=[];let client,transport,installed,housekeeping,cohort,housekeepingSettled=true,cohortSettled=true;
+const checks=[];let client,transport,installed,housekeeping,cohort,managedWork,housekeepingSettled=true,cohortSettled=true,managedWorkSettled=true;
 try {
  const sourceSnapshot=captureSource(root);
  run('pnpm',['pack','--skip-manifest-obfuscation','--out',archive]);
@@ -75,10 +76,13 @@ try {
   housekeepingSettled=false;housekeeping.ordinaryProducer=await qualifyPackagedProducer({home,bin,recipient,description:described.value,contextId,domain,run});housekeepingSettled=true;
   checks.push('Exact installed ordinary producer begin/seal, enabled restart, preserved original major negative and admitted transient-log retirement');
  }
+ managedWorkSettled=false;managedWork=await qualifyPackagedManagedWork({installed,home,bin,recipient,description:described.value,contextId,domain,run,environment:env});managedWorkSettled=true;
+ checks.push('Exact installed managed setup, native producer receipt, indexed seal and current work/use readback; Darwin automatic generated retirement, or explicit unavailable native effect profile');
  const stop=JSON.parse(run(bin,['stop','--json'],recipient));assert.equal(stop.ok,true,JSON.stringify(stop));assert.equal(stop.value.retired,true);
  checks.push('Installed MCP discovery/domain call, authenticated typed client and service retirement');
  const consumer=join(recipient,'consumer.mts');
  writeFileSync(consumer,`import {createClient,request} from '${pkg.name}/client';\nimport type {RpcReply} from '${pkg.name}/client';\nimport type {Input,SurfaceInput,MomentClient,ManagedClient,Method,Output,Result} from '${pkg.name}/contracts';\nconst input:Input<'system.describe'>={protocolVersion:'0.1',includeCohorts:true};\nfunction previousRaw<M extends Method>(method:M,input:Input<M>):Promise<RpcReply<Output<M>>>{return request<M>('/test-owned/example',method,input); }\nfunction previousClient<M extends Method>(method:M,input:Input<M>):Promise<Result<Output<M>>>{return createClient('/test-owned/example').call<M>(method,input); }\nconst client=createClient('/test-owned/example');\nconst kernel:MomentClient=client;\nconst managed:ManagedClient=client;\nconst result=await kernel.call('system.describe',input);\nif(result.ok) result.value.systemId satisfies string;\nconst cohort:SurfaceInput<'captures.read'>={target:{systemId:'system',contextId:'context',incidentId:'incident'},cohort:{}};\nconst indexed=await managed.call('captures.read',cohort);\nif(indexed.ok) indexed.value.cohort?.snapshot.snapshotDigest satisfies string | undefined;\nconst housekeeping:Input<'housekeeping.status'>={maximumBytes:65536};\nconst status=await client.call('housekeeping.status',housekeeping);\nif(status.ok) status.value.state satisfies string;\n`);
+ writeFileSync(consumer,readFileSync(consumer,'utf8')+`\nconst managedStatus:Input<'managed.status'>={contextId:'owned',sections:['maintenance'],includeUseIndex:true};\nconst maintenance=await client.call('managed.status',managedStatus);\nif(maintenance.ok) {maintenance.value.maintenance?.[0]?.confirmedCompletedGenerations satisfies number|undefined;maintenance.value.useIndex?.complete satisfies boolean|undefined;}\nconst native=await client.call('host.produce',{contextId:'owned',id:'selected'});\nif(native.ok) native.value.console?.availability satisfies 'response-only'|'not-retained'|undefined;\n`);
  run('pnpm',['exec','tsc','--ignoreConfig','--noEmit','--strict','--module','NodeNext','--moduleResolution','NodeNext','--target','ES2022',consumer]);
  checks.push('Independent TypeScript client/contract exports');
  verifySource(root,sourceSnapshot);
@@ -87,6 +91,7 @@ try {
  report.sourceSnapshot=sourceSnapshot;
  if(housekeeping)report.housekeeping=housekeeping;
  if(cohort)report.cohort=cohort;
+ if(managedWork)report.managedWork=managedWork;
  writeFileSync(join(dist,'package-verification.json'),JSON.stringify(report,null,2)+'\n');
  console.log(JSON.stringify({name:report.name,version:report.version,archive:report.archive,sha256:report.sha256,integrity:report.integrity,bytes:report.bytes,sourceCount:report.sourceCount,checks}));
 } finally {
@@ -96,5 +101,5 @@ try {
   try {const stopped=JSON.parse(run(join(recipient,'node_modules/.bin/moment'),['stop','--json'],recipient));assert.equal(stopped.ok,true);assert.equal(stopped.value.retired,true);}
   catch(error) {throw new Error('Test-owned service retirement is unconfirmed; retained recovery at '+scratch,{cause:error});}
  }
- if(housekeepingSettled&&cohortSettled)rmSync(scratch,{recursive:true,force:true});else console.error('Unsettled owned package qualification retained at '+scratch);
+ if(housekeepingSettled&&cohortSettled&&managedWorkSettled)rmSync(scratch,{recursive:true,force:true});else console.error('Unsettled owned package qualification retained at '+scratch);
 }

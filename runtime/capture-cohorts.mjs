@@ -13,6 +13,8 @@ import {scopedCaptureDescription,captureContext} from './capture-maintenance.mjs
 import * as core from './semantic-core.mjs';
 import {readCatalogueOperation,readCatalogueMember,protectCohortSources} from './capture-cohort-catalogue.mjs';
 import {reviewCohortLegacy} from './capture-cohort-legacy.mjs';
+import {validateCohortLimits} from './capture-cohort-limits.mjs';
+import {admitManagedNamespace,managedNamespacePath,managedCaptureLocation,managedLogicalPath,managedCurrentPath,managedMemberKey} from './capture-managed-namespace.mjs';
 import {cohortStoreObservation,cohortMemoryReservation} from './capture-cohort-resources.mjs';
 
 const nativePath=fileURLToPath(new URL('./capture-cohort-native.py',import.meta.url));
@@ -29,7 +31,7 @@ export function cohortId(value){if(!uuid.test(value))fail('INVALID_ARGUMENT','Co
 const cohortDirectory=(root,target,{create=false}={})=>capturePath(captureDirectory(root,target,{create}),'cohorts',{create});
 export function cohortSelection(policy,custody){
  const compare=(a,b)=>a<b?-1:a>b?1:0;
- return digest({target:policy.target,namespace:policy.namespace,roots:policy.roots.map(row=>({id:row.id,path:row.path,kind:row.kind,guarantee:row.guarantee,cutover:row.cutover??'members',removeEmptyDirectories:row.removeEmptyDirectories??false,...(row.sourceRoot?{sourceRoot:row.sourceRoot}:{})})).toSorted((a,b)=>compare(a.id,b.id)),membership:policy.membership??null,exclusions:[...new Set([...policy.exclusions,...custody.exclusions])].sort(),keepers:policy.keepers.map(row=>({path:row.path,digest:row.digest})).toSorted((a,b)=>compare(a.path,b.path)),legacy:policy.legacy?.manifestDigest??null});
+ return digest({target:policy.target,namespace:policy.namespace,...(policy.namespaceBinding?{namespaceBinding:policy.namespaceBinding}:{}),roots:policy.roots.map(row=>({id:row.id,path:row.path,kind:row.kind,guarantee:row.guarantee,cutover:row.cutover??'members',removeEmptyDirectories:row.removeEmptyDirectories??false,...(row.sourceRoot?{sourceRoot:row.sourceRoot}:{})})).toSorted((a,b)=>compare(a.id,b.id)),membership:policy.membership??null,exclusions:[...new Set([...policy.exclusions,...custody.exclusions])].sort(),keepers:policy.keepers.map(row=>({path:row.path,digest:row.digest})).toSorted((a,b)=>compare(a.path,b.path)),legacy:policy.legacy?.manifestDigest??null});
 }
 
 /** Verified source bytes, one waited owned process, bounded control output. */
@@ -86,9 +88,9 @@ export function currentCohortFiles(policyFile,custodyFile,{inspection=false}={})
  const policyDigest=bytesDigest(raw),custodyDigest=bytesDigest(custodyRaw);
  if(custody.policyDigest!==policyDigest)fail('REVISION_CONFLICT','Cohort custody names different policy bytes','refresh');
  const limits=policy.limits;
- for(const [key,value]of Object.entries(limits))if(!Number.isSafeInteger(value)||value<0)fail('INVALID_ARGUMENT','Cohort limit '+key+' must be a nonnegative safe integer');
- if(limits.residentMembers<1||limits.residentMembers>4096||limits.residentBytes<16384||limits.residentBytes>16777216||limits.chunkFiles<1||limits.chunkFiles>4096||limits.chunkBytes<1||limits.chunkBytes>1073741824||limits.maximumMillis<1||limits.maximumMillis>1800000||limits.maximumActiveMillis<limits.maximumMillis||limits.maximumActiveMillis>86400000||limits.maximumRssBytes<67108864||limits.maximumRssBytes>1073741824||limits.maximumStoreBytes<limits.maximumMetadataBytes||limits.maximumStoreBytes>8589934592||limits.recoveryReserveMillis>=limits.maximumMillis||limits.targetChunkMillis<1||limits.maximumMetadataBytes<65536||limits.maximumMetadataBytes>1073741824||limits.readBytesPerSecond<1||limits.writeBytesPerSecond<1||limits.cpuMillisPerSecond<1||limits.cpuMillisPerSecond>1000)fail('INVALID_ARGUMENT','Cohort service profile is outside qualified resident, chunk, time or rate bounds');
+ validateCohortLimits(limits);
  if(!policy.roots.length||policy.roots.length>128||policy.exclusions.length>128||policy.keepers.length>256)fail('LIMIT_EXCEEDED','Cohort declaration exceeds the bounded root/exclusion/keeper header');
+ if(policy.namespaceBinding&&policy.roots.some(row=>row.kind!=='generated'))fail('CAPABILITY_UNAVAILABLE','Managed project outputs currently admit regular generated artifacts; task-world namespaces need their independently qualified adapter');
  if(new Set(policy.roots.map(row=>row.id)).size!==policy.roots.length)fail('INVALID_ARGUMENT','Cohort root IDs must be distinct');
  if(policy.membership&&(!Number.isSafeInteger(policy.membership.rows)||policy.membership.rows<0||policy.membership.path[0]!=='/'||policy.roots.some(row=>row.cutover==='scope')))fail('INVALID_ARGUMENT','Literal membership needs an absolute private input, exact row count and member-only cutover');
  for(const root of policy.roots)if(!inspection&&(root.role!=='released'||!root.lossAcknowledged)||!root.limitations.some(text=>text.trim())||root.guarantee==='exact'&&!root.sourceRoot)fail('FORBIDDEN','Each effect root needs an explicit released role and loss limits; inspection alone cannot supply them');
@@ -96,6 +98,7 @@ export function currentCohortFiles(policyFile,custodyFile,{inspection=false}={})
 }
 
 export async function cohortAdmission(target,files,domain,{cache=new Map(),attempt=0,inspection=false}={}){
+ const managedNamespace=await admitManagedNamespace(files.policy,target,domain,inspection?'read':'retire');
  const description=await scopedCaptureDescription(domain,target),context=await captureContext(domain,target,true),incident=await domain('incident.get',{contextId:target.contextId,incidentId:target.incidentId});
  const available=new Map(),contexts=new Map([[target.contextId,context.revision]]);let evidenceBytes=0;
  const optional=[files.policy.findings,...files.policy.roots.flatMap(row=>[row.creator,row.terminal,row.release]),...files.policy.keepers.map(row=>row.evidence)];
@@ -119,7 +122,7 @@ export async function cohortAdmission(target,files,domain,{cache=new Map(),attem
   const after=await captureContext(domain,{...target,contextId},true);
   if(after.revision!==revision){if(attempt===0)return cohortAdmission(target,files,domain,{cache,attempt:1,inspection});fail('REVISION_CONFLICT','Cohort support kept changing during its bounded current-admission observation; preserve the original operation');}
  }
- return {authorityRevision:context.authorityRevision,principalId:description.principalId,incidentRevision:incident.revision,incidentDigest:digest(incident.value),contextRevision:context.revision,evidence:[...available.values()]};
+ return {authorityRevision:context.authorityRevision,principalId:description.principalId,incidentRevision:incident.revision,incidentDigest:digest(incident.value),contextRevision:context.revision,evidence:[...available.values()],...(managedNamespace?{managedNamespace}:{})};
 }
 
 export function sameCohortAdmission(before,after){
@@ -137,7 +140,7 @@ export async function cohortDescription(target,domain){
 }
 
 function cohortPaths(root,policy,custody){
- const pseudo={formatVersion:3,namespace:{path:policy.namespace}},base=captureRoots(root,policy.target,pseudo)[0];
+ const pseudo={formatVersion:3,namespace:{path:policy.namespace}},base=managedNamespacePath(policy.namespace)?managedCaptureLocation(policy):captureRoots(root,policy.target,pseudo)[0];
  const confined=name=>{
   if(typeof name!=='string'||!name.startsWith(policy.namespace+'/'))fail('INVALID_ARGUMENT','Cohort member scope must be below its one exact namespace');
   const relative=name.slice(policy.namespace.length+1);return capturePath(base,relative);
@@ -196,20 +199,21 @@ export async function planCaptureCohort(root,input,domain){
  await cohortDescription(input.target,domain);
  const files=currentCohortFiles(input.policyFile,input.custodyFile);
  if(!same(files.policy.target,input.target)||!files.policy.effects.includes(input.operation))fail('FORBIDDEN','Current policy does not admit this selected cohort operation');
- const {snapshot}=readCohortSelection(root,input,files),admission=await cohortAdmission(input.target,files,domain),retained=await retainedCapture(root,input.target,domain);
- if(retained?.manifest.formatVersion===4&&readCatalogueOperation(root,input.target,retained.manifest,{operationId:input.id}))fail('IDEMPOTENCY_CONFLICT','This operation ID already has a disposition; inspect or reconcile its original plan instead of selecting new work');
+ const admission=await cohortAdmission(input.target,files,domain),{snapshot}=readCohortSelection(root,input,files),retained=await retainedCapture(root,input.target,domain);
+ if(retained?.manifest.formatVersion===5&&retained.manifest.namespaceMode!=='per-cohort')await admitManagedNamespace(retained.manifest,input.target,domain);
+ if(retained?.manifest.formatVersion>=4&&readCatalogueOperation(root,input.target,retained.manifest,{operationId:input.id}))fail('IDEMPOTENCY_CONFLICT','This operation ID already has a disposition; inspect or reconcile its original plan instead of selecting new work');
  if(files.policy.admittedSnapshotDigest!==snapshot.snapshotDigest)fail('FORBIDDEN','Current operator policy has not admitted this exact observed membership snapshot; retain the index and bind the actual selection after review');
  const chosen=cohortRequestSelection(snapshot,input);
  if(input.operation==='retire')protectCohortSources(root,input.target,retained?.manifest,snapshot);
  if(input.operation==='materialize'){
   if(!input.sourceOperation)fail('INVALID_ARGUMENT','Materialization requires its completed original retirement operation');
-  const source=retained?.manifest.formatVersion===4?readCatalogueOperation(root,input.target,retained.manifest,{operationId:cohortId(input.sourceOperation)}):undefined;
+  const source=retained?.manifest.formatVersion>=4?readCatalogueOperation(root,input.target,retained.manifest,{operationId:cohortId(input.sourceOperation)}):undefined;
   const observed=source&&readCohortProgress(root,input.target,source.operationId);
   if(!source||source.operation!=='retire'||source.state!=='complete'||source.snapshotDigest!==snapshot.snapshotDigest||!observed||observed.operation!=='retire'||observed.state!=='effects-complete'||observed.planDigest!==source.planDigest)fail('FORBIDDEN','Materialization has no completed same-snapshot original retirement and native disposition');
  }
  const legacyReview=input.operation==='retire'?await reviewCohortLegacy(root,files,snapshot,domain):undefined;
  const plan={formatVersion:6,id:input.id,operation:input.operation,target:input.target,catalog:catalog.identity,request:input,snapshot,policyDigest:files.policyDigest,custodyDigest:files.custodyDigest,admission,files:snapshot.files,held:snapshot.held,logicalBytes:snapshot.logicalBytes,...(retained?{dispositionBefore:{generation:retained.head.generation,digest:retained.head.digest,record:retained.head.record}}:{}),protections:files.policy.keepers.map(row=>row.path),limitations:[...snapshot.limitations,'Read-only plan; current native admission, keeper checks, scoped reservations and publication are required before physical work.']};
- Object.assign(plan,chosen,{limits:files.policy.limits,publicationBasis:{namespace:files.policy.namespace,authority:files.policy.authority,findings:files.policy.findings,continuation:files.policy.continuation}});
+ Object.assign(plan,chosen,{limits:files.policy.limits,publicationBasis:{namespace:files.policy.namespace,authority:files.policy.authority,findings:files.policy.findings,continuation:files.policy.continuation,...(admission.managedNamespace?{managedNamespace:admission.managedNamespace}:{})}});
  if(legacyReview)plan.legacyReview=legacyReview;
  validateSurface('CaptureCohortPlan',plan);return plan;
 }
@@ -264,12 +268,13 @@ export function readCohortProgress(root,target,operationId){
  }finally{db.close();}
 }
 
-export function readCaptureCohort(root,target,selection,retained,{maximumBytes=65536,historical=false}={}){
- if(retained?.manifest.formatVersion!==4)fail('CAPABILITY_UNAVAILABLE','This disposition has no indexed cohort membership');
+export function readCaptureCohort(root,target,selection,retained,{maximumBytes=65536,historical=false,managedScope}={}){
+ if(![4,5].includes(retained?.manifest.formatVersion))fail('CAPABILITY_UNAVAILABLE','This disposition has no indexed cohort membership');
  const selected=readCatalogueOperation(root,target,retained.manifest,selection);
  if(!selected)fail('NOT_FOUND','Selected cohort is absent from this indexed current or historical catalogue');
+ if(!historical&&retained.manifest.formatVersion===5&&(!managedScope||!same(managedScope.namespace,selected.managedNamespace)))fail('FORBIDDEN','Current indexed reads require the independently qualified selected native namespace');
  const snapshot=selected.snapshot,directory=cohortDirectory(root,target);
- const base=captureRoots(root,target,retained.manifest)[0],controls=captureDirectory(root,target);
+ const base=retained.manifest.formatVersion===5?selected.managedNamespace.origin.path:captureRoots(root,target,retained.manifest)[0],controls=captureDirectory(root,target);
  if(snapshot.roots.some(row=>!within(row.path,base)||row.path===base||within(row.path,controls)||row.sourceRoot&&(!within(row.sourceRoot,base)||row.sourceRoot===base||within(row.sourceRoot,controls))))fail('IDENTITY_CONFLICT','Indexed cohort roots or counterparts are outside their actual same-target namespace');
  if(snapshot.index.path!==join(directory,cohortId(snapshot.id)+'.sqlite'))fail('IDENTITY_CONFLICT','Cohort membership index is outside its same-target private store');
  let progress;const omissions=[];
@@ -279,13 +284,16 @@ export function readCaptureCohort(root,target,selection,retained,{maximumBytes=6
  const headerBytes=Buffer.byteLength(canonical(packet));if(headerBytes+1024>maximumBytes)fail('LIMIT_EXCEEDED','Cohort header exceeds the remaining read budget; request a larger total maximumBytes or a smaller surrounding selection');
  const page=readCohortMembers(snapshot,{cursor:selection.cursor??0,limit:selection.limit??64,maximumBytes:Math.min(16777216,maximumBytes-headerBytes)}),observations=new Map([[selected.operationId,progress??null]]);
  for(const member of page.members){
-  let availability='historical-declaration';
+  let availability='historical-declaration',disposition;
   if(!historical){
-   let exists=false;try{const at=lstatSync(member.path);if(!at.isFile()||at.isSymbolicLink())fail('IDENTITY_CONFLICT','Cohort member path has a newer unsupported representation');exists=true;}catch(error){if(error.code!=='ENOENT')throw error;}
-   const current=cohortAvailability(root,target,retained.manifest,member.path,observations);
+   const currentPath=retained.manifest.formatVersion===5?managedCurrentPath(managedScope,managedMemberKey(selected,member.path)):member.path;
+   let exists=false;try{const at=lstatSync(currentPath);if(!at.isFile()||at.isSymbolicLink())fail('IDENTITY_CONFLICT','Cohort member path has a newer unsupported representation');exists=true;}catch(error){if(error.code!=='ENOENT')throw error;}
+   const current=cohortAvailability(root,target,retained.manifest,currentPath,observations,managedScope);
+   if(retained.manifest.formatVersion===5)disposition=current;
    availability=current?.availability??(exists?'present-unverified':'unknown');
   }
-  packet.members.push({member,availability,...(selected.receipt?{evidence:selected.receipt}:{})});
+  const evidence=disposition?.evidence??selected.receipt;
+  packet.members.push({member,...(!historical&&retained.manifest.formatVersion===5?{currentPath:managedCurrentPath(managedScope,managedMemberKey(selected,member.path)),...(disposition?{currentDisposition:disposition}:{})}:{}),availability,...(evidence?{evidence}:{})});
   if(Buffer.byteLength(canonical(packet))>maximumBytes){packet.members.pop();break;}
  }
  const cursor=selection.cursor??0,next=packet.members.length?packet.members.at(-1).member.position+1:cursor;
@@ -316,8 +324,9 @@ function cohortService(root,target,summary){
 /** Current availability is an indexed overlay, never a rewrite of an old
  * manifest/page or an inference that a missing path was actually unlinked.
  */
-export function cohortAvailability(root,target,manifest,path,observations=new Map()){
- const mapped=readCatalogueMember(root,target,manifest,path);if(!mapped)return;
+export function cohortAvailability(root,target,manifest,path,observations=new Map(),managedScope){
+ const scope=managedScope??manifest,key=manifest.formatVersion===5?managedLogicalPath(scope.namespace.path,managedCaptureLocation(scope),path):path;
+ const mapped=readCatalogueMember(root,target,manifest,key);if(!mapped)return;
  const {summary,position}=mapped,directory=cohortDirectory(root,target);
  if(!observations.has(summary.operationId)){try{observations.set(summary.operationId,readCohortProgress(root,target,summary.operationId));}catch(error){if(error.code!=='CAPABILITY_UNAVAILABLE'||error.details?.reason!=='COHORT_NATIVE_STATE_UNAVAILABLE')throw error;observations.set(summary.operationId,null);}}
  const state=observations.get(summary.operationId);let completed=false;
@@ -328,7 +337,7 @@ export function cohortAvailability(root,target,manifest,path,observations=new Ma
  }
  let present=false;try{const at=lstatSync(path);if(!at.isFile()||at.isSymbolicLink())fail('IDENTITY_CONFLICT','Indexed member has a newer unsupported representation');present=true;}catch(error){if(error.code!=='ENOENT')throw error;}
  const member=withCohortIndex(summary.snapshot,db=>parseJson(db.prepare('SELECT body FROM members WHERE position=?').get(position).body));
- if(member.path!==path)fail('IDENTITY_CONFLICT','Indexed current availability points to another immutable member path');
+ if(managedMemberKey(summary,member.path)!==key)fail('IDENTITY_CONFLICT','Indexed current availability points to another immutable member path');
  return {operationId:summary.operationId,snapshotDigest:summary.snapshotDigest,state:summary.state,availability:completed&&summary.operation==='retire'?(present?'unexpectedly-present':member.guarantee==='exact'?'materialization-required':'intentionally-retired'):present?'present-unverified':'unknown',...(summary.receipt?{evidence:summary.receipt}:{})};
 }
 

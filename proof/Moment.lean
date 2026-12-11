@@ -1,3 +1,5 @@
+import proof.ManagedWork
+
 namespace Moment
 
 def cohortWindow (snapshot current budget : Bool) (cursor total : Nat) : String :=
@@ -901,7 +903,7 @@ def ctlPlan (identity incident : String) (changes : List (Option String)) (items
 def ctlVisible (present incident operator : Bool) (origin principal grant : String) (chain : List String) (readable : Bool) : Bool :=
   present && incident && (operator || readable || (origin == principal && chain.contains grant))
 def ctlNamespace (names : List String) : Bool :=
-  names.any (["policies","grants","rules","capabilities","schedules","views","guidanceSources","guidanceCaptures"].contains ·)
+  names.any (["policies","grants","rules","capabilities","schedules","views","guidanceSources","guidanceCaptures","managedRoots","managedPolicies","checkouts","managedSessions","participations","streams","streamRuns","workHeads","workHistories","managedEvents","incidentReopenings","artifactRoots","artifactRootHeads"].contains ·)
 def ctlRevoke (operator : Bool) (target bound issuer principal : String) (chain : List String) : Bool :=
   operator || target == bound || (issuer == principal && chain.contains bound)
 def ctlActions (requested installed capabilities : List String) : Bool :=
@@ -2737,6 +2739,10 @@ def foundationalCases : IO Unit := do
   for size in List.range 3 do
     for code in List.range (6^size) do
       IO.println s!"case|controlNamespace|{size}|{code}|{Moment.ctlNamespace (fromCode ctlNames size code)}"
+  for (name,index) in (["policies","grants","rules","capabilities","schedules","views","guidanceSources","guidanceCaptures","managedRoots","managedPolicies","checkouts","managedSessions","participations","streams","streamRuns","workHeads","workHistories","managedEvents","incidentReopenings","artifactRoots","artifactRootHeads","schemas","unknown"] : List String).zipIdx do
+    for placement in List.range 3 do
+      let selected := if placement == 0 then [name] else if placement == 1 then ["unknown",name] else [name,"unknown"]
+      IO.println s!"case|managedNamespace|{index}|{placement}|{Moment.ctlNamespace selected}"
   for operator in [false,true] do
     for bound in [false,true] do
       for issuer in [false,true] do
@@ -3424,6 +3430,7 @@ def housekeepingCases : IO Unit := do
             IO.println s!"case|hkPressure|{active}|{available}|{low}|{target}|{Moment.hkPressure active available low target}"
 
 def main : IO Unit := do
+  Moment.Managed.modelCases
   housekeepingCases
   foundationalCases
   memoryAdapterCases

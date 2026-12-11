@@ -59,7 +59,7 @@ export class MemoryWorker {
       this.state={state:'ready',reason:'Checker result was observed and validated',model:identity.model};continueQueue=true;
     } catch(error) {
       if(this.closed) return;
-      const diagnostic=typeof error.codexDiagnostic==='string'?error.codexDiagnostic:undefined;
+      const diagnostic=typeof error.memoryDiagnostic==='string'?error.memoryDiagnostic:typeof error.codexDiagnostic==='string'?error.codexDiagnostic:undefined;
       const fault=core.memoryWorkerFault(dispatch?.kind==='dispatch',core.memoryDispatch(this.memory.active(),dispatch?.id??''),!!error.notStarted);
       if(fault!=='MemoryWorkerUnavailable') {
         if(fault==='MemoryWorkerUnknown'||fault==='MemoryWorkerNotStarted') {

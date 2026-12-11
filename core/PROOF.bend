@@ -1220,3 +1220,95 @@ def Laws.housekeeping_pressure_clears_at_target(active):
 
 def Laws.housekeeping_pressure_middle_preserves_state(active):
   {==}
+
+# Managed work executable proofs.
+
+def Laws.composition_refusal_preserves(old, candidate):
+  {==}
+
+def Laws.composition_missing_basis_refuses(key, revision):
+  {==}
+
+def Laws.composition_conflicting_observations_refuse():
+  {==}
+
+def Laws.managed_explicit_off_wins(kind, authenticated, policy, capability, budget):
+  {==}
+
+def Laws.managed_internal_is_excluded(authenticated, policy, capability, budget):
+  {==}
+
+def Laws.managed_ordinary_session_is_useful():
+  {==}
+
+def Laws.managed_origin_is_not_identity():
+  {==}
+
+def Laws.managed_writer_conflict_is_scoped():
+  {==}
+
+def Laws.managed_stale_head_preserves_basis(evidence, history):
+  {==}
+
+def Laws.managed_head_needs_history():
+  {==}
+
+def Laws.managed_profile_source_is_not_transient(profile, state, secondary, count, required):
+  {==}
+
+def Laws.managed_profile_client_is_not_build_terminal():
+  {==}
+
+def Laws.managed_profile_accepted_is_not_verified():
+  {==}
+
+def Laws.managed_profile_known_command_is_useful():
+  {==}
+
+def Laws.managed_compaction_does_not_seal(terminal, condition, budget):
+  {==}
+
+def Laws.managed_real_review_is_useful():
+  {==}
+
+def Laws.managed_mention_is_historical():
+  {==}
+
+def Laws.managed_support_remains_required():
+  {==}
+
+def Laws.managed_unknown_edge_is_not_free():
+  {==}
+
+def Laws.managed_incomplete_roots_cannot_collect(saved, undo, plan, active, recovery):
+  {==}
+
+def Laws.managed_plan_is_a_root():
+  {==}
+
+def Laws.managed_settled_collection_is_useful():
+  {==}
+
+def Laws.managed_missing_receipt_is_unknown():
+  {==}
+
+def Laws.managed_known_success_is_useful():
+  {==}
+
+def Laws.managed_explicit_reopen_is_useful():
+  {==}
+
+def Laws.managed_criteria_change_needs_admission(history):
+  {==}
+
+def Laws.managed_unknown_handoff_keeps_custody():
+  {==}
+
+def Laws.managed_released_handoff_is_useful():
+  {==}
+
+def Laws.managed_preservation_is_not_waived(readers, capacity):
+  {==}
+
+def Laws.managed_native_candidate_is_useful():
+  {==}

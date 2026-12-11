@@ -1,10 +1,10 @@
-import {mkdirSync,mkdtempSync,realpathSync,openSync,closeSync,fstatSync,readSync,existsSync,rmSync,accessSync,lstatSync,readdirSync,constants} from 'node:fs';
+import {mkdirSync,mkdtempSync,realpathSync,openSync,closeSync,fstatSync,readSync,existsSync,rmSync,accessSync,lstatSync,readdirSync,opendirSync,constants} from 'node:fs';
 import {join,delimiter,isAbsolute,dirname,basename} from 'node:path';
 import Ajv from 'ajv/dist/2020.js';
 import {openCodexTransport} from './codex-transport.mjs';
 import {writeCheckpoint} from './home.mjs';
-import {replacePrivate,readPrivateJson as privateNativeJson} from './private-files.mjs';
-import {canonical,digest,bytesDigest,fail} from './json.mjs';
+import {replacePrivate,readPrivateBytes,readPrivateJson as privateNativeJson} from './private-files.mjs';
+import {canonical,digest,bytesDigest,fail,DomainError} from './json.mjs';
 import {renderMemoryPrompt,memorySelection} from './session-memory.mjs';
 import {parseJson} from './wire.mjs';
 
@@ -33,7 +33,7 @@ export function readMemoryAccessSession(filename) {
 function ownedEnvironment(directory) {
   const env={PATH:process.env.PATH??'',HOME:join(directory,'home'),CODEX_HOME:join(directory,'state'),TMPDIR:join(directory,'tmp')};
   for(const [key,name] of [['XDG_CONFIG_HOME','config'],['XDG_DATA_HOME','data'],['XDG_CACHE_HOME','cache'],['XDG_RUNTIME_DIR','run']]) env[key]=join(directory,name);
-  for(const path of Object.values(env).slice(1)) mkdirSync(path,{recursive:true,mode:0o700});return env;
+  for(const path of Object.values(env).slice(1)) mkdirSync(path,{recursive:true,mode:0o700});env.MOMENT_SESSION_KIND='internal';return env;
 }
 function executable(path) {
   const selected=path??(process.env.PATH??'').split(delimiter).map(path=>join(path,'codex')).find(path=>{try{accessSync(path,constants.X_OK);return true;}catch{return false;}});
@@ -43,6 +43,63 @@ function usageOf(value,latencyMillis) {
   const result={latencyMillis};
   for(const [key,source] of [['modelTokens','totalTokens'],['inputTokens','inputTokens'],['outputTokens','outputTokens'],['cachedInputTokens','cachedInputTokens']]) if(Number.isSafeInteger(value?.[source]) && value[source]>=0) result[key]=value[source];
   return result;
+}
+
+/** A stopped owned worker's exact journal can prove cancellation, never a successful result. */
+function interruptedRollout(job,directory) {
+  try {
+    if(!['completion-unknown','turn-start-sent','turn-started'].includes(job.state) || job.rawOutput!==undefined || job.output!==undefined ||
+       !Number.isSafeInteger(job.pid) || job.pid<1 || typeof job.instance!=='string' ||
+       dirname(job.instance)!==directory || !/^instance-[a-zA-Z0-9]+$/.test(basename(job.instance)) ||
+       !/^[a-zA-Z0-9-]{1,128}$/.test(job.threadId??'') || typeof job.turnId!=='string')return;
+    const stopped=()=>{try{process.kill(job.pid,0);return false;}catch(error){return error.code==='ESRCH';}};
+    if(!stopped() || realpathSync(job.instance)!==job.instance)return;
+    const ownedDirectory=path=>{
+      const st=lstatSync(path);
+      return st.isDirectory() && !st.isSymbolicLink() && st.uid===process.getuid() && !(st.mode&0o022) && realpathSync(path)===path;
+    };
+    if(!ownedDirectory(job.instance) || !ownedDirectory(join(job.instance,'state')))return;
+    const marker=privateNativeJson(join(job.instance,'state/profile.json'),8192);
+    if(marker.kind!=='moment-owned-memory-worker' || marker.dispatchId!==job.dispatchId || marker.inputDigest!==job.inputDigest)return;
+    const candidates=[];let entries=0,directories=0;
+    const visit=(path,depth)=>{
+      if(++directories>32 || !ownedDirectory(path))throw Error('Unqualified rollout directory');
+      const directory=opendirSync(path,{bufferSize:1});
+      try {
+        let entry;
+        while((entry=directory.readSync())) {
+          if(++entries>256)throw Error('Rollout directory bound');
+          const name=entry.name;
+          if(depth<3 && (depth===0?/^\d{4}$/:/^\d{2}$/).test(name))visit(join(path,name),depth+1);
+          else if(depth===3 && name.endsWith('-'+job.threadId+'.jsonl'))candidates.push(join(path,name));
+        }
+      }finally{directory.closeSync();}
+    };
+    visit(join(job.instance,'state/sessions'),0);
+    if(candidates.length!==1)return;
+    const path=candidates[0];if(realpathSync(path)!==path)return;
+    const before=lstatSync(path,{bigint:true});
+    if(!before.isFile() || before.nlink!==1n)return;
+    const bytes=readPrivateBytes(path,1048576),after=lstatSync(path,{bigint:true});
+    if(['dev','ino','size','mtimeNs','ctimeNs','mode','nlink'].some(k=>before[k]!==after[k]) || realpathSync(path)!==path || !stopped() || bytes.at(-1)!==10)return;
+    const lines=new TextDecoder('utf8',{fatal:true}).decode(bytes).split('\n');lines.pop();if(lines.length>8192)return;
+    const frames=lines.map(line=>parseJson(line)),header=frames[0];
+    if(header?.type!=='session_meta' || header.payload?.id!==job.threadId || header.payload.session_id && header.payload.session_id!==job.threadId ||
+       'codex-cli '+header.payload?.cli_version!==job.nativeVersion)return;
+    const starts=[],ends=[];
+    for(let i=1;i<frames.length;i++) {
+      const frame=frames[i],event=frame.payload;
+      if(frame.type!=='event_msg' || event?.turn_id!==job.turnId)continue;
+      if(event.type==='task_started')starts.push(i);
+      if(['turn_aborted','task_complete','task_completed'].includes(event.type))ends.push(i);
+    }
+    if(starts.length!==1 || ends.length!==1 || ends[0]<=starts[0])return;
+    const terminal=frames[ends[0]];
+    if(terminal.payload.type!=='turn_aborted' || terminal.payload.reason!=='interrupted' ||
+       terminal.payload.root_turn_id && terminal.payload.root_turn_id!==job.turnId)return;
+    return {path,digest:bytesDigest(bytes),bytes:bytes.length,threadId:job.threadId,turnId:job.turnId,
+      terminal:{type:'turn_aborted',reason:'interrupted',...(typeof terminal.timestamp==='string'?{timestamp:terminal.timestamp}:{})}};
+  }catch{return;}
 }
 
 /** One isolated native process for a pending input. No idle polling or primary state writes. */
@@ -141,7 +198,10 @@ export class CodexMemoryProvider {
         }
         job.state='completion-unknown';save();
         await this.native.call('turn/interrupt',{threadId:job.threadId,turnId:job.turnId},3000).catch(()=>{});
-        await this.dispose(false);throw transportFailure?.codexDiagnostic?transportFailure:codexApiError('turn/completed','an attributable terminal result; reconcile the retained dispatch',this.nativeVersion);
+        await this.dispose(false);
+        if(transportFailure?.codexDiagnostic)throw transportFailure;
+        const message='Automatic '+this.assessment.kind+' assessment '+dispatch.id+' has no confirmed terminal receipt; queued '+this.assessment.kind+' updates are paused. Reconcile the retained dispatch; normal conversation can continue.';
+        throw Object.assign(new DomainError('OUTCOME_UNKNOWN',message,'reconcile'),{memoryDiagnostic:message});
       }
       let output;
       try {output=this.assessment.decode(outputText,dispatch);}
@@ -150,6 +210,7 @@ export class CodexMemoryProvider {
       return {output,usage:job.usage,rawOutput:outputText};
     } catch(error) {
       if(error.codexDiagnostic){job.compatibilityFailure=error.codexDiagnostic;save();}
+      if(error.memoryDiagnostic){job.memoryFailure=error.memoryDiagnostic;save();}
       const beforeTurn=!['turn-start-sent','turn-started','completion-unknown','result-observed','failure-observed'].includes(job.state);
       if(beforeTurn || ['turn-start-sent'].includes(job.state) && [-32601,-32602].includes(error.rpcCode)) {job.state='not-started';save();error.notStarted=true;}
       await this.dispose(false);throw error;
@@ -174,6 +235,11 @@ export class CodexMemoryProvider {
     if(job.terminalTurn?.status==='completed'){
       if(job.output!==undefined && digest(job.output)===job.outputDigest)return {kind:'observed',output:job.output,usage:job.usage,...(job.rawOutput===undefined?{}:{rawOutput:job.rawOutput})};
       return {kind:'failed',code:'OUTPUT_INVALID',message:'Completed native checker did not retain valid structured output',usage:job.usage,...(job.rawOutput===undefined?{}:{rawOutput:job.rawOutput}),evidence:'Native terminal completion is observed; its last output is invalid or absent.'};
+    }
+    const terminal=this.assessment.kind==='memory'?interruptedRollout(job,this.directory):undefined;
+    if(terminal) {
+      job.terminalTurn={id:job.turnId,status:'interrupted'};job.terminalRecovery=terminal;this.save(job);
+      return {kind:'cancelled',evidence:'Stopped owned Codex journal '+terminal.digest+' confirms interrupted turn '+job.turnId+' in thread '+job.threadId+' for this exact dispatch; no inference was replayed.'};
     }
   }
   async cancelled(dispatch) {

@@ -29,10 +29,11 @@ function successor(root,original,plan,summary,{id=randomUUID(),catalogue,limits=
   run:{id:plan.snapshot.id,category:'foreground-cohort-retirement',state:'active',current:false,order:1,pins:[],dependencies:[]},
   provenance:{dirtyInputDigests:[],tools:[],commands:[],environment:[],outcomes:[],limitations:['Native cohort preservation and interruption limits are in the selected operation.']},
   claims:[],payloads:[],continuation:source.policy.continuation,evidence:source.policy.findings,
-  namespace:{path:source.policy.namespace,evidence:source.policy.authority},cohorts:[]
+  namespace:{path:source.policy.namespace,evidence:source.policy.authority,...(source.policy.managedNamespace?{binding:source.policy.managedNamespace.binding,origin:source.policy.managedNamespace.origin}:{})},cohorts:[]
  };
- if(prior?.formatVersion<3&&source.policy.namespace!=='captures'||prior?.formatVersion>=3&&prior.namespace.path!==source.policy.namespace)fail('IDENTITY_CONFLICT','Indexed cohort cannot relabel another capture namespace');
- manifest.formatVersion=4;manifest.id=id;manifest.generation=counterNext(prior?.generation??0);
+ if(prior?.formatVersion<3&&source.policy.namespace!=='captures'||prior?.formatVersion>=3&&prior.namespace.path!==source.policy.namespace&&!(prior.formatVersion===5&&source.policy.managedNamespace))fail('IDENTITY_CONFLICT','Indexed cohort cannot relabel another capture namespace');
+ manifest.formatVersion=source.policy.managedNamespace?5:4;manifest.id=id;manifest.generation=counterNext(prior?.generation??0);
+ if(source.policy.managedNamespace)manifest.namespaceMode='per-cohort';
  if(prior){manifest.previousDigest=original.head.digest;manifest.history={record:original.head.record,digest:original.head.digest,generation:prior.generation,limitations:['Prior paths and operation state are historical declarations, not current raw presence or restoration.']};}
  manifest.namespace??={path:source.policy.namespace,evidence:source.policy.authority};
  const previous=manifest.cohorts??[];
@@ -49,6 +50,26 @@ function successor(root,original,plan,summary,{id=randomUUID(),catalogue,limits=
  return manifest;
 }
 
+async function completedResult(root,plan,domain,state,identity){
+ validateSurface('CaptureCohortProgress',state.result);
+ const facts=readCohortProgress(root,plan.target,plan.id),published=state.steps.complete?.request;
+ if(!facts||facts.state!=='effects-complete'||facts.planDigest!==identity||facts.snapshotDigest!==plan.snapshot.snapshotDigest||facts.confirmed!==plan.files||facts.remaining||facts.uncertain||state.result.planDigest!==identity||!published||!same(state.result.publication,selectedHead(state.steps.complete.result)))fail('IDENTITY_CONFLICT','Completed cohort receipt has no matching native and publication evidence');
+ const retained=await historicalCapture(plan.target,state.result.publication,domain);
+ if(!same(retained.manifest,published.manifest))fail('IDENTITY_CONFLICT','Completed cohort publication differs from its asserted historical body');
+ return state.result;
+}
+
+/** Read only the original complete receipt, native state and asserted historical
+ * publication. This cannot acquire custody, dispatch, reconcile or publish. */
+export async function readCompletedCaptureCohort(root,plan,domain){
+ validateSurface('CaptureCohortPlan',plan);cohortId(plan.id);await cohortDescription(plan.target,domain);
+ const directory=capturePath(captureDirectory(root,plan.target),'cohorts');let state;
+ try{state=readPrivateJson(join(directory,plan.id+'.controller.json'),524288);}catch(error){if(error.code==='ENOENT')return;throw error;}
+ if(state.formatVersion!==1||!same(state.plan,plan))fail('IDENTITY_CONFLICT','Retained cohort controller names another original physical selection');
+ if(state.result?.state!=='complete'||!(state.coordination?.release?.result||state.coordination?.settlement?.state==='observed-absent'))return;
+ return completedResult(root,plan,domain,state,digest(plan));
+}
+
 /** One foreground owner. This controller never starts a background worker. */
 export async function applyCaptureCohort(root,plan,domain,{reconcile=false,policyFile=plan.request.policyFile,custodyFile=plan.request.custodyFile,backend=nativeCohort,signal}={}){
  validateSurface('CaptureCohortPlan',plan);plan=structuredClone(plan);
@@ -62,12 +83,7 @@ export async function applyCaptureCohort(root,plan,domain,{reconcile=false,polic
   let state=existsSync(statePath)?readPrivateJson(statePath,524288):{formatVersion:1,plan,steps:{}};
   if(state.formatVersion!==1||!same(state.plan,plan))fail('IDENTITY_CONFLICT','Retained cohort controller names another original physical selection');
   if(state.result?.state==='complete'&&(state.coordination?.release?.result||state.coordination?.settlement?.state==='observed-absent')){
-   validateSurface('CaptureCohortProgress',state.result);
-   const facts=readCohortProgress(root,plan.target,plan.id),published=state.steps.complete?.request;
-   if(!facts||facts.state!=='effects-complete'||facts.planDigest!==identity||facts.confirmed!==plan.files||state.result.planDigest!==identity||!published||!same(state.result.publication,selectedHead(state.steps.complete.result)))fail('IDENTITY_CONFLICT','Completed cohort receipt has no matching native and publication evidence');
-   const retained=await historicalCapture(plan.target,state.result.publication,domain);
-   if(!same(retained.manifest,published.manifest))fail('IDENTITY_CONFLICT','Completed cohort publication differs from its asserted historical body');
-   return state.result;
+   return completedResult(root,plan,domain,state,identity);
   }
   if(existsSync(statePath)&&!reconcile)fail('REVISION_CONFLICT','Cohort controller state already exists; inspect or reconcile its original plan');
   if(reconcile&&state.nativePhase==='starting'&&state.nativePid&&!state.nativeTermination?.observed&&alive(state.nativePid))fail('CAPABILITY_UNAVAILABLE','The recorded native PID is still present and has no observed terminal result; do not overlap it, signal an unidentified process, or infer retirement from elapsed time');
@@ -81,7 +97,7 @@ export async function applyCaptureCohort(root,plan,domain,{reconcile=false,polic
    state.native=performed;state.nativePhase='terminal-reconciled';
   }else{
   files=currentCohortFiles(policyFile,custodyFile);
-  if(!reconcile&&!same(plan.publicationBasis,{namespace:files.policy.namespace,authority:files.policy.authority,findings:files.policy.findings,continuation:files.policy.continuation}))fail('IDENTITY_CONFLICT','Original publication basis differs from the admitted policy');
+  if(!reconcile&&!same(plan.publicationBasis,{namespace:files.policy.namespace,authority:files.policy.authority,findings:files.policy.findings,continuation:files.policy.continuation,...(plan.publicationBasis.managedNamespace?{managedNamespace:plan.publicationBasis.managedNamespace}:{})}))fail('IDENTITY_CONFLICT','Original publication basis differs from the admitted policy');
   const priorProfile=performed?.resourceProfile??{digest:digest(plan.limits),limits:plan.limits},amendment=files.policy.recoveryBudget;
   const additional=new Set(['maximumActiveMillis','maximumReadBytes','maximumWriteBytes','maximumMetadataBytes','maximumStoreBytes','maximumScratchBytes']);
   for(const [name,value] of Object.entries(files.policy.limits)){
@@ -95,8 +111,9 @@ export async function applyCaptureCohort(root,plan,domain,{reconcile=false,polic
   if(!same(files.policy.target,plan.target)||!files.policy.effects.includes(plan.operation)||reconcile&&!files.policy.effects.includes('recover'))fail('FORBIDDEN','Current owner policy does not admit this cohort or its recovery');
   if(!reconcile&&(files.policyDigest!==plan.policyDigest||files.custodyDigest!==plan.custodyDigest))fail('REVISION_CONFLICT','Original cohort policy or custody changed before dispatch');
   if(plan.snapshot.coverage!=='complete'||plan.snapshot.held)fail('FORBIDDEN','Partial membership cannot be applied');
-  if(!same(readCohortSelection(root,{...plan.request,policyFile,custodyFile},files).snapshot,plan.snapshot))fail('IDENTITY_CONFLICT','Retained cohort plan differs from its original immutable membership descriptor');
   admitted=await cohortAdmission(plan.target,files,domain,{cache});
+  if(!same(readCohortSelection(root,{...plan.request,policyFile,custodyFile},files).snapshot,plan.snapshot))fail('IDENTITY_CONFLICT','Retained cohort plan differs from its original immutable membership descriptor');
+  if(plan.admission.managedNamespace&&!same(plan.admission.managedNamespace,admitted.managedNamespace))fail('IDENTITY_CONFLICT','Managed namespace changed after physical planning; preserve the original operation without path remapping');
   if(!reconcile&&!sameCohortAdmission(plan.admission,admitted))fail('REVISION_CONFLICT','Selected cohort support or authority changed after planning');
   }
   const save=()=>{const bytes=canonical(state)+'\n';if(Buffer.byteLength(bytes)>524288)fail('LIMIT_EXCEEDED','Cohort controller metadata exceeds512KiB; retain its original state');replacePrivate(statePath,bytes);};
@@ -108,7 +125,7 @@ export async function applyCaptureCohort(root,plan,domain,{reconcile=false,polic
   // each byte twice for its retained/graph copies; future removal supplies no
   // reserve. Metadata-only settlement dispatches no new native work.
   cohortStoreObservation(root,plan.target,files.policy.limits,{reserveBytes:(publicationOnly?4:8)*files.policy.limits.maximumMetadataBytes+1048576});
-  const summary={snapshotId:plan.snapshot.id,snapshotDigest:plan.snapshot.snapshotDigest,snapshot:plan.snapshot,operationId:plan.id,planDigest:identity,operation:plan.operation,state:'pending',...(plan.request.members?{members:plan.request.members}:{})};
+  const summary={snapshotId:plan.snapshot.id,snapshotDigest:plan.snapshot.snapshotDigest,snapshot:plan.snapshot,operationId:plan.id,planDigest:identity,operation:plan.operation,state:'pending',...(plan.publicationBasis.managedNamespace?{managedNamespace:plan.publicationBasis.managedNamespace}:{}),...(plan.request.members?{members:plan.request.members}:{})};
   let original;
   if(!state.steps.pending){
    original=await retainedCapture(root,plan.target,domain);
@@ -118,7 +135,7 @@ export async function applyCaptureCohort(root,plan,domain,{reconcile=false,polic
   }
   async function validatePublication(name,entry,before,selected){
    if(!entry?.request||Object.keys(entry.request).sort().join(',')!=='contextId,expectedRevision,idempotencyKey,manifest'||entry.request.contextId!==plan.target.contextId||entry.request.idempotencyKey!==identity.slice(7)+':cohort-'+name||!Number.isSafeInteger(entry.request.expectedRevision))fail('IDENTITY_CONFLICT','Saved cohort '+name+' publication is not its original scoped request');
-   const manifest=entry.request.manifest;validateSurface('CaptureIndexedManifest',manifest);cohortId(manifest.id);
+   const manifest=entry.request.manifest;validateSurface(manifest.formatVersion===5?'CaptureManagedManifest':'CaptureIndexedManifest',manifest);cohortId(manifest.id);
    if(!manifest.cohortCatalogue)fail('IDENTITY_CONFLICT','Saved cohort publication is missing its exact indexed catalogue');
    const expected=successor(root,before,plan,selected,{id:manifest.id,catalogue:manifest.cohortCatalogue});
    if(!same(manifest,expected)||!same(readCatalogueOperation(root,plan.target,manifest,{operationId:plan.id}),selected))fail('IDENTITY_CONFLICT','Saved cohort '+name+' publication differs from the original membership, predecessor or preservation basis');

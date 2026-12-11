@@ -46,6 +46,7 @@ test('unsupported and unresolved contract types fail generation rather than wide
   writeFileSync(join(root,'captures.ts'),readFileSync(new URL('../contracts/captures.ts',import.meta.url)));
   writeFileSync(join(root,'housekeeping.ts'),readFileSync(new URL('../contracts/housekeeping.ts',import.meta.url)));
   writeFileSync(join(root,'cohorts.ts'),readFileSync(new URL('../contracts/cohorts.ts',import.meta.url)));
+  writeFileSync(join(root,'managed-work.ts'),readFileSync(new URL('../contracts/managed-work.ts',import.meta.url)));
   writeFileSync(path, source.replace('label: string;', 'label: unknown;'));
   assert.throws(() => compileContract(path), /Unsupported boundary type/);
   writeFileSync(path, source.replace('label: string;', 'label: MissingType;'));
@@ -92,6 +93,6 @@ test('the actual generator refuses stale sources, missing dispatch coverage and 
   const kernel=join(directory,'runtime/kernel.mjs'),dispatch=readFileSync(kernel,'utf8');writeFileSync(kernel,dispatch.replace("case 'graph.query'","case 'graph.missing'"));
   assert.throws(run,/dispatch\/registration mismatch/);writeFileSync(kernel,dispatch);
   const contract=join(directory,'contracts/index.ts'),source=readFileSync(contract,'utf8');
-  writeFileSync(contract,source.replace('export interface ManagedMethods {','export interface ManagedMethods {\n  "workspace_attach": { input: {}; output: {} };'));
+  writeFileSync(contract,source.replace(/export interface ManagedMethods(?: extends [^{]+)? \{/,value=>value+'\n  "workspace_attach": { input: {}; output: {} };'));
   assert.throws(run,/Tool name collision/);
 });

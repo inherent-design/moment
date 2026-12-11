@@ -1,5 +1,5 @@
 import type {Id,Revision,Digest,Instant,Ref,Evidence,Json} from './index.js';
-import type {CaptureIndexedManifest,CaptureCohortReadSelection,CaptureCohortPacket,CaptureCohortAvailability} from './cohorts.js';
+import type {CaptureIndexedManifest,CaptureManagedManifest,CaptureCohortReadSelection,CaptureCohortPacket,CaptureCohortAvailability} from './cohorts.js';
 
 /** Legacy capture custody; a manifest is evidence and never grants host authority. */
 export interface CaptureTarget { systemId:Id; contextId:Id; incidentId:Id; }
@@ -68,7 +68,7 @@ export interface CaptureNamespacedManifest {
   taskWorlds?:{id:string; root:string; creator:Evidence; terminal:Evidence; limitations:string[]}[];
 }
 export interface CaptureHistoryLink {record:Ref; digest:Digest; generation:Revision; limitations:string[];}
-export type CaptureDisposition = CaptureManifest|CaptureTreeManifest|CaptureNamespacedManifest|CaptureIndexedManifest;
+export type CaptureDisposition = CaptureManifest|CaptureTreeManifest|CaptureNamespacedManifest|CaptureIndexedManifest|CaptureManagedManifest;
 /** Each immutable page contains at most64 regular-file declarations, never nested trees. */
 export interface CaptureMembershipPage {
   formatVersion:1; target:CaptureTarget; treeId:string; root:string; index:number;

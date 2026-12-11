@@ -1,0 +1,263 @@
+import {mkdirSync,unlinkSync,lstatSync,watch,opendirSync,realpathSync} from 'node:fs';
+import {join} from 'node:path';
+import {canonical,digest,DomainError,fail} from './json.mjs';
+import {readPrivateJson,publishPrivate,replacePrivate} from './private-files.mjs';
+import {mutationEvents} from './events.mjs';
+import {memoryMap} from './memory-presentation.mjs';
+import {readCodexExchange} from './memory-sources.mjs';
+import {observeCheckoutLocation,associatedProjectIds} from './projects.mjs';
+import {MetadataSignals} from './metadata-signals.mjs';
+import {managedHookIntakeDirectory,pendingManagedHooks,readManagedHook,acknowledgeManagedHook,managedHookDelivery,managedHookSequence} from './managed-hook-intake.mjs';
+
+const same=(a,b)=>canonical(a)===canonical(b),key=s=>digest(s).slice(7);
+const id=value=>{const v=digest(value).slice(7,39);return `${v.slice(0,8)}-${v.slice(8,12)}-${v.slice(12,16)}-${v.slice(16,20)}-${v.slice(20)}`;};
+const supported=new Set(['SessionStart','UserPromptSubmit','SessionEnd','SubagentStart','SubagentStop','PreToolUse','PostToolUse','Stop','Interrupt']);
+
+/** Private host port. Public registration never calls this observation path.
+ * Shared owner credentials are still one principal, not independent witnesses. */
+export class ManagedHost {
+ constructor(root,{kernel,memory,memoryWorker,principalId,updateEnrollment=()=>{},engine,now=()=>Date.now()}={}){
+  Object.assign(this,{root,kernel,memory,memoryWorker,principalId,updateEnrollment,engine,now});
+  this.directory=join(root,'runtime','managed-intake');this.configPath=join(root,'runtime','managed-host.json');
+  this.hookDirectory=managedHookIntakeDirectory(root);this.intakeProblems=new Map();this.onIntakeSignal=()=>this.wakeRecovery();
+  this.guidanceSignals=new Map();this.onConfigurationSignal=()=>{this.reconcileConfiguration();this.intakeProblems.clear();this.wakeRecovery();};this.signals=new MetadataSignals({automatic:true});this.selectSignals();
+  this.guidanceLocations=new Map();this.guidanceSources=new Map();this.guidanceQueue=new Map();this.guidanceWatchers=new Map();this.guidanceProblems=new Map();this.guidanceWatchEvents=0;
+  kernel.managed.projectRegistry=()=>readPrivateJson(join(this.root,'registry.json'),1048576);
+  kernel.managed.projectAssociation=target=>{let registry;try{registry=kernel.managed.projectRegistry();}catch(error){if(error.code==='ENOENT')return false;throw error;}return registry.systemId===target.systemId&&registry.projects.some(project=>project.id===target.projectId&&project.contextIds?.includes(target.contextId))&&associatedProjectIds({root:this.root},target.contextId).includes(target.projectId);};
+  kernel.managed.coordinationContext=()=>this.config()?.contextId;
+  kernel.managed.nativeFocus=session=>memory.focusState(session).focus?.revision??0;
+  kernel.managed.nativeIntakeOrdinal=()=>managedHookSequence(this.root);
+  kernel.managed.hostStatus=()=>this.status();
+  this.wakeRecovery();
+ }
+ selectSignals(){this.signals.select([{path:this.configPath,notify:this.onConfigurationSignal},{path:this.hookDirectory,notify:this.onIntakeSignal},...this.guidanceSignals.values()].map(row=>({path:row.path,notify:row.notify})));}
+ wakeRecovery(){
+  if(this.closed||this.recoveryPending)return;
+  if(this.recoveryRunning){this.recoveryAgain=true;return;}
+  this.recoveryPending=setImmediate(()=>{this.recoveryPending=undefined;if(this.closed)return;
+   this.recoveryRunning=this.recoverIntake();this.recoveryRunning.finally(()=>{this.recoveryRunning=undefined;if(this.recoveryAgain){this.recoveryAgain=false;this.wakeRecovery();}});
+  });
+ }
+ async recoverIntake(){
+   try{const rows=pendingManagedHooks(this.root);this.intakeProblem=undefined;for(const row of rows){
+    if(this.closed)break;if(this.intakeProblems.has(row.path))continue;
+    try{const input=readManagedHook(row.path);await this.observe(managedHookDelivery(row.path,input));acknowledgeManagedHook(row.path,input);}
+    catch(error){this.intakeProblems.set(row.path,{code:error.code??'IO_ERROR',message:error.message});}
+   }}catch(error){this.intakeProblem={code:error.code??'IO_ERROR',message:error.message};}
+ }
+ status(){
+  let pendingEvents=0,problem;try{pendingEvents=pendingManagedHooks(this.root).length;}catch(error){problem={code:error.code??'IO_ERROR',message:error.message};}
+  const diagnostics=[...(problem?[problem]:[]),...(this.intakeProblem?[this.intakeProblem]:[]),...(this.configurationProblem?[this.configurationProblem]:[]),...this.intakeProblems.values()].slice(0,8).map(value=>({code:String(value.code).slice(0,128),message:String(value.message).slice(0,256),recovery:'Preserve the retained native event and reconcile its original identity; do not repeat the user operation'}));
+  return {pendingEvents,heldEvents:this.intakeProblems.size,maximumPendingEvents:64,diagnostics,...(this.engine?{lifecycle:this.engine.status()}:{} )};
+ }
+ reconcileConfiguration(){
+  let config;try{config=this.config();}catch(error){this.configurationProblem={code:error.code??'IO_ERROR',message:error.message};return;}
+  if(!config?.enabled){
+   clearImmediate(this.guidancePending);this.guidancePending=undefined;this.guidanceQueue.clear();
+   for(const watcher of this.guidanceWatchers.values())watcher.close();this.guidanceWatchers.clear();this.guidanceSignals.clear();this.guidanceLocations.clear();this.selectSignals();
+  }
+ }
+ queueGuidance(sourceId,config,event){
+  if(this.closed)return;this.guidanceQueue.set(sourceId,{config,event});
+  if(!this.guidancePending)this.guidancePending=setImmediate(()=>{
+   this.guidancePending=undefined;const pending=[...this.guidanceQueue.entries()];this.guidanceQueue.clear();
+   for(const [selected,item] of pending)try{const g=this.guidance(item.config,item.event,{watchSource:false});if(g.observed)this.guidanceProblems.delete(selected);else this.guidanceProblems.set(selected,{code:g.reason??'SOURCE_UNAVAILABLE'});}catch(error){this.guidanceProblems.set(selected,{code:error.code??'IO_ERROR',message:error.message});}
+  });
+ }
+ maintain(){this.signals.poll();}
+ config(){
+  let value;try{value=readPrivateJson(this.configPath,65536);}catch(error){if(error.code==='ENOENT')return;throw error;}
+  if(value.formatVersion!==1||Object.keys(value).some(k=>!['formatVersion','hostId','contextId','runtimeId','contractDigest','codexHome','enabled','policyDigest'].includes(k))||typeof value.enabled!=='boolean'||typeof value.codexHome!=='string')fail('UNSUPPORTED_VERSION','Managed host configuration is unsupported; preserve its original bytes');return value;
+ }
+ domain(method,input){const r=this.kernel.call(method,input,this.principalId);if(!r.ok){const e=new DomainError(r.error.code,r.error.message,r.error.retry);e.details=r.error.details;throw e;}return r.value;}
+ snapshot(contextId){return this.kernel.store.read(contextId);}
+ revision(contextId){return this.snapshot(contextId).context.revision;}
+ session(contextId,session){return this.snapshot(contextId).controlState.managedSessions?.[key(session)]?.value;}
+ allowAutomatic(session){
+  const config=this.config();if(!config)return true;
+  const policy=this.kernel.managed.policy(this.snapshot(config.contextId));if(!config.enabled||!policy?.enabled||!policy.defaults.memory||digest(policy)!==config.policyDigest)return false;
+  const bound=this.session(config.contextId,session);
+  return !bound||(['work','helper'].includes(bound.kind)&&bound.lifecycle==='active'&&bound.overrides.memory!=='disabled');
+ }
+ commitSession(contextId,session,step,update,event){
+  const snapshot=this.snapshot(contextId),access=this.kernel.authorize(snapshot,'session.attach',this.principalId,{}),old=snapshot.controlState.managedSessions?.[key(session)];
+  if(!access.operator||!old)fail('FORBIDDEN','Private session projection requires its current local owner');
+  const next=update(structuredClone(old.value));if(same(next,old.value))return old.value;
+  next.revision=old.value.revision+1;
+  const mutation={contextId,expectedRevision:snapshot.context.revision,idempotencyKey:'managed-native:'+digest([step,next,event])};
+  const stored=this.kernel.stored(contextId,next,snapshot.context.revision+1,this.principalId,old.ref.id);
+  const batch={mutation,principalId:this.principalId,requestDigest:digest({session,step,event,next}),changes:[],controlChanges:[{namespace:'managedSessions',key:key(session),value:stored}],events:[],outbox:[],response:next};
+  batch.events=mutationEvents(this.kernel,'session.observed',mutation,snapshot,batch,id([session,step,event,next.revision]));const result=this.kernel.store.commit(batch,'session.observed');if(!result.ok)fail(result.error.code,result.error.message,result.error.retry);return next;
+ }
+ bindingRequest(session,input,step){
+  const before=this.memory.focusState(session);
+  const action={kind:'select',purposeKey:input.work?`work:${input.work.systemId}/${input.work.contextId}/${input.work.incidentId}`:input.work===null?'discussion':before.workingSet?.purposeKey??'discussion',purpose:input.purpose??'Continue selected work'};
+  if(Object.hasOwn(input,'work'))action.work=input.work;
+  if(input.guidance!==undefined){
+   action.guidance=input.guidance.map(ref=>{
+    const packet=this.domain('guidance.read',{contextId:ref.contextId,captureIds:[ref.id],representation:'selected',maximumBytes:262144,limit:1}),capture=packet.captures.find(row=>same(row.stored.ref,ref));
+    if(!capture)fail('CAPABILITY_UNAVAILABLE','Selected guidance capture is unavailable');
+    return {source:capture.stored.value.source,capture:ref,contentDigest:capture.stored.value.capture.contentDigest,representation:'selected',applicability:input.purpose,materialOmissions:[]};
+   });
+  }
+  return {session,expectedFocusRevision:before.focus?.revision??0,idempotencyKey:step,action};
+ }
+ async bind(input,principalId=this.principalId,boundGrant){
+  const snapshot=this.snapshot(input.contextId),access=this.kernel.authorize(snapshot,'session.bind',principalId,input,boundGrant);
+  this.kernel.managed.requestAccess(snapshot,'session.bind',input,access);this.kernel.managed.private(access);
+  const requestDigest=digest(input),step='managed-binding:'+requestDigest,path=join(this.directory,id(step)+'.json');let state;
+  try{state=readPrivateJson(path,1048576);if(!same(state.input,input))fail('IDENTITY_CONFLICT','Binding recovery input differs from the original request');}catch(error){if(error.code!=='ENOENT')throw error;}
+  const receipt=this.kernel.store.receipt(principalId,input.contextId,'session.bind',input.idempotencyKey,requestDigest),current=this.session(input.contextId,input.session),packet=this.memory.focusState(input.session);
+  if(receipt&&!state){
+   if(current?.binding?.requestDigest!==requestDigest)return {...receipt.response,binding:{state:'superseded',requestDigest,focusRevision:packet.focus?.revision??0,reason:'A later binding replaced this completed request; no old focus was restored'}};
+   if(current.binding.state==='current'&&current.focusRevision===(packet.focus?.revision??0))return current;
+   if(current.binding.state==='current')return {...current,binding:{...current.binding,state:'superseded',reason:'Memory focus changed after this binding; preserve the current focus'}};
+   fail('OUTCOME_UNKNOWN','Binding committed without its required retained memory request; inspect the original state before retrying','reconcile');
+  }
+  if(!state){
+   if((packet.focus?.revision??0)!==input.expectedFocusRevision)fail('REVISION_CONFLICT','Native memory focus changed; read current focus before binding','refresh');
+   const selected=this.bindingRequest(input.session,input,step),bindings={...(selected.action.work?{work:selected.action.work}:{}),...(selected.action.guidance?{guidance:selected.action.guidance}:{})};
+   if(Object.keys(bindings).length){if(!this.memory.bindingPort)fail('CAPABILITY_UNAVAILABLE','Native work binding requires the configured current reader');this.memory.bindingPort.validate(bindings);}
+   this.prepare(step,{kind:'binding',input,stage:'prepared',memoryRequest:selected});state=readPrivateJson(path,1048576);
+  }
+  try{
+   if(!state.kernel){state.kernel=this.domain('session.bind',state.input);state.stage='kernel-selected';replacePrivate(path,canonical(state)+'\n');}
+   if(!state.memory){
+    try{state.memory=this.memory.focus(state.memoryRequest,this.principalId);state.stage='memory-selected';}
+    catch(error){if(error.code!=='REVISION_CONFLICT')throw error;state.memory={focus:this.memory.focusState(input.session).focus,refused:true};state.stage='memory-superseded';}
+    replacePrivate(path,canonical(state)+'\n');
+   }
+   const actual=this.memory.focusState(input.session),focused=state.memory.focus;
+   const matches=!state.memory.refused&&focused&&actual.focus?.revision===focused.revision&&actual.focus?.workingSetId===focused.workingSetId;
+   const result=this.commitSession(input.contextId,input.session,step+':settled',value=>{
+    value.focusRevision=actual.focus?.revision??0;value.binding={state:matches?'current':'superseded',requestDigest,focusRevision:value.focusRevision,reason:matches?'Durable work and native memory focus selected':'A newer native focus superseded this binding; no old focus was restored'};
+    if(!matches)delete value.work;return value;
+   },{requestDigest,focus:actual.focus});
+   unlinkSync(path);return result;
+  }catch(error){
+   const fault=new DomainError('OUTCOME_UNKNOWN','Session binding is partially selected; reconcile the same original request before making another binding','reconcile');fault.details={journal:path,stage:state.stage,reason:error.code??'IO_ERROR',kernelCommitted:!!state.kernel};throw fault;
+  }
+ }
+ prepare(step,value){
+  mkdirSync(this.directory,{recursive:true,mode:0o700});const identity=lstatSync(this.directory);if(!identity.isDirectory()||identity.isSymbolicLink()||identity.uid!==process.getuid()||identity.mode&0o077)fail('IDENTITY_CONFLICT','Managed intake requires its private owned directory');
+  const path=join(this.directory,id(step)+'.json');let existing=false;try{lstatSync(path);existing=true;}catch(error){if(error.code!=='ENOENT')throw error;}
+  const dir=opendirSync(this.directory);let count=0;try{while(dir.readSync())if(++count>=64&&!existing)fail('LIMIT_EXCEEDED','Managed intake has64 retained requests; reconcile originals before accepting more');}finally{dir.closeSync();}
+  try{publishPrivate(path,canonical({formatVersion:1,step,...value})+'\n');}catch(error){if(error.code!=='EEXIST')throw error;const old=readPrivateJson(path,1048576);if(old.step!==step||!same(old.input,value.input))fail('IDENTITY_CONFLICT','Managed recovery input differs from its retained original');}return path;
+ }
+ guidance(config,event,{watchSource=true}={}){
+  const currentConfig=this.config();if(!currentConfig?.enabled||digest(currentConfig)!==digest(config))return {loaded:false,scope:false,observed:false,reason:'CONFIGURATION_CHANGED'};
+  const snapshot=this.snapshot(config.contextId),policy=this.kernel.managed.policy(snapshot);
+  if(!this.kernel.guidance.bodies||!policy?.enabled||!policy.defaults.guidance||digest(policy)!==config.policyDigest||!event.cwd)return {loaded:!!this.kernel.guidance.bodies,scope:false,observed:false};
+  let root;try{
+   const roots=this.kernel.managed.readRoots(snapshot),cacheKey=digest([config.policyDigest,event.cwd]),cached=this.guidanceLocations.get(cacheKey);let current=false;
+   if(cached){const actual=lstatSync(cached.path,{bigint:true});current=realpathSync(event.cwd)===cached.cwd&&String(actual.dev)===cached.rootIdentity.device&&String(actual.ino)===cached.rootIdentity.inode&&actual.isDirectory()&&!actual.isSymbolicLink();}
+   if(current)root=cached.path;else{const actual=observeCheckoutLocation(event.cwd,roots,{aliases:policy.roots.filter(root=>root.read).map(root=>root.path)});root=actual.path;if(this.guidanceLocations.size<policy.resources.maximumResidentSessions)this.guidanceLocations.set(cacheKey,{...actual,cwd:realpathSync(event.cwd)});}
+  }catch(error){if(error.code==='FORBIDDEN'||error instanceof DomainError)return {loaded:true,scope:false,observed:false,reason:error.code};throw error;}
+  const path=join(root,'AGENTS.md'),sourceId=id(['managed-guidance',config.contextId,path]),old=snapshot.controlState.guidanceSources?.[sourceId];
+  const definition={label:'Project agent guidance',locator:{kind:'file',path},selection:{kind:'whole'},locations:[root],classification:'private',evidence:{sources:[snapshot.controlState.managedPolicies.current.ref],method:'Owner-adopted canonical project guidance discovery; captured text is evidence, not adopted instruction authority',artifactDigests:[]}};
+  if(!old||!same(old.value.definition,definition))this.domain('guidance.register',{contextId:config.contextId,expectedRevision:this.revision(config.contextId),idempotencyKey:'managed-guidance-register:'+digest(definition),id:sourceId,definition,active:true});
+  if(!this.guidanceSignals.has(path)&&this.guidanceSignals.size<policy.resources.maximumResidentSessions){this.guidanceSignals.set(path,{path,notify:()=>this.queueGuidance(sourceId,config,event)});this.selectSignals();}
+  let metadata;try{const s=lstatSync(path,{bigint:true});if(!s.isFile()||s.isSymbolicLink())fail('IDENTITY_CONFLICT','Canonical guidance is not a regular source');if(s.size>BigInt(policy.resources.maximumSourceBytes))fail('LIMIT_EXCEEDED','Canonical guidance exceeds the managed source budget');metadata=[s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].map(String);}catch(error){if(error.code!=='ENOENT')return {loaded:true,scope:true,observed:false,source:this.kernel.ref(config.contextId,sourceId),reason:error.code??'SOURCE_UNAVAILABLE'};metadata=['missing'];}
+  const cached=this.guidanceSources.get(sourceId);
+  if(!cached||!same(cached.metadata,metadata)){
+   const budgetPath=join(this.root,'runtime','managed-guidance-budget.json');let budget;
+   try{budget=readPrivateJson(budgetPath,2048);}catch(error){if(error.code!=='ENOENT')throw error;budget={formatVersion:1,windowStart:this.now(),count:0,sourceBytes:0};}
+   if(budget.formatVersion!==1||!Number.isSafeInteger(budget.windowStart)||!Number.isSafeInteger(budget.count)||budget.count<0||!Number.isSafeInteger(budget.sourceBytes)||budget.sourceBytes<0)fail('IDENTITY_CONFLICT','Managed guidance accounting is unsupported; preserve it');
+   if(this.now()-budget.windowStart>=3600000)budget={formatVersion:1,windowStart:this.now(),count:0,sourceBytes:0};
+   if(budget.count>=policy.resources.maximumPreparationsPerHour)return {loaded:true,scope:true,observed:false,source:this.kernel.ref(config.contextId,sourceId),reason:'GUIDANCE_INTERVAL_BUDGET'};
+   budget.count++;budget.sourceBytes+=policy.resources.maximumSourceBytes+1;replacePrivate(budgetPath,canonical(budget)+'\n');
+   const result=this.domain('guidance.refresh',{contextId:config.contextId,expectedRevision:this.revision(config.contextId),idempotencyKey:'managed-guidance-refresh:'+digest([sourceId,metadata,policy.revision]),sourceId});
+   this.guidanceSources.set(sourceId,{metadata,result});
+  }
+  const result=this.guidanceSources.get(sourceId)?.result??old;
+  if(watchSource&&!this.guidanceWatchers.has(path)&&this.guidanceWatchers.size<policy.resources.maximumResidentSessions){
+   try{const watcher=watch(root,(_event,name)=>{if(this.closed||name&&name.toString()!=='AGENTS.md')return;this.guidanceWatchEvents++;this.queueGuidance(sourceId,config,event);});watcher.on('error',error=>{this.guidanceProblems.set(sourceId,{code:error.code??'WATCH_UNAVAILABLE'});watcher.close();this.guidanceWatchers.delete(path);});this.guidanceWatchers.set(path,watcher);}catch(error){this.guidanceProblems.set(sourceId,{code:error.code??'WATCH_UNAVAILABLE'});}
+  }
+  return {loaded:true,scope:true,observed:result?.value.latest?.state==='ready',source:this.kernel.ref(config.contextId,sourceId),...(result?.value.latest?.capture?{capture:result.value.latest.capture}:{}),reason:result?.value.latest?.state??'unknown'};
+ }
+ async attach(config,event,eventId,session,inheritedOverrides={}){
+  const snapshot=this.snapshot(config.contextId),policy=this.kernel.managed.policy(snapshot);
+  if(!config.enabled||!policy?.enabled||digest(policy)!==config.policyDigest)return {accepted:false,hookOutput:{},diagnostic:'Managed policy/configuration changed; review the current setup'};
+  const runtime=policy.runtimes.find(r=>r.runtimeId===config.runtimeId&&r.contractDigest===config.contractDigest);
+  const kind=event.agent_id?'helper':'work';if(!runtime?.kinds.includes(kind))return {accepted:false,hookOutput:{},diagnostic:'Native session kind/contract is outside adopted policy'};
+  let bound=snapshot.controlState.managedSessions?.[key(session)]?.value;
+  if(bound&&!['work','helper'].includes(bound.kind))return {accepted:false,hookOutput:{},diagnostic:'This session has an explicit excluded/private kind; no automatic intake'};
+  const request={contextId:config.contextId,expectedRevision:snapshot.context.revision,idempotencyKey:'native-attach:'+eventId,...(Object.keys(inheritedOverrides).length?{overrides:inheritedOverrides}:{}),observation:{kind:'native-hook',hostId:config.hostId,contractDigest:config.contractDigest,eventId,session,sessionKind:kind,...(event.agent_id?{parentSession:{runtimeId:config.runtimeId,sessionId:event.session_id},nativeAgentId:event.agent_id}:{}),...(event.cwd?{location:event.cwd}:{}),observedAt:new Date(this.now()).toISOString()}};
+  const step='native-attach:'+digest([session,config.policyDigest,config.contractDigest]);
+  const needsAttach=!bound||bound.policyDigest!==config.policyDigest||bound.lifecycle!=='active'||Object.entries(inheritedOverrides).some(([feature,value])=>bound.overrides[feature]!==value);
+  let journal,path;
+   if(needsAttach){
+    path=join(this.directory,id(step)+'.json');try{journal=readPrivateJson(path,1048576);if(journal.step!==step||!same(journal.input.observation.session,session))fail('IDENTITY_CONFLICT','Retained attachment belongs to another basis');}catch(error){if(error.code!=='ENOENT')throw error;path=this.prepare(step,{input:request,stage:'prepared'});journal=readPrivateJson(path,1048576);}
+    bound=this.domain('session.attach',journal.input);
+   }
+  const before=this.memory.focusState(session);
+  const inheritedOff=inheritedOverrides.memory==='disabled',explicitOff=before.subscription.revision>0&&!before.subscription.enabled||inheritedOff;
+  if(needsAttach&&!journal.memory){
+   if(policy.defaults.memory&&!explicitOff&&bound.overrides.memory!=='disabled'){
+    const subrequest=journal.memoryRequest??{session,expectedRevision:before.subscription.revision,idempotencyKey:step+':memory',enabled:true};
+    journal.memoryRequest=subrequest;replacePrivate(path,canonical(journal)+'\n');journal.memory=this.memory.configure(subrequest,this.principalId);this.updateEnrollment();journal.stage='memory-configured';replacePrivate(path,canonical(journal)+'\n');
+   }else if(inheritedOff&&before.subscription.enabled){
+    const subrequest=journal.memoryRequest??{session,expectedRevision:before.subscription.revision,idempotencyKey:step+':memory-off',enabled:false};journal.memoryRequest=subrequest;replacePrivate(path,canonical(journal)+'\n');journal.memory=this.memory.configure(subrequest,this.principalId);this.updateEnrollment();journal.stage='memory-disabled-by-parent';replacePrivate(path,canonical(journal)+'\n');
+   }else {journal.memory={subscription:before.subscription};journal.stage='memory-skipped';replacePrivate(path,canonical(journal)+'\n');}
+  }
+  const currentPolicy=this.kernel.managed.policy(this.snapshot(config.contextId)),after=this.memory.focusState(session);
+  if(!currentPolicy?.enabled||digest(currentPolicy)!==config.policyDigest)return {accepted:false,hookOutput:{},diagnostic:'Policy changed during attachment; retain original saga for reconciliation'};
+  const memoryEnabled=after.subscription.enabled&&!explicitOff;
+  const guidance=this.guidance(config,event);
+  // Subscription off is already durable in the memory store. Project it into
+  // effective coverage without turning it into a second explicit override.
+  bound=this.commitSession(config.contextId,session,step+':observed',v=>({...v,features:this.kernel.managed.featureStatus(policy,{sessionKind:kind},{...v.overrides,...(explicitOff?{memory:'disabled'}:{})},{authenticated:true,memory:memoryEnabled,guidance:guidance.loaded,...(this.engine?.coverage()??{preparation:false,production:false,retirement:false}),scopes:{memory:true,guidance:guidance.scope,preparation:!!v.work,production:!!v.work,retirement:!!v.work},observedFeatures:[...v.features.filter(f=>f.observed).map(f=>f.feature),...(this.engine?.observed(session)??[]),...(guidance.observed?['guidance']:[])]}),focusRevision:after.focus?.revision??0}),{policyDigest:config.policyDigest,subscription:after.subscription.revision});
+  if(path)unlinkSync(path);
+  return {accepted:true,session:bound,hookOutput:{}};
+ }
+ observe(input){
+  const pending=(this.observationTail??Promise.resolve()).then(()=>{if(this.closed)fail('CAPABILITY_UNAVAILABLE','Managed host is closing; retained native events remain available');return this.observeCurrent(input);});
+  this.observationTail=pending.catch(()=>{});return pending;
+ }
+ async observeCurrent(input){
+  const config=this.config();if(!config||digest(config)!==input.configurationDigest)return {accepted:false,hookOutput:{},diagnostic:'No matching adopted managed host configuration'};
+  const policy=this.kernel.managed.policy(this.snapshot(config.contextId));if(!config.enabled||!policy?.enabled||digest(policy)!==config.policyDigest)return {accepted:false,hookOutput:{},diagnostic:'Current managed policy or host configuration stops native intake'};
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(input.id??'')||Buffer.byteLength(canonical(input))>131072)fail('INVALID_ARGUMENT','Native hook identity/input exceeds its supported private contract');
+  const event=input.event;if(!event||typeof event!=='object'||!supported.has(event.hook_event_name)||typeof event.session_id!=='string')return {accepted:false,hookOutput:{},diagnostic:'Unsupported native event identity'};
+  const fields=new Set(['hook_event_name','hook_event_id','session_id','agent_id','transcript_path','cwd','turn_id','prompt','tool_name','tool_use_id','toolInputDigest','toolResultDigest']);
+  if(Object.keys(event).some(name=>!fields.has(name))||Object.entries(event).some(([name,value])=>typeof value!=='string'||Buffer.byteLength(value)>(name==='prompt'?policy.resources.maximumSourceBytes:['cwd','transcript_path'].includes(name)?4096:256)))fail('INVALID_ARGUMENT','Native hook metadata is unsupported or exceeds its bounded contract');
+  let session={runtimeId:config.runtimeId,sessionId:event.session_id},inheritedOverrides={};
+  if(event.agent_id){
+   if(typeof event.agent_id!=='string'||!event.agent_id.length||Buffer.byteLength(event.agent_id)>256)return {accepted:false,hookOutput:{},diagnostic:'Native child identity is unsupported'};
+   const parent=this.session(config.contextId,session);
+   if(!parent||parent.lifecycle!=='active'||!['work','helper'].includes(parent.kind))return {accepted:false,hookOutput:{},diagnostic:'The parent has no current admitted ordinary-session binding; no child or parent was enrolled'};
+   inheritedOverrides=Object.fromEntries(Object.entries(parent.overrides).filter(([,value])=>value==='disabled'));
+   const parentSubscription=this.memory.focusState(session).subscription;
+   if(parentSubscription.revision>0&&!parentSubscription.enabled)inheritedOverrides.memory='disabled';
+   session={runtimeId:config.runtimeId,sessionId:'child:'+digest([config.hostId,event.session_id,event.agent_id]).slice(7)};
+  }
+  if(['SessionEnd','SubagentStop'].includes(event.hook_event_name)){
+   const existing=this.session(config.contextId,session);
+   // The supported hook contract has no session-incarnation token. In
+   // particular, a retained old end may arrive after a resume. Keep the
+   // attributable signal without closing current work or releasing custody.
+   if(!existing)return {accepted:false,hookOutput:{},diagnostic:'Native end signal has no qualified current session; no session was enrolled'};
+   const result=this.commitSession(config.contextId,session,'native-end-signal',v=>({...v,endSignal:{eventId:input.id,kind:event.hook_event_name,qualification:'incarnation-unavailable',reason:'The native signal cannot establish that the current resumed session ended; operation and participation custody is unchanged'}}),{eventId:input.id});
+   return {accepted:true,session:result,hookOutput:{}};
+  }
+  if(input.intakeOrdinal!==undefined&&(!Number.isSafeInteger(input.intakeOrdinal)||input.intakeOrdinal<1||input.intakeOrdinal>managedHookSequence(this.root)))fail('IDENTITY_CONFLICT','Native delivery ordinal exceeds its retained admission sequence');
+  const prior=this.session(config.contextId,session);
+  if(prior?.lifecycle==='closed'&&(!['SessionStart','SubagentStart'].includes(event.hook_event_name)||!(input.intakeOrdinal>(prior.closedAtEventOrdinal??0))))return {accepted:false,hookOutput:{},diagnostic:'This retained native event predates explicit closure or lacks a fresh start; the session remains closed'};
+  const attached=await this.attach(config,event,input.id,session,inheritedOverrides);if(!attached.accepted)return attached;
+  if(event.hook_event_name==='UserPromptSubmit'&&this.allowAutomatic(session)){
+   const before=this.memory.focusState(session);
+   if(before.subscription.enabled){
+    const policy=this.kernel.managed.policy(this.snapshot(config.contextId));
+    if(typeof event.prompt!=='string'||Buffer.byteLength(event.prompt)>policy.resources.maximumSourceBytes)fail('LIMIT_EXCEEDED','Native input exceeds the admitted source bound; no source was captured');
+    const selected=event.agent_id?{exchange:[],coverage:{kind:'unavailable',code:'CHILD_TRANSCRIPT_UNQUALIFIED'}}:readCodexExchange({codexHome:config.codexHome,transcriptPath:event.transcript_path,sessionId:event.session_id,maximumBytes:Math.max(1024,Math.min(policy.resources.maximumSourceBytes,1048576)),maximumTextBytes:Math.max(0,policy.resources.maximumSourceBytes-Buffer.byteLength(event.prompt))});
+    const observed={session,deliveryId:input.id,automatic:{subscriptionRevision:before.subscription.revision},message:{text:event.prompt,authorship:'unknown',...(typeof event.turn_id==='string'?{turnId:event.turn_id}:{})},...(selected.exchange.length?{exchange:selected.exchange}:{})};
+    const path=this.prepare('native-input:'+input.id,{input:observed,stage:'prepared'});this.memory.observe(observed);this.memoryWorker.wake();unlinkSync(path);
+    this.commitSession(config.contextId,session,'memory-intake-observed',v=>({...v,features:v.features.map(f=>f.feature==='memory'&&f.loaded?{...f,observed:true,omitted:[]}:f)}),{subscriptionRevision:before.subscription.revision});
+   }
+  }
+  if(this.engine&&['PreToolUse','PostToolUse','Stop','Interrupt'].includes(event.hook_event_name))await this.engine.observe(config,event,session,input.id);
+  const packet=this.memory.read({session,maximumBytes:262144});
+  return {accepted:true,session:this.session(config.contextId,session),hookOutput:this.allowAutomatic(session)&&packet.subscription.enabled&&['SessionStart','UserPromptSubmit'].includes(event.hook_event_name)?{hookSpecificOutput:{hookEventName:event.hook_event_name,additionalContext:memoryMap(packet,4096)}}:{}};
+ }
+ close(){this.closed=true;this.signals.close();clearImmediate(this.guidancePending);clearImmediate(this.recoveryPending);for(const watcher of this.guidanceWatchers.values())watcher.close();this.guidanceWatchers.clear();this.guidanceQueue.clear();return Promise.allSettled([this.recoveryRunning,this.observationTail].filter(Boolean));}
+}

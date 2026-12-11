@@ -65,8 +65,9 @@ for (const [file, text] of texts) {
 // The declaration convention keeps one quoted method name at two-space indent.
 // Compilation separately checks the full TypeScript syntax and type semantics.
 const owners = [
-  { contract: "contracts/index.ts", pattern: /^export interface Methods \{([\s\S]*?)^\}/m, reference: "docs/reference/protocol.md" },
+  { contract: "contracts/index.ts", pattern: /^export interface Methods(?: extends [^{]+)? \{([\s\S]*?)^\}/m, reference: "docs/reference/protocol.md" },
   { contract: "contracts/evolution.ts", pattern: /^export interface EvolutionMethods \{([\s\S]*?)^\}/m, reference: "docs/reference/guidance.md", section: "## Public operation contract" },
+  { contract: "contracts/managed-work.ts", pattern: /^export interface ManagedWorkMethods \{([\s\S]*?)^\}/m, reference: "docs/development/managed-work-spec.md", section: "## Domain and host boundary" },
 ];
 let methodEntries = 0;
 for (const owner of owners) {

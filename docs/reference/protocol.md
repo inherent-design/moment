@@ -61,6 +61,8 @@ Inputs and outputs are defined once in `Methods`. This table identifies the sema
 | Method | Contract |
 | --- | --- |
 | `system.describe` | Negotiates exact protocol version and reports implemented methods. It does not advertise unimplemented declarations. |
+| `host.produce` | Internal owner-local foreground launcher for one admitted run. Executes the original command, records actual same-child/group observations, and refuses to relaunch an uncertain dispatch. No artifact retirement or remote-outcome proof. |
+| `host.observe` | Internal owner-local managed hook intake. Validates the adopted host contract and native event identity, propagates recoverable enrollment, and reports actual selected coverage. Never a model tool. |
 | `service.stop` | Owner-only graceful stop request for an exact service instance; acknowledgment does not prove retirement. |
 | `housekeeping.verify` | Runs the explicit bounded verification producer over an admitted shared input, preserving creation-time roles, original outcome and resumption; owner-only operator utility with no parent or native-goal activation. |
 | `housekeeping.enroll` | Explicitly admits one sealed ordinary producer package to its separately configured standing scope after terminal/writer, original-role, witness, and dependency checks; operator-only, with no command execution, path discovery, or parent/goal change. |

@@ -38,12 +38,13 @@ export function publishPrivate(filename,bytes) {
 }
 
 /** Replace caller-owned private recovery state after syncing bytes and directory. */
-export function replacePrivate(filename,bytes) {
+export function replacePrivate(filename,bytes,{beforePublish=()=>{}}={}) {
   const temporary=filename+'.'+randomUUID()+'.publishing';
   try {
     writeFileSync(temporary,bytes,{flag:'wx',mode:0o600});
     const fd=openSync(temporary,constants.O_RDONLY|constants.O_NOFOLLOW);
     try {fsyncSync(fd);} finally {closeSync(fd);}
+    beforePublish();
     renameSync(temporary,filename);
     const directory=openSync(dirname(filename),constants.O_RDONLY);
     try {fsyncSync(directory);} finally {closeSync(directory);}

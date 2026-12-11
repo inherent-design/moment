@@ -133,7 +133,7 @@ def namespace(names: +List<String>) -> Bool:
     case Nil{}:
       False{}
     case Con{head, tail}:
-      Bool.or(Text.contains(Con{"policies", Con{"grants", Con{"rules", Con{"capabilities", Con{"schedules", Con{"views", Con{"guidanceSources", Con{"guidanceCaptures", Nil{}}}}}}}}}, head), namespace(tail))
+      Bool.or(Text.contains(Con{"policies", Con{"grants", Con{"rules", Con{"capabilities", Con{"schedules", Con{"views", Con{"guidanceSources", Con{"guidanceCaptures", Con{"managedRoots", Con{"managedPolicies", Con{"checkouts", Con{"managedSessions", Con{"participations", Con{"streams", Con{"streamRuns", Con{"workHeads", Con{"workHistories", Con{"managedEvents", Con{"incidentReopenings", Con{"artifactRoots", Con{"artifactRootHeads", Nil{}}}}}}}}}}}}}}}}}}}}}}, head), namespace(tail))
 
 def revoke(operator: Bool, target: String, +bound: String, issuer: String, principal: String, chain: +List<String>) -> Bool:
   Bool.or(operator, Bool.or(String.eq(target, bound), Bool.and(String.eq(issuer, principal), Text.contains(chain, bound))))

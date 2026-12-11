@@ -3,6 +3,7 @@ import {publishHousekeeping,readHousekeeping} from './housekeeping-records.mjs';
 import { join } from 'node:path';
 import { inspectHome } from './home.mjs';
 import { identifyProject,associatedProjectIds } from './projects.mjs';
+import {registerProject} from './project-registration.mjs';
 import { createClient } from './client.mjs';
 import { readCredential } from './credentials.mjs';
 import { createService } from './service.mjs';
@@ -196,6 +197,11 @@ export function createManaged({root,credentialFile=process.env.MOMENT_CREDENTIAL
           value=await publishHousekeeping(s.home.root,input,s.domain);
         }
         else if(operation==='workspace.attach') value=await attach(s,input);
+        else if(operation==='workspace.register'){
+          if(s.description.grants)fail('FORBIDDEN','Project association requires the selected local operator');
+          const owner=readCredential(join(s.home.root,'runtime/owner.json'));if(s.description.principalId!==owner.principalId)fail('FORBIDDEN','Project association requires the selected local operator');
+          value=await registerProject(s.home,s.domain,input);
+        }
         else if(operation==='workspace.read') value=await read(s,input);
         else value=await s.domain(operation,input);
       }

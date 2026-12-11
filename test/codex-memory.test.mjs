@@ -1,6 +1,6 @@
 import {renderMemoryInput,memoryPrompt,memoryOutputSchema} from '../runtime/session-memory.mjs';
 import {test} from 'node:test';import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync,existsSync,readdirSync,chmodSync,statSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';import {randomUUID} from 'node:crypto';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync,existsSync,readdirSync,chmodSync,statSync,symlinkSync,unlinkSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';import {randomUUID} from 'node:crypto';
 import {SessionMemory} from '../runtime/session-memory.mjs';import {CodexMemoryProvider,configuredMemoryProvider,readMemoryAccessSession} from '../runtime/codex-memory.mjs';import {MemoryWorker} from '../runtime/memory-worker.mjs';
 import {bytesDigest,digest} from '../runtime/json.mjs';
 import {NativeLabor} from '../runtime/native-labor.mjs';
@@ -126,6 +126,69 @@ test('observed interruption and completed output with a lost acknowledgment reco
     const packet=f.memory.read({session:f.session});assert.equal(packet.processedThrough,1);assert.equal(f.memory.active(),undefined);
     assert.equal(packet.gapCount,scenario==='interrupted-turn'?1:0);if(scenario==='interrupted-turn')assert.equal(packet.gaps[0].status,'cancelled');else assert.equal(packet.sources[0].text,'Maybe preserve this original wording.');
   }
+});
+test('a lost interruption receipt recovers only from the exact stopped owned rollout, without another inference',async t=>{
+  const f=fixture(t);f.observe();const dispatch=f.memory.claim(await f.provider.ready());
+  await f.provider.invoke(dispatch,new AbortController().signal);await f.provider.close();
+  const path=f.provider.jobPath(dispatch.id),job=JSON.parse(readFileSync(path,'utf8'));
+  job.state='completion-unknown';for(const key of ['terminalTurn','rawOutput','output','outputDigest','nativeOutputDigest'])delete job[key];
+  const saveJob=()=>writeFileSync(path,JSON.stringify(job),{mode:0o600});saveJob();
+  f.memory.unknown(dispatch.id,'Lost terminal notification.');
+  const directory=join(job.instance,'state/sessions/2026/12/11');mkdirSync(directory,{recursive:true,mode:0o700});
+  const rollout=join(directory,'rollout-fixture-'+job.threadId+'.jsonl');
+  const frames=[{type:'session_meta',payload:{id:job.threadId,cli_version:'0.169.0'}},{type:'event_msg',payload:{type:'task_started',turn_id:job.turnId}},{type:'event_msg',payload:{type:'turn_aborted',turn_id:job.turnId,reason:'interrupted'}}];
+  const writeFrames=(value=frames)=>writeFileSync(rollout,value.map(x=>JSON.stringify(x)).join('\n')+'\n',{mode:0o600});writeFrames();
+  const provider=new CodexMemoryProvider(f.root,{binary:f.binary,credentialFile:f.credentialFile});t.after(()=>provider.close());
+  const originalPID=job.pid;
+  for(const bad of ['other-session','conflicting-session','other-version','other-turn','other-root-turn','no-start','completed','duplicate-terminal','truncated','oversize','symlink','public','live-process','wrong-marker','entry-bound']) {
+    writeFrames();job.pid=originalPID;saveJob();
+    const marker=join(job.instance,'state/profile.json'),markerBytes=readFileSync(marker);
+    if(bad==='other-session')writeFrames([{...frames[0],payload:{id:'other-thread',cli_version:'0.169.0'}},...frames.slice(1)]);
+    if(bad==='conflicting-session')writeFrames([{...frames[0],payload:{...frames[0].payload,session_id:'other-thread'}},...frames.slice(1)]);
+    if(bad==='other-version')writeFrames([{...frames[0],payload:{...frames[0].payload,cli_version:'0.170.0'}},...frames.slice(1)]);
+    if(bad==='other-turn')writeFrames([frames[0],frames[1],{type:'event_msg',payload:{type:'turn_aborted',turn_id:'other-turn',reason:'interrupted'}}]);
+    if(bad==='other-root-turn')writeFrames([frames[0],frames[1],{...frames[2],payload:{...frames[2].payload,root_turn_id:'other-turn'}}]);
+    if(bad==='no-start')writeFrames([frames[0],frames[2]]);
+    if(bad==='completed')writeFrames([...frames,{type:'event_msg',payload:{type:'task_complete',turn_id:job.turnId}}]);
+    if(bad==='duplicate-terminal')writeFrames([...frames,frames[2]]);
+    if(bad==='truncated')writeFileSync(rollout,JSON.stringify(frames[0]));
+    if(bad==='oversize')writeFileSync(rollout,' '.repeat(1048577));
+    if(bad==='public')chmodSync(rollout,0o644);
+    if(bad==='live-process'){job.pid=process.pid;saveJob();}
+    if(bad==='wrong-marker')writeFileSync(marker,JSON.stringify({kind:'moment-owned-memory-worker',dispatchId:randomUUID(),inputDigest:job.inputDigest}));
+    if(bad==='symlink'){const other=rollout+'.other';writeFileSync(other,readFileSync(rollout),{mode:0o600});unlinkSync(rollout);symlinkSync(other,rollout);}
+    if(bad==='entry-bound')for(let i=0;i<256;i++)writeFileSync(join(directory,'bound-'+i),'',{mode:0o600});
+    assert.equal(provider.recover(dispatch),undefined,bad);
+    if(bad==='entry-bound')for(let i=0;i<256;i++)unlinkSync(join(directory,'bound-'+i));
+    if(bad==='symlink')unlinkSync(rollout);
+    if(existsSync(rollout))chmodSync(rollout,0o600);
+    writeFileSync(marker,markerBytes);
+  }
+  job.pid=originalPID;saveJob();writeFrames();
+  const recovery=provider.recover(dispatch);assert.equal(recovery.kind,'cancelled');assert.match(recovery.evidence,/interrupted/);
+  assert.equal(provider.native,undefined,'Recovery starts no Codex process');
+  const receipt=f.memory.reconcile(dispatch.id,recovery);assert.equal(receipt.status,'cancelled');await provider.cancelled(dispatch);
+  assert.equal(f.memory.active(),undefined);assert.equal(f.memory.read({session:f.session}).gaps[0].status,'cancelled');
+  const retained=JSON.parse(readFileSync(path,'utf8'));assert.equal(retained.terminalTurn.status,'interrupted');assert.equal(retained.terminalRecovery.turnId,job.turnId);assert.equal(existsSync(job.instance),false);
+});
+test('lost interrupted notifications settle as cancelled and unblock another session without replay',async t=>{
+  const f=fixture(t,'lost-interruption');f.observe();const other={...f.session,sessionId:randomUUID()};
+  f.memory.observe({session:other,deliveryId:randomUUID(),message:{text:'Other session remains independent.',authorship:'human'}});
+  const worker=new MemoryWorker(f.memory,{provider:f.provider});f.workers.push(worker);worker.wake();
+  await until(f.memory,other,packet=>packet.processedThrough===1);await worker.running;
+  assert.equal(f.memory.active(),undefined);assert.equal(f.memory.read({session:f.session}).processedThrough,1);
+  for(const session of [f.session,other])assert.equal(f.memory.read({session}).gaps[0].status,'cancelled');
+  const jobs=readdirSync(join(f.root,'runtime/session-memory-native/jobs')).map(n=>JSON.parse(readFileSync(join(f.root,'runtime/session-memory-native/jobs',n),'utf8')));
+  assert.equal(jobs.length,2,'One distinct invocation for each pending input, no old dispatch replay');
+  assert.ok(jobs.every(j=>j.receiptStatus==='cancelled' && j.terminalRecovery && !j.compatibilityFailure));
+});
+test('a missing terminal without qualified interruption evidence stays unknown with a memory-specific diagnostic',async t=>{
+  const f=fixture(t,'lost-terminal');f.observe();const worker=new MemoryWorker(f.memory,{provider:f.provider});f.workers.push(worker);worker.wake();
+  await until(f.memory,f.session,packet=>packet.pending[0]?.status==='unknown');await worker.running;await new Promise(setImmediate);await worker.running;
+  assert.equal(worker.status().state,'unknown');assert.match(worker.status().reason,/queued memory updates are paused/);assert.match(worker.status().reason,/normal conversation can continue/);
+  assert.doesNotMatch(worker.status().reason,/Codex .*requires/);
+  const active=f.memory.active(),job=JSON.parse(readFileSync(f.provider.jobPath(active.id),'utf8'));
+  assert.equal(job.compatibilityFailure,undefined);assert.match(job.memoryFailure,/terminal receipt/);assert.equal(f.provider.recover(f.memory.recoveryDispatch(active)),undefined);
 });
 test('journal bounds refuse a new checker before native startup and preserve retained evidence',async t=>{
   const f=fixture(t);f.observe();const dispatch=f.memory.claim(await f.provider.ready()),result=await f.provider.invoke(dispatch,new AbortController().signal);

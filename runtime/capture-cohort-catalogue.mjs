@@ -7,10 +7,18 @@ import {parseJson} from './wire.mjs';
 import {validateSurface} from './bindings.mjs';
 import {captureDirectory,capturePath} from './captures.mjs';
 import {withCohortIndex} from './capture-cohorts.mjs';
+import {managedMemberKey,managedCurrentPath} from './capture-managed-namespace.mjs';
 
 const identity=value=>({dev:String(value.dev),ino:String(value.ino),size:Number(value.size),mtimeNs:String(value.mtimeNs),ctimeNs:String(value.ctimeNs)});
 const same=(a,b)=>canonical(a)===canonical(b),verified=new Map();
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const summarySurface=value=>value.managedNamespace?'CaptureManagedCohortSummary':'CaptureCohortSummary';
+function physicalKey(summary,key){
+ if(!summary.managedNamespace)return key;
+ const {path,origin}=summary.managedNamespace;
+ if(!key.startsWith(path+'/')||key.slice(path.length+1).split('/').some(part=>!part||part==='.'||part==='..'))fail('IDENTITY_CONFLICT','Managed catalogue key is outside its original namespace');
+ return join(origin.path,key.slice(path.length+1));
+}
 function location(root,target,id,{create=false}={}){
  if(!uuid.test(id))fail('IDENTITY_CONFLICT','Cohort catalogue identity is not a UUID');
  return capturePath(capturePath(captureDirectory(root,target,{create}),'cohorts',{create}),'catalogue-'+id+'.sqlite');
@@ -47,7 +55,7 @@ export function readCatalogueOperation(root,target,manifest,selection={}){
    db.prepare('SELECT body FROM operations WHERE snapshot=? ORDER BY sequence DESC LIMIT 1').get(selection.snapshotId):
    db.prepare('SELECT body FROM operations ORDER BY sequence DESC LIMIT 1').get());
  const result=row?parseJson(row.body):manifest.cohorts?.find(value=>selection.operationId?value.operationId===selection.operationId:selection.snapshotId?value.snapshotId===selection.snapshotId:true);
- if(result){validateSurface('CaptureCohortSummary',result);if(!same(result.snapshot.target,target))fail('IDENTITY_CONFLICT','Indexed operation names another target');}
+ if(result){validateSurface(manifest.formatVersion===5?'CaptureManagedCohortSummary':'CaptureCohortSummary',result);if(!same(result.snapshot.target,target))fail('IDENTITY_CONFLICT','Indexed operation names another target');}
  return result;
 }
 
@@ -56,7 +64,7 @@ export function readCatalogueMember(root,target,manifest,path){
  return withCohortCatalogue(root,target,manifest.cohortCatalogue,db=>{
   const row=db.prepare('SELECT paths.position,operations.body FROM paths JOIN operations ON paths.operation=operations.id WHERE paths.path=?').get(path);
   if(!row)return;
-  const summary=parseJson(row.body);validateSurface('CaptureCohortSummary',summary);return {summary,position:row.position};
+  const summary=parseJson(row.body);validateSurface(manifest.formatVersion===5?'CaptureManagedCohortSummary':'CaptureCohortSummary',summary);return {summary,position:row.position};
  });
 }
 
@@ -72,9 +80,10 @@ export function protectCohortSources(root,target,manifest,snapshot){
    const summary=parseJson(entry.body);if(summary.operation!=='retire')continue;
    withCohortIndex(summary.snapshot,prior=>{
     for(const row of prior.prepare("SELECT position,path,body FROM members WHERE json_extract(body,'$.source.path') IS NOT NULL").iterate()){
-     const mapped=mapping.get(row.path);if(mapped?.operation!==summary.operationId||mapped.position!==row.position)continue;
+     const mapped=mapping.get(managedMemberKey(summary,row.path));if(mapped?.operation!==summary.operationId||mapped.position!==row.position)continue;
      const member=parseJson(row.body),source=member.source;
-     if(pathAt.get(source.path)||physicalAt.get(source.before.dev,source.before.ino))fail('FORBIDDEN','Selected cohort would retire the independent source of current exact member '+member.id+' from operation '+summary.operationId+'; materialize or explicitly settle that original obligation first');
+     const sourcePath=manifest.formatVersion===5?managedCurrentPath(manifest,managedMemberKey(summary,source.path)):source.path;
+     if(pathAt.get(sourcePath)||physicalAt.get(source.before.dev,source.before.ino))fail('FORBIDDEN','Selected cohort would retire the independent source of current exact member '+member.id+' from operation '+summary.operationId+'; materialize or explicitly settle that original obligation first');
     }
    });
   }
@@ -92,12 +101,12 @@ export function validateCatalogueSuccessor(root,target,before,after,summary){
   const checkOperation=row=>{oldOperations++;if(row.id===summary.operationId){replaced=true;return;}if(existing.get(row.id)?.body!==row.body)fail('IDENTITY_CONFLICT','Saved catalogue would discard or rewrite an earlier operation');};
   withCohortIndex(summary.snapshot,membership=>{
    const selected=summary.members?new Set(summary.members):undefined,memberAt=membership.prepare('SELECT id FROM members WHERE path=?');
-   const checkPath=row=>{oldPaths++;const member=memberAt.get(row.path);if(member&&(!selected||selected.has(member.id)))return;if(!same(mapped.get(row.path),{operation:row.operation,position:row.position}))fail('IDENTITY_CONFLICT','Saved catalogue would change an unrelated current member disposition');};
+   const checkPath=row=>{oldPaths++;const sameNamespace=!summary.managedNamespace||row.path.startsWith(summary.managedNamespace.path+'/'),member=sameNamespace?memberAt.get(physicalKey(summary,row.path)):undefined;if(member&&(!selected||selected.has(member.id)))return;if(!same(mapped.get(row.path),{operation:row.operation,position:row.position}))fail('IDENTITY_CONFLICT','Saved catalogue would change an unrelated current member disposition');};
    if(before?.cohortCatalogue)withCohortCatalogue(root,target,before.cohortCatalogue,prior=>{for(const row of prior.prepare('SELECT id,body FROM operations').iterate())checkOperation(row);for(const row of prior.prepare('SELECT path,operation,position FROM paths').iterate())checkPath(row);});
    else for(const value of before?.cohorts??[])checkOperation({id:value.operationId,body:canonical(value)});
    if(description.operations!==oldOperations+(replaced?0:1)||existing.get(summary.operationId)?.body!==canonical(summary))fail('IDENTITY_CONFLICT','Saved catalogue has missing, additional or changed operation identities');
    const query=summary.members?'SELECT path,position FROM members WHERE id IN ('+summary.members.map(()=>'?').join(',')+')':'SELECT path,position FROM members';
-   const checkSelected=prior=>{const present=prior?.prepare('SELECT 1 FROM paths WHERE path=?');for(const row of membership.prepare(query).iterate(...(summary.members??[]))){if(!same(mapped.get(row.path),{operation:summary.operationId,position:row.position}))fail('IDENTITY_CONFLICT','Saved catalogue selection differs from its original immutable members');if(!present?.get(row.path))newPaths++;}};
+   const checkSelected=prior=>{const present=prior?.prepare('SELECT 1 FROM paths WHERE path=?');for(const row of membership.prepare(query).iterate(...(summary.members??[]))){const key=managedMemberKey(summary,row.path);if(!same(mapped.get(key),{operation:summary.operationId,position:row.position}))fail('IDENTITY_CONFLICT','Saved catalogue selection differs from its original immutable members');if(!present?.get(key))newPaths++;}};
    if(before?.cohortCatalogue)withCohortCatalogue(root,target,before.cohortCatalogue,checkSelected);else checkSelected();
    if(current.prepare('SELECT count(*) AS n FROM paths').get().n!==oldPaths+newPaths)fail('IDENTITY_CONFLICT','Saved catalogue adds or drops unselected member availability');
   });
@@ -109,7 +118,8 @@ export function validateCatalogueSuccessor(root,target,before,after,summary){
  * prior operation and its original membership. Existing files are never edited.
  */
 export function appendCohortCatalogue(root,target,manifest,summary,id,{maximumBytes=1073741824}={}){
- validateSurface('CaptureCohortSummary',summary);
+ validateSurface(summarySurface(summary),summary);
+ if(manifest&&!!summary.managedNamespace!==(manifest.formatVersion===5))fail('IDENTITY_CONFLICT','A managed cohort cannot change the namespace representation of an existing disposition');
  const path=location(root,target,id,{create:true}),fd=openSync(path,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);closeSync(fd);
  const db=new DatabaseSync(path);let count=0;
  try{
@@ -124,7 +134,7 @@ export function appendCohortCatalogue(root,target,manifest,summary,id,{maximumBy
   insert.run(summary.operationId,summary.snapshotId,++count,canonical(summary));db.exec('COMMIT');
   db.exec('BEGIN IMMEDIATE');
   const put=db.prepare('INSERT OR REPLACE INTO paths VALUES(?,?,?)');
-  withCohortIndex(summary.snapshot,membership=>{const query=summary.members?'SELECT path,position FROM members WHERE id IN ('+summary.members.map(()=>'?').join(',')+') ORDER BY position':'SELECT path,position FROM members ORDER BY position';let n=0;for(const row of membership.prepare(query).iterate(...(summary.members??[]))){put.run(row.path,summary.operationId,row.position);n++;}if(summary.members&&n!==summary.members.length)fail('IDENTITY_CONFLICT','Catalogue selection differs from its original immutable member IDs');});
+  withCohortIndex(summary.snapshot,membership=>{const query=summary.members?'SELECT path,position FROM members WHERE id IN ('+summary.members.map(()=>'?').join(',')+') ORDER BY position':'SELECT path,position FROM members ORDER BY position';let n=0;for(const row of membership.prepare(query).iterate(...(summary.members??[]))){put.run(managedMemberKey(summary,row.path),summary.operationId,row.position);n++;}if(summary.members&&n!==summary.members.length)fail('IDENTITY_CONFLICT','Catalogue selection differs from its original immutable member IDs');});
   db.exec('COMMIT');
   const bytes=db.prepare('PRAGMA page_count').get().page_count*db.prepare('PRAGMA page_size').get().page_size;
   if(bytes>maximumBytes)fail('LIMIT_EXCEEDED','Cohort catalogue capacity reached; all previous history remains retained');

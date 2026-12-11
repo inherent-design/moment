@@ -1,6 +1,7 @@
 import {watch,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {MetadataSignals} from './metadata-signals.mjs';
 import {readPrivateJson,readPrivateBytes,replacePrivate} from './private-files.mjs';
 import {canonical,digest,fail} from './json.mjs';
 import {validateSurface} from './bindings.mjs';
@@ -25,7 +26,8 @@ export class HousekeepingBackground{
  constructor(root,preparation,domain,{now=()=>Date.now(),watchFiles=true,onChange=()=>{},instanceId=randomUUID(),backend}={}){
   Object.assign(this,{root,preparation,domain,now,onChange,instanceId,backend});this.configPath=join(root,'runtime/housekeeping-execution.json');this.statePath=join(root,'runtime/housekeeping/execution-state.json');this.state={state:'disabled',reason:'Background effects are disabled: no standing producer or explicit execution scope is enabled'};
   if(existsSync(this.statePath))try{this.load();}catch(error){this.state={state:'unavailable',reason:error.code??'Retained execution state requires inspection'};}
-  if(watchFiles)try{this.watcher=watch(join(root,'runtime'),(_event,name)=>{if(name?.toString()==='housekeeping-execution.json')this.reload();}).on('error',()=>this.unavailable('Execution configuration watch is unavailable'));}catch{this.unavailable('Execution configuration directory is unavailable');return;}
+  this.onConfigurationSignal=()=>this.reload();this.signals=new MetadataSignals({automatic:watchFiles});this.signals.select([{path:this.configPath,notify:this.onConfigurationSignal}]);
+  if(watchFiles)try{this.watcher=watch(join(root,'runtime'),(_event,name)=>{if(name?.toString()==='housekeeping-execution.json')this.reload();}).on('error',()=>{this.watchIssue='Configuration notifications unavailable; bounded metadata reconciliation remains active';});}catch{this.watchIssue='Configuration notifications unavailable; bounded metadata reconciliation remains active';}
   this.reload();
  }
  load(){
@@ -41,7 +43,7 @@ export class HousekeepingBackground{
  save(){const bytes=canonical(this.ensure())+'\n';if(Buffer.byteLength(bytes)>131072)fail('LIMIT_EXCEEDED','Execution queue exceeds128KiB; preserve current recovery');replacePrivate(this.statePath,bytes);}
  unavailable(reason){this.config=undefined;this.state={state:'unavailable',reason};this.onChange();}
  reload(){
-  if(this.closed)return;
+  if(this.closed)return;this.signals.select([{path:this.configPath,notify:this.onConfigurationSignal}],{refresh:true});
   try{
    if(!this.saved&&existsSync(this.statePath))this.load();
    const raw=existsSync(this.configPath)?readPrivateBytes(this.configPath,65536):undefined,explicit=raw?configuration(parseJson(raw.toString('utf8'))):undefined;
@@ -55,7 +57,11 @@ export class HousekeepingBackground{
   }catch(error){this.unavailable(error.code??'Execution configuration is unavailable');}
  }
  foreground(){return (this.preparation.foreground?.size??0)>0||this.preparation.ledger?.status().reservations.some(row=>!row.holder.startsWith('maintenance:'));}
- wake(){if(this.closed||this.state.state==='unavailable'||!this.config?.enabled&&!this.preparation.family?.needsRefresh()||this.running||this.scheduled)return;this.scheduled=setImmediate(()=>{this.scheduled=undefined;this.running=this.drain().finally(()=>{this.running=undefined;this.onChange();});});}
+ wake(){
+  if(this.closed||this.state.state==='unavailable'||!this.config?.enabled&&!this.preparation.family?.needsRefresh())return;
+  if(this.running){this.wakePending=true;return;}if(this.scheduled)return;
+  this.scheduled=setImmediate(()=>{this.scheduled=undefined;this.running=this.drain().finally(()=>{this.running=undefined;const pending=this.wakePending;this.wakePending=false;this.onChange();if(pending)this.wake();});});
+ }
  nextDelay(){return this.closed||this.state.state==='unavailable'||!this.config?.enabled&&!this.preparation.family?.config?.enabled?null:Math.max(0,Math.ceil(Math.min(this.nextReconcile??Infinity,this.budgetUntil??Infinity)-this.now()));}
  maintain(){const selected=this.config?.enabled?this.config:this.preparation.family?.config;if(this.closed||this.state.state==='unavailable'||!selected?.enabled)return;if(this.now()>=(this.nextReconcile??Infinity)){this.nextReconcile=this.now()+selected.reconciliationMillis;this.wake();}if(this.now()>=(this.budgetUntil??Infinity)){this.budgetUntil=undefined;this.wake();}}
  async drain(){
@@ -117,8 +123,8 @@ export class HousekeepingBackground{
   }
  }
  status(){
-  const value={...this.state,pressure:this.saved?.pressure??false,jobs:Object.entries(this.saved?.jobs??{}).map(([id,job])=>({id,phase:job.phase,...(job.current?{occurrenceId:job.current.request.id,journalPath:join(this.root,'runtime/housekeeping','effect-'+job.current.request.id+'.json')}:{ }),...(job.reason?{reason:job.reason}:{}),...(job.errorCode?{errorCode:job.errorCode}:{})})),limitations:limits};validateSurface('HousekeepingExecutionStatus',value);return value;
+  const value={...this.state,...(this.watchIssue?{reason:this.state.reason+'; '+this.watchIssue}:{}),pressure:this.saved?.pressure??false,jobs:Object.entries(this.saved?.jobs??{}).map(([id,job])=>({id,phase:job.phase,...(job.current?{occurrenceId:job.current.request.id,journalPath:join(this.root,'runtime/housekeeping','effect-'+job.current.request.id+'.json')}:{ }),...(job.reason?{reason:job.reason}:{}),...(job.errorCode?{errorCode:job.errorCode}:{})})),limitations:limits};validateSurface('HousekeepingExecutionStatus',value);return value;
  }
  async idle(){while(this.scheduled||this.running){if(this.scheduled)await new Promise(resolve=>setImmediate(resolve));if(this.running)await this.running;}}
- async close(){this.closed=true;clearImmediate(this.scheduled);this.scheduled=undefined;this.watcher?.close();if(this.running)await this.running;}
+ async close(){this.closed=true;this.signals?.close();clearImmediate(this.scheduled);this.scheduled=undefined;this.watcher?.close();if(this.running)await this.running;}
 }

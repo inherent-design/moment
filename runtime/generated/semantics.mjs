@@ -180,6 +180,178 @@ function io_eff(k, run) {
 // Program
 // =======
 
+function $collections_contains_fold($0, $1, $2) {
+  for (;;) {
+    {
+      const _values_0 = $0;
+      const _needle_0 = $1;
+      const _hit_0 = $2;
+      if (_values_0.$ === "Nil") {
+        return _hit_0;
+      } else {
+        const _head_0 = _values_0["head"];
+        const _tail_0 = _values_0["tail"];
+        const _x_0 = $$String_eq(_head_0, _needle_0);
+        $0 = _tail_0;
+        $1 = _needle_0;
+        $2 = (_hit_0 || _x_0);
+        continue;
+      }
+    }
+  }
+}
+
+function $collections_contains(_values_0, _needle_0) {
+  return $collections_contains_fold(_values_0, _needle_0, false);
+}
+
+function $collections_subset_fold($0, $1, $2) {
+  for (;;) {
+    {
+      const _values_0 = $0;
+      const _parent_0 = $1;
+      const _accepted_0 = $2;
+      if (_values_0.$ === "Nil") {
+        return _accepted_0;
+      } else {
+        const _head_0 = _values_0["head"];
+        const _tail_0 = _values_0["tail"];
+        $0 = _tail_0;
+        $1 = _parent_0;
+        $2 = $$Bool_and(_accepted_0, $$collections_contains(_parent_0, _head_0));
+        continue;
+      }
+    }
+  }
+}
+
+function $collections_subset(_values_0, _parent_0) {
+  return $collections_subset_fold(_values_0, _parent_0, true);
+}
+
+function $collections_unique_fold($0, $1, $2) {
+  for (;;) {
+    {
+      const _values_0 = $0;
+      const _seen_0 = $1;
+      const _reversed_0 = $2;
+      if (_values_0.$ === "Nil") {
+        return $List_reverse(_reversed_0);
+      } else {
+        const _head_0 = _values_0["head"];
+        const _tail_0 = _values_0["tail"];
+        const _value_0 = _head_0;
+        const _present_0 = $$collections_contains(_seen_0, _value_0);
+        $0 = _tail_0;
+        $1 = $$Bool_pick(_present_0, _seen_0, {$: "Con", "head": _value_0, "tail": _seen_0});
+        $2 = $$Bool_pick(_present_0, _reversed_0, {$: "Con", "head": _value_0, "tail": _reversed_0});
+        continue;
+      }
+    }
+  }
+}
+
+function $collections_union(_left_0, _right_0) {
+  return $collections_unique_fold($$List_append(_left_0, _right_0), {$: "Nil"}, {$: "Nil"});
+}
+
+function $collections_intersection_fold($0, $1, $2) {
+  for (;;) {
+    {
+      const _values_0 = $0;
+      const _allowed_0 = $1;
+      const _reversed_0 = $2;
+      if (_values_0.$ === "Nil") {
+        return $List_reverse(_reversed_0);
+      } else {
+        const _head_0 = _values_0["head"];
+        const _tail_0 = _values_0["tail"];
+        const _value_0 = _head_0;
+        $0 = _tail_0;
+        $1 = _allowed_0;
+        $2 = $$Bool_pick($$collections_contains(_allowed_0, _value_0), {$: "Con", "head": _value_0, "tail": _reversed_0}, _reversed_0);
+        continue;
+      }
+    }
+  }
+}
+
+function $collections_intersection(_values_0, _allowed_0) {
+  return $collections_intersection_fold(_values_0, _allowed_0, {$: "Nil"});
+}
+
+function $collections_unseen_fold($0, $1, $2) {
+  for (;;) {
+    {
+      const _values_0 = $0;
+      const _seen_0 = $1;
+      const _reversed_0 = $2;
+      if (_values_0.$ === "Nil") {
+        return _reversed_0;
+      } else {
+        const _head_0 = _values_0["head"];
+        const _tail_0 = _values_0["tail"];
+        const _value_0 = _head_0;
+        $0 = _tail_0;
+        $1 = _seen_0;
+        $2 = $$Bool_pick($$collections_contains(_seen_0, _value_0), _reversed_0, {$: "Con", "head": _value_0, "tail": _reversed_0});
+        continue;
+      }
+    }
+  }
+}
+
+function $composition_publish(_allowed_0, _old_0, _candidate_0) {
+  return $Bool_pick(_allowed_0, _candidate_0, _old_0);
+}
+
+function $composition_guards(_left_0, _right_0) {
+  return $Bool_and(_left_0, _right_0);
+}
+
+function $composition_has_key(_key_0, _versions_0) {
+  if (_versions_0.$ === "Nil") {
+    return false;
+  } else {
+    const _t_0 = _versions_0["head"];
+    const _actual_0 = _t_0["key"];
+    const _tail_0 = _versions_0["tail"];
+    const _x_0 = $$String_eq(_key_0, _actual_0);
+    const _x_1 = $$composition_has_key(_key_0, _tail_0);
+    return (_x_0 || _x_1);
+  }
+}
+
+function $composition_consistent(_key_0, _revision_0, _versions_0) {
+  if (_versions_0.$ === "Nil") {
+    return true;
+  } else {
+    const _t_0 = _versions_0["head"];
+    const _actual_0 = _t_0["key"];
+    const _value_0 = _t_0["revision"];
+    const _tail_0 = _versions_0["tail"];
+    const _x_0 = $$Bool_not($$String_eq(_key_0, _actual_0));
+    const _x_1 = $$String_eq(_revision_0, _value_0);
+    return $Bool_and((_x_0 || _x_1), $$composition_consistent(_key_0, _revision_0, _tail_0));
+  }
+}
+
+function $composition_one_current(_key_0, _revision_0, _versions_0) {
+  return $Bool_and($$composition_has_key(_key_0, _versions_0), $$composition_consistent(_key_0, _revision_0, _versions_0));
+}
+
+function $composition_fresh(_required_0, _actual_0) {
+  if (_required_0.$ === "Nil") {
+    return true;
+  } else {
+    const _t_0 = _required_0["head"];
+    const _key_0 = _t_0["key"];
+    const _revision_0 = _t_0["revision"];
+    const _tail_0 = _required_0["tail"];
+    return $Bool_and($$composition_one_current(_key_0, _revision_0, _actual_0), $$composition_fresh(_tail_0, _actual_0));
+  }
+}
+
 function $execution_terminal(_state_0) {
   if (_state_0.$ === "RunSucceeded") {
     return true;
@@ -318,353 +490,6 @@ function $execution_step(_state_0, _action_0) {
       return {$: "RunNotUncertain"};
     }
   }
-}
-
-function $topology_unpack(_pair_0, _continuation_0) {
-  const _a_0 = _pair_0["fst"];
-  const _b_0 = _pair_0["snd"];
-  return run_tail(_continuation_0(_a_0), _b_0);
-}
-
-function $topology_parent_allows(_exclusive_0, _old_0, _target_0) {
-  const _x_0 = ((_target_0 + 1) >>> 0);
-  const _x_1 = (_old_0 === 0);
-  const _x_2 = (_old_0 === _x_0);
-  const _x_3 = $$Bool_not(_exclusive_0);
-  const _x_4 = (_x_1 || _x_2);
-  return (_x_3 || _x_4);
-}
-
-function $topology_enqueue(_hit_0, _item_0, _rest_0) {
-  if (_hit_0) {
-    return {$: "Con", "head": _item_0, "tail": _rest_0};
-  } else {
-    return _rest_0;
-  }
-}
-
-function $topology_add_checked(_allowed_0, _source_0, _target_0, _count_0, _degree_0, _next_0, _parent_0) {
-  if (!_allowed_0) {
-    return {$: "TopBadParents"};
-  } else {
-    const _x_0 = ((_count_0 + 1) >>> 0);
-    const _degree_1 = (_degree_0[_target_0 % _degree_0.length] = _x_0, _degree_0);
-    const _x_1 = ((_target_0 + 1) >>> 0);
-    const _parent_1 = (_parent_0[_source_0 % _parent_0.length] = _x_1, _parent_0);
-    return $topology_unpack(tup_new(_next_0, _next_0[_source_0 % _next_0.length]), run_clo($topology_add_checked_c0(_target_0,_parent_1,_degree_1,_source_0)));
-  }
-}
-
-function $topology_add_checked_c0(_target_0,_parent_1,_degree_1,_source_0) {
-  return (_x_2) => {
-    return run_clo($topology_add_checked_c1(_target_0,_parent_1,_degree_1,_source_0,_x_2));
-  }
-}
-function $topology_add_checked_c1(_target_0,_parent_1,_degree_1,_source_0,_x_2) {
-  return (_x_3) => {
-    const _x_4 = {$: "Con", "head": _target_0, "tail": _x_3};
-    return {$: "TopBuilt", "degree": _degree_1, "next": (_x_2[_source_0 % _x_2.length] = _x_4, _x_2), "parent": _parent_1};
-  }
-}
-function $topology_add_indexed(_valid_0, _exclusive_0, _source_0, _target_0, _degree_0, _next_0, _parent_0) {
-  if (!_valid_0) {
-    return {$: "TopBadIndex"};
-  } else {
-    return $topology_unpack(tup_new(_degree_0, _degree_0[_target_0 % _degree_0.length]), run_clo($topology_add_indexed_c0(_parent_0,_source_0,_target_0,_exclusive_0,_next_0)));
-  }
-}
-
-function $topology_add_indexed_c0(_parent_0,_source_0,_target_0,_exclusive_0,_next_0) {
-  return (_x_0) => {
-    return run_clo($topology_add_indexed_c1(_parent_0,_source_0,_x_0,_target_0,_exclusive_0,_next_0));
-  }
-}
-function $topology_add_indexed_c1(_parent_0,_source_0,_x_0,_target_0,_exclusive_0,_next_0) {
-  return (_x_1) => {
-    return $topology_unpack(tup_new(_parent_0, _parent_0[_source_0 % _parent_0.length]), run_clo($topology_add_indexed_c2(_source_0,_x_1,_x_0,_target_0,_exclusive_0,_next_0)));
-  }
-}
-function $topology_add_indexed_c2(_source_0,_x_1,_x_0,_target_0,_exclusive_0,_next_0) {
-  return (_x_2) => {
-    return run_clo($topology_add_indexed_c3(_source_0,_x_1,_x_0,_target_0,_exclusive_0,_x_2,_next_0));
-  }
-}
-function $topology_add_indexed_c3(_source_0,_x_1,_x_0,_target_0,_exclusive_0,_x_2,_next_0) {
-  return (_x_3) => {
-    return $topology_add_checked($$topology_parent_allows(_exclusive_0, _x_3, _target_0), _source_0, _target_0, _x_1, _x_0, _next_0, _x_2);
-  }
-}
-function $topology_add(_state_0, _edge_0, _exclusive_0, _size_0) {
-  if (_state_0.$ === "TopBadParents") {
-    const _source_0 = _edge_0["source"];
-    const _target_0 = _edge_0["target"];
-    return $Bool_pick($$Bool_and((_source_0 < _size_0), (_target_0 < _size_0)), {$: "TopBadParents"}, {$: "TopBadIndex"});
-  } else if (_state_0.$ === "TopBadIndex") {
-    return {$: "TopBadIndex"};
-  } else {
-    const _degree_0 = _state_0["degree"];
-    const _next_0 = _state_0["next"];
-    const _parent_0 = _state_0["parent"];
-    const _a_0 = _edge_0["source"];
-    const _b_0 = _edge_0["target"];
-    const _source_1 = _a_0;
-    const _target_1 = _b_0;
-    return $topology_add_indexed($$Bool_and((_source_1 < _size_0), (_target_1 < _size_0)), _exclusive_0, _source_1, _target_1, _degree_0, _next_0, _parent_0);
-  }
-}
-
-function $topology_prepare($0, $1, $2, $3) {
-  for (;;) {
-    {
-      const _edges_0 = $0;
-      const _state_0 = $1;
-      const _exclusive_0 = $2;
-      const _size_0 = $3;
-      if (_edges_0.$ === "Nil") {
-        return _state_0;
-      } else {
-        const _head_0 = _edges_0["head"];
-        const _tail_0 = _edges_0["tail"];
-        $0 = _tail_0;
-        $1 = $$topology_add(_state_0, _head_0, _exclusive_0, _size_0);
-        $2 = _exclusive_0;
-        $3 = _size_0;
-        continue;
-      }
-    }
-  }
-}
-
-function $topology_zeros(_fuel_0, _index_0, _degree_0, _queue_0) {
-  if (_fuel_0 == 0) {
-    return {$: "Tuple", "fst": _degree_0, "snd": _queue_0};
-  } else {
-    const _rest_0 = (_fuel_0 - 1);
-    return $topology_unpack(tup_new(_degree_0, _degree_0[_index_0 % _degree_0.length]), run_clo($topology_zeros_c0(_index_0,_queue_0,_rest_0)));
-  }
-}
-
-function $topology_zeros_c0(_index_0,_queue_0,_rest_0) {
-  return (_x_0) => {
-    return run_clo($topology_zeros_c1(_index_0,_queue_0,_x_0,_rest_0));
-  }
-}
-function $topology_zeros_c1(_index_0,_queue_0,_x_0,_rest_0) {
-  return (_x_1) => {
-    return $topology_zeros(_rest_0, ((_index_0 + 1) >>> 0), _x_0, $$topology_enqueue((_x_1 === 0), _index_0, _queue_0));
-  }
-}
-function $topology_release_one(_target_0, _queue_0, _pair_0) {
-  const _degree_0 = _pair_0["fst"];
-  const _count_0 = _pair_0["snd"];
-  const _x_0 = ((_count_0 - 1) >>> 0);
-  const _degree_1 = (_degree_0[_target_0 % _degree_0.length] = _x_0, _degree_0);
-  return {$: "Tuple", "fst": _degree_1, "snd": $$topology_enqueue((_count_0 === 1), _target_0, _queue_0)};
-}
-
-function $topology_release(_targets_0, _degree_0, _queue_0) {
-  if (_targets_0.$ === "Nil") {
-    return {$: "Tuple", "fst": _degree_0, "snd": _queue_0};
-  } else {
-    const _head_0 = _targets_0["head"];
-    const _tail_0 = _targets_0["tail"];
-    const _target_0 = _head_0;
-    return $topology_unpack($$topology_release_one(_target_0, _queue_0, tup_new(_degree_0, _degree_0[_target_0 % _degree_0.length])), run_clo($topology_release_c0(_tail_0)));
-  }
-}
-
-function $topology_release_c0(_tail_0) {
-  return (_x_0) => {
-    return run_clo($topology_release_c1(_x_0,_tail_0));
-  }
-}
-function $topology_release_c1(_x_0,_tail_0) {
-  return (_x_1) => {
-    return $topology_release(_tail_0, _x_0, _x_1);
-  }
-}
-function $topology_walk(_fuel_0, _queue_0, _count_0, _degree_0, _next_0, _rank_0) {
-  if (_fuel_0 == 0) {
-    return {$: "TopExhausted"};
-  } else {
-    const _rest_0 = (_fuel_0 - 1);
-    if (_queue_0.$ === "Nil") {
-      return {$: "TopSorted", "rank": _rank_0, "visited": _count_0};
-    } else {
-      const _head_0 = _queue_0["head"];
-      const _tail_0 = _queue_0["tail"];
-      const _node_0 = _head_0;
-      const _rank_1 = (_rank_0[_node_0 % _rank_0.length] = _count_0, _rank_0);
-      return $topology_unpack(tup_new(_next_0, _next_0[_node_0 % _next_0.length]), run_clo($topology_walk_c0(_degree_0,_rest_0,_rank_1,_tail_0,_count_0)));
-    }
-  }
-}
-
-function $topology_walk_c0(_degree_0,_rest_0,_rank_1,_tail_0,_count_0) {
-  return (_x_0) => {
-    return run_clo($topology_walk_c1(_degree_0,_rest_0,_rank_1,_tail_0,_x_0,_count_0));
-  }
-}
-function $topology_walk_c1(_degree_0,_rest_0,_rank_1,_tail_0,_x_0,_count_0) {
-  return (_x_1) => {
-    return $topology_unpack($$topology_release(_x_1, _degree_0, _tail_0), run_clo($topology_walk_c2(_rest_0,_rank_1,_x_0,_count_0)));
-  }
-}
-function $topology_walk_c2(_rest_0,_rank_1,_x_0,_count_0) {
-  return (_x_2) => {
-    return run_clo($topology_walk_c3(_rest_0,_rank_1,_x_0,_x_2,_count_0));
-  }
-}
-function $topology_walk_c3(_rest_0,_rank_1,_x_0,_x_2,_count_0) {
-  return (_x_3) => {
-    return $topology_walk(_rest_0, _x_3, ((_count_0 + 1) >>> 0), _x_2, _x_0, _rank_1);
-  }
-}
-function $topology_certify(_edges_0, _rank_0, _valid_0) {
-  if (_edges_0.$ === "Nil") {
-    return $Bool_pick(_valid_0, {$: "TopGood"}, {$: "TopInvalid"});
-  } else {
-    const _t_0 = _edges_0["head"];
-    const _source_0 = _t_0["source"];
-    const _target_0 = _t_0["target"];
-    const _tail_0 = _edges_0["tail"];
-    return $topology_unpack(tup_new(_rank_0, _rank_0[_source_0 % _rank_0.length]), run_clo($topology_certify_c0(_target_0,_tail_0,_valid_0)));
-  }
-}
-
-function $topology_certify_c0(_target_0,_tail_0,_valid_0) {
-  return (_x_0) => {
-    return run_clo($topology_certify_c1(_x_0,_target_0,_tail_0,_valid_0));
-  }
-}
-function $topology_certify_c1(_x_0,_target_0,_tail_0,_valid_0) {
-  return (_x_1) => {
-    return $topology_unpack(tup_new(_x_0, _x_0[_target_0 % _x_0.length]), run_clo($topology_certify_c2(_x_1,_tail_0,_valid_0)));
-  }
-}
-function $topology_certify_c2(_x_1,_tail_0,_valid_0) {
-  return (_x_2) => {
-    return run_clo($topology_certify_c3(_x_2,_x_1,_tail_0,_valid_0));
-  }
-}
-function $topology_certify_c3(_x_2,_x_1,_tail_0,_valid_0) {
-  return (_x_3) => {
-    return $topology_certify(_tail_0, _x_2, $$Bool_and(_valid_0, (_x_1 < _x_3)));
-  }
-}
-function $topology_finish_count(_complete_0, _edges_0, _rank_0) {
-  if (!_complete_0) {
-    return {$: "TopCycle"};
-  } else {
-    return $topology_certify(_edges_0, _rank_0, true);
-  }
-}
-
-function $topology_finish(_sorted_0, _size_0, _edges_0) {
-  if (_sorted_0.$ === "TopExhausted") {
-    return {$: "TopInvalid"};
-  } else {
-    const _rank_0 = _sorted_0["rank"];
-    const _visited_0 = _sorted_0["visited"];
-    return $topology_finish_count((_visited_0 === _size_0), _edges_0, _rank_0);
-  }
-}
-
-function $topology_start(_state_0, _size_0, _edges_0, _rank_0) {
-  if (_state_0.$ === "TopBadParents") {
-    return {$: "TopParents"};
-  } else if (_state_0.$ === "TopBadIndex") {
-    return {$: "TopInvalid"};
-  } else {
-    const _degree_0 = _state_0["degree"];
-    const _next_0 = _state_0["next"];
-    return $topology_unpack($$topology_zeros((_size_0 ), 0, _degree_0, {$: "Nil"}), run_clo($topology_start_c0(_edges_0,_rank_0,_next_0,_size_0)));
-  }
-}
-
-function $topology_start_c0(_edges_0,_rank_0,_next_0,_size_0) {
-  return (_x_0) => {
-    return run_clo($topology_start_c1(_edges_0,_x_0,_rank_0,_next_0,_size_0));
-  }
-}
-function $topology_start_c1(_edges_0,_x_0,_rank_0,_next_0,_size_0) {
-  return (_x_1) => {
-    const _x_2 = (_size_0 );
-    return $topology_finish($$topology_walk(nat_chk(_x_2 + 1), _x_1, 0, _x_0, _next_0, _rank_0), _size_0, _edges_0);
-  }
-}
-function $topology_check(_exclusive_0, _size_0, _edges_0, _degree_0, _next_0, _parent_0, _rank_0) {
-  return $topology_start($$topology_prepare(_edges_0, {$: "TopBuilt", "degree": _degree_0, "next": _next_0, "parent": _parent_0}, _exclusive_0, _size_0), _size_0, _edges_0, _rank_0);
-}
-
-function $topology_project(_active_0, _structural_0, _temporal_0, _context_0, _perspective_0, _framed_0, _frame_0, _child_0, _parent_0, _earlier_0, _later_0) {
-  return $Bool_pick(_active_0, $$Bool_pick(_structural_0, {$: "TopWithin", "scope": _perspective_0, "source": _child_0, "target": _parent_0}, $$Bool_pick(_temporal_0, {$: "TopBefore", "scope": $$Bool_pick(_framed_0, _frame_0, _context_0), "source": _earlier_0, "target": _later_0}, {$: "TopSkip"})), {$: "TopSkip"});
-}
-
-function $topology_combine_child(_result_0, _rest_0) {
-  if (_result_0.$ === "TopInvalid") {
-    if (_rest_0.$ === "TopInvalid") {
-      return {$: "TopInvalid"};
-    } else if (_rest_0.$ === "TopParents") {
-      return {$: "TopInvalid"};
-    } else if (_rest_0.$ === "TopCycle") {
-      return {$: "TopInvalid"};
-    } else {
-      return {$: "TopInvalid"};
-    }
-  } else if (_result_0.$ === "TopParents") {
-    if (_rest_0.$ === "TopInvalid") {
-      return {$: "TopInvalid"};
-    } else if (_rest_0.$ === "TopParents") {
-      return {$: "TopParents"};
-    } else if (_rest_0.$ === "TopCycle") {
-      return {$: "TopParents"};
-    } else {
-      return {$: "TopParents"};
-    }
-  } else if (_result_0.$ === "TopCycle") {
-    if (_rest_0.$ === "TopInvalid") {
-      return {$: "TopInvalid"};
-    } else if (_rest_0.$ === "TopParents") {
-      return {$: "TopParents"};
-    } else if (_rest_0.$ === "TopCycle") {
-      return {$: "TopCycle"};
-    } else {
-      return {$: "TopCycle"};
-    }
-  } else {
-    if (_rest_0.$ === "TopInvalid") {
-      return {$: "TopInvalid"};
-    } else if (_rest_0.$ === "TopParents") {
-      return {$: "TopParents"};
-    } else if (_rest_0.$ === "TopCycle") {
-      return {$: "TopCycle"};
-    } else {
-      return {$: "TopGood"};
-    }
-  }
-}
-
-function $topology_combine_fold($0, $1) {
-  for (;;) {
-    {
-      const _results_0 = $0;
-      const _accumulated_0 = $1;
-      if (_results_0.$ === "Nil") {
-        return _accumulated_0;
-      } else {
-        const _head_0 = _results_0["head"];
-        const _tail_0 = _results_0["tail"];
-        $0 = _tail_0;
-        $1 = $$topology_combine_child(_accumulated_0, _head_0);
-        continue;
-      }
-    }
-  }
-}
-
-function $topology_combine(_results_0) {
-  return $topology_combine_fold(_results_0, {$: "TopGood"});
 }
 
 function $accounting_zero() {
@@ -931,36 +756,131 @@ function $accounting_available(_envelopes_0) {
   }
 }
 
-function $collections_contains_fold($0, $1, $2) {
+function $captures_cohort_window(_snapshot_0, _current_0, _budget_0, _cursor_0, _total_0) {
+  return $Bool_pick(_snapshot_0, $$Bool_pick($$accounting_le(_cursor_0, _total_0), $$Bool_pick($$accounting_equal(_cursor_0, _total_0), "membership-exhausted", $$Bool_pick(_current_0, $$Bool_pick(_budget_0, "ready", "yielded"), "needs-recovery")), "invalid-cursor"), "different-snapshot");
+}
+
+function $captures_cohort_tune(_current_0, _ceiling_0, _slow_0, _fast_0) {
+  const _bounded_0 = $$Bool_pick((_ceiling_0 < _current_0), _ceiling_0, _current_0);
+  const _halved_0 = (2 === 0 ? 0 : (_bounded_0 / 2) >>> 0);
+  return $Bool_pick(_slow_0, $$Bool_pick((_halved_0 === 0), 1, _halved_0), $$Bool_pick($$Bool_and(_fast_0, (_bounded_0 < _ceiling_0)), ((_bounded_0 + 1) >>> 0), _bounded_0));
+}
+
+function $captures_assessment(_enabled_0, _changed_0, _budget_0) {
+  return $Bool_and(_enabled_0, $$Bool_and(_changed_0, _budget_0));
+}
+
+function $captures_protected_parts() {
+  return {$: "Con", "head": "state", "tail": {$: "Con", "head": "recipient-state", "tail": {$: "Con", "head": "recovery", "tail": {$: "Con", "head": "runtime", "tail": {$: "Con", "head": "retention", "tail": {$: "Con", "head": "storage-minimization", "tail": {$: "Con", "head": "world", "tail": {$: "Con", "head": "worlds", "tail": {$: "Con", "head": "saves", "tail": {$: "Con", "head": "backups", "tail": {$: "Con", "head": "lods", "tail": {$: "Nil"}}}}}}}}}}}};
+}
+
+function $captures_protected_kind(_kind_0) {
+  return $collections_contains({$: "Con", "head": "authored", "tail": {$: "Con", "head": "world", "tail": {$: "Con", "head": "state", "tail": {$: "Con", "head": "recovery", "tail": {$: "Con", "head": "private", "tail": {$: "Nil"}}}}}}, _kind_0);
+}
+
+function $captures_protection(_kind_0, _pins_0) {
+  const _x_0 = $$captures_protected_kind(_kind_0);
+  const _x_1 = $$Bool_not($$accounting_equal(_pins_0, $$accounting_zero()));
+  return (_x_0 || _x_1);
+}
+
+function $captures_world_released(_declared_0, _evidence_0, _released_0, _loss_0, _capacity_0) {
+  return $Bool_and(_declared_0, $$Bool_and(_evidence_0, $$Bool_and(_released_0, $$Bool_and(_loss_0, _capacity_0))));
+}
+
+function $captures_lifecycle_protection(_kind_0, _pins_0, _path_0, _world_0) {
+  const _x_0 = $$captures_protected_kind(_kind_0);
+  const _x_1 = $$Bool_not($$accounting_equal(_pins_0, $$accounting_zero()));
+  const _x_2 = $$Bool_and((_x_0 || _path_0), $$Bool_not($$Bool_and($$String_eq(_kind_0, "world"), _world_0)));
+  return (_x_1 || _x_2);
+}
+
+function $captures_protected_path(_parts_0) {
+  return $Bool_not($$List_is_empty($$collections_intersection(_parts_0, $$captures_protected_parts())));
+}
+
+function $captures_excluded(_container_0, _under_0, _contains_0) {
+  const _x_0 = $$Bool_and($$Bool_not(_container_0), _contains_0);
+  return (_under_0 || _x_0);
+}
+
+function $captures_local_representation(_kind_0) {
+  return $collections_contains({$: "Con", "head": "present", "tail": {$: "Con", "head": "exact-shared", "tail": {$: "Nil"}}}, _kind_0);
+}
+
+function $captures_protected_availability(_kind_0, _availability_0) {
+  const _x_0 = $$Bool_not($$captures_protected_kind(_kind_0));
+  const _x_1 = $$String_eq(_availability_0, "present");
+  return (_x_0 || _x_1);
+}
+
+function $captures_observation(_kind_0, _present_0, _archive_0) {
+  const _x_0 = $$String_eq(_kind_0, "intentionally-retired");
+  const _x_1 = $$String_eq(_kind_0, "referenced");
+  const _x_2 = $$String_eq(_kind_0, "packed");
+  const _x_3 = $$String_eq(_kind_0, "referenced");
+  return $Bool_pick(_present_0, $$Bool_pick((_x_0 || _x_1), "unexpectedly-present", "present-unverified"), $$Bool_pick($$Bool_and((_x_2 || _x_3), _archive_0), "materialization-required", "absent"));
+}
+
+function $captures_protected_payload(_kind_0, _pins_0, _parts_0, _allowed_0) {
+  const _x_0 = $$captures_protection(_kind_0, _pins_0);
+  const _x_1 = $$captures_protected_path(_parts_0);
+  const _x_2 = $$Bool_not($$collections_contains(_allowed_0, _kind_0));
+  const _x_3 = (_x_0 || _x_1);
+  return (_x_2 || _x_3);
+}
+
+function $captures_candidate(_source_0, _target_0, _allowed_0, _used_0, _maximum_0) {
+  const _a_0 = _source_0["id"];
+  const _ak_0 = _source_0["kind"];
+  const _av_0 = _source_0["availability"];
+  const _ad_0 = _source_0["digest"];
+  const _ab_0 = _source_0["bytes"];
+  const _ap_0 = _source_0["pins"];
+  const _ax_0 = _source_0["parts"];
+  const _b_0 = _target_0["id"];
+  const _bk_0 = _target_0["kind"];
+  const _bv_0 = _target_0["availability"];
+  const _bd_0 = _target_0["digest"];
+  const _bb_0 = _target_0["bytes"];
+  const _bp_0 = _target_0["pins"];
+  const _bx_0 = _target_0["parts"];
+  const _x_0 = $$captures_protected_payload(_ak_0, _ap_0, _ax_0, _allowed_0);
+  const _x_1 = $$captures_protected_payload(_bk_0, _bp_0, _bx_0, _allowed_0);
+  const _x_2 = $$String_eq(_a_0, _b_0);
+  const _x_3 = (_x_0 || _x_1);
+  return $Bool_pick((_x_2 || _x_3), {$: "CaptureCandidateProtected"}, $$Bool_pick($$Bool_not($$Bool_and($$captures_local_representation(_av_0), $$captures_local_representation(_bv_0))), {$: "CaptureCandidateAbsent"}, $$Bool_pick($$Bool_not($$Bool_and($$String_eq(_ad_0, _bd_0), $$accounting_equal(_ab_0, _bb_0))), {$: "CaptureCandidateDifferent"}, $$Bool_pick($$accounting_fits($$accounting_accumulate(_used_0, _bb_0), _maximum_0), {$: "CaptureCandidateReady"}, {$: "CaptureCandidateBudget"}))));
+}
+
+function $captures_observed_pair(_source_0, _target_0, _a_0, _b_0) {
+  const _sd_0 = _source_0["digest"];
+  const _sb_0 = _source_0["bytes"];
+  const _td_0 = _target_0["digest"];
+  const _tb_0 = _target_0["bytes"];
+  const _ad_0 = _a_0["digest"];
+  const _ab_0 = _a_0["bytes"];
+  const _am_0 = _a_0["mode"];
+  const _au_0 = _a_0["uid"];
+  const _ag_0 = _a_0["gid"];
+  const _af_0 = _a_0["flags"];
+  const _ax_0 = _a_0["attrs"];
+  const _bd_0 = _b_0["digest"];
+  const _bb_0 = _b_0["bytes"];
+  const _bm_0 = _b_0["mode"];
+  const _bu_0 = _b_0["uid"];
+  const _bg_0 = _b_0["gid"];
+  const _bf_0 = _b_0["flags"];
+  const _bx_0 = _b_0["attrs"];
+  const _x_0 = ((_am_0 | _bm_0) >>> 0);
+  const _x_1 = ((_x_0 & 73) >>> 0);
+  return $Bool_pick($$Bool_not($$Bool_and($$String_eq(_sd_0, _ad_0), $$Bool_and($$String_eq(_td_0, _bd_0), $$Bool_and($$accounting_equal(_sb_0, _ab_0), $$accounting_equal(_tb_0, _bb_0))))), {$: "CapturePairBytes"}, $$Bool_pick($$Bool_not($$Bool_and((_am_0 === _bm_0), $$Bool_and($$accounting_equal(_au_0, _bu_0), $$Bool_and($$accounting_equal(_ag_0, _bg_0), $$Bool_and((_af_0 === _bf_0), $$String_eq(_ax_0, _bx_0)))))), {$: "CapturePairMetadata"}, $$Bool_pick((_x_1 === 0), {$: "CapturePairReady"}, {$: "CapturePairExecutable"})));
+}
+
+function $captures_distinct_fold($0, $1, $2) {
   for (;;) {
     {
       const _values_0 = $0;
-      const _needle_0 = $1;
-      const _hit_0 = $2;
-      if (_values_0.$ === "Nil") {
-        return _hit_0;
-      } else {
-        const _head_0 = _values_0["head"];
-        const _tail_0 = _values_0["tail"];
-        const _x_0 = $$String_eq(_head_0, _needle_0);
-        $0 = _tail_0;
-        $1 = _needle_0;
-        $2 = (_hit_0 || _x_0);
-        continue;
-      }
-    }
-  }
-}
-
-function $collections_contains(_values_0, _needle_0) {
-  return $collections_contains_fold(_values_0, _needle_0, false);
-}
-
-function $collections_subset_fold($0, $1, $2) {
-  for (;;) {
-    {
-      const _values_0 = $0;
-      const _parent_0 = $1;
+      const _seen_0 = $1;
       const _accepted_0 = $2;
       if (_values_0.$ === "Nil") {
         return _accepted_0;
@@ -968,88 +888,794 @@ function $collections_subset_fold($0, $1, $2) {
         const _head_0 = _values_0["head"];
         const _tail_0 = _values_0["tail"];
         $0 = _tail_0;
-        $1 = _parent_0;
-        $2 = $$Bool_and(_accepted_0, $$collections_contains(_parent_0, _head_0));
+        $1 = {$: "Con", "head": _head_0, "tail": _seen_0};
+        $2 = $$Bool_and(_accepted_0, $$Bool_not($$collections_contains(_seen_0, _head_0)));
         continue;
       }
     }
   }
 }
 
-function $collections_subset(_values_0, _parent_0) {
-  return $collections_subset_fold(_values_0, _parent_0, true);
+function $captures_targets(_count_0, _maximum_0, _ids_0) {
+  return $Bool_and($$Bool_not($$accounting_equal(_count_0, $$accounting_zero())), $$Bool_and($$accounting_le(_count_0, _maximum_0), $$captures_distinct_fold(_ids_0, {$: "Nil"}, true)));
 }
 
-function $collections_unique_fold($0, $1, $2) {
+function $captures_survivors(_sources_0, _targets_0) {
+  return $List_is_empty($$collections_intersection(_sources_0, _targets_0));
+}
+
+function $captures_capacity(_count_0, _maximum_count_0, _bytes_0, _maximum_bytes_0) {
+  return $Bool_and($$accounting_le(_count_0, _maximum_count_0), $$accounting_fits(_bytes_0, _maximum_bytes_0));
+}
+
+function $captures_group(_system_0, _context_0, _project_present_0, _project_0, _tree_present_0, _tree_0, _category_0) {
+  return {$: "CaptureRunGroup", "system": _system_0, "project": _project_present_0, "scope": $$Bool_pick(_project_present_0, _project_0, _context_0), "tree_present": _tree_present_0, "tree": _tree_0, "category": _category_0};
+}
+
+function $captures_run_compare(_a_0, _ai_0, _b_0, _bi_0) {
+  return $Bool_pick($$accounting_equal(_a_0, _b_0), $$String_order(_ai_0, _bi_0), $$Bool_pick($$accounting_le(_a_0, _b_0), {$: "GT"}, {$: "LT"}));
+}
+
+function $captures_id_compare(_a_0, _b_0) {
+  return $String_order(_a_0, _b_0);
+}
+
+function $captures_inputs(_count_0, _unique_0, _states_0) {
+  return $Bool_pick($$accounting_equal(_count_0, _unique_0), $$Bool_pick($$collections_subset(_states_0, {$: "Con", "head": "active", "tail": {$: "Con", "head": "completed", "tail": {$: "Con", "head": "cancelled", "tail": {$: "Nil"}}}}), {$: "CaptureInputsReady"}, {$: "CaptureInputsUnknown"}), {$: "CaptureInputsDuplicate"});
+}
+
+function $captures_active(_state_0, _current_0) {
+  const _x_0 = $$String_eq(_state_0, "active");
+  return (_current_0 || _x_0);
+}
+
+function $captures_work_active(_state_0, _current_0, _parent_terminal_0, _released_0, _retained_0) {
+  const _x_0 = $$Bool_not($$collections_contains({$: "Con", "head": "completed", "tail": {$: "Con", "head": "cancelled", "tail": {$: "Nil"}}}, _state_0));
+  const _x_1 = $$Bool_and($$Bool_not(_parent_terminal_0), $$Bool_not(_released_0));
+  const _x_2 = (_x_0 || _x_1);
+  const _x_3 = (_current_0 || _x_2);
+  return (_retained_0 || _x_3);
+}
+
+function $captures_active_fold($0, $1) {
+  for (;;) {
+    {
+      const _runs_0 = $0;
+      const _found_0 = $1;
+      if (_runs_0.$ === "Nil") {
+        return _found_0;
+      } else {
+        const _t_0 = _runs_0["head"];
+        const _state_0 = _t_0["state"];
+        const _current_0 = _t_0["current"];
+        const _tail_0 = _runs_0["tail"];
+        const _x_0 = $$captures_active(_state_0, _current_0);
+        $0 = _tail_0;
+        $1 = (_found_0 || _x_0);
+        continue;
+      }
+    }
+  }
+}
+
+function $captures_group_fold($0, $1, $2, $3) {
+  for (;;) {
+    {
+      const _runs_0 = $0;
+      const _has_active_0 = $1;
+      const _seen_0 = $2;
+      const _selected_0 = $3;
+      if (_runs_0.$ === "Nil") {
+        return $List_reverse(_selected_0);
+      } else {
+        const _t_0 = _runs_0["head"];
+        const _id_0 = _t_0["id"];
+        const _state_0 = _t_0["state"];
+        const _current_0 = _t_0["current"];
+        const _pins_0 = _t_0["pins"];
+        const _tail_0 = _runs_0["tail"];
+        const _completed_0 = $$String_eq(_state_0, "completed");
+        const _room_0 = (_seen_0 < 2);
+        const _x_0 = $$Bool_not($$accounting_equal(_pins_0, $$accounting_zero()));
+        const _x_1 = $$Bool_pick(_has_active_0, $$captures_active(_state_0, _current_0), $$Bool_and(_completed_0, _room_0));
+        const _keep_0 = (_x_0 || _x_1);
+        $0 = _tail_0;
+        $1 = _has_active_0;
+        $2 = $$Bool_pick($$Bool_and(_completed_0, _room_0), ((_seen_0 + 1) >>> 0), _seen_0);
+        $3 = $$Bool_pick(_keep_0, {$: "Con", "head": _id_0, "tail": _selected_0}, _selected_0);
+        continue;
+      }
+    }
+  }
+}
+
+function $captures_select_group(_runs_0) {
+  return $captures_group_fold(_runs_0, $$captures_active_fold(_runs_0, false), 0, {$: "Nil"});
+}
+
+function $captures_dependency_start(_ids_0, _size_0) {
+  return {$: "CaptureDepsWalking", "todo": _ids_0, "selected": _ids_0, "fuel": _size_0};
+}
+
+function $captures_dependency_walk(_todo_0, _selected_0, _fuel_0) {
+  if (_todo_0.$ === "Nil") {
+    return {$: "CaptureDepsReady", "ids": _selected_0};
+  } else {
+    const _head_0 = _todo_0["head"];
+    const _tail_0 = _todo_0["tail"];
+    return $Bool_pick($$accounting_equal(_fuel_0, $$accounting_zero()), {$: "CaptureDepsFailure", "reason": "exhausted", "id": _head_0}, {$: "CaptureDepsRequest", "id": _head_0, "tail": _tail_0, "selected": _selected_0, "fuel": _fuel_0});
+  }
+}
+
+function $captures_dependency_demand(_state_0) {
+  if (_state_0.$ === "CaptureDepsWalking") {
+    const _todo_0 = _state_0["todo"];
+    const _selected_0 = _state_0["selected"];
+    const _fuel_0 = _state_0["fuel"];
+    return $captures_dependency_walk(_todo_0, _selected_0, _fuel_0);
+  } else if (_state_0.$ === "CaptureDepsMissingState") {
+    const _id_0 = _state_0["id"];
+    return {$: "CaptureDepsFailure", "reason": "missing", "id": _id_0};
+  } else {
+    return {$: "CaptureDepsFailure", "reason": "exhausted", "id": ""};
+  }
+}
+
+function $captures_dependency_join(_added_0, _tail_0, _selected_0, _fuel_0) {
+  if (_added_0.$ === "Nil") {
+    return {$: "CaptureDepsWalking", "todo": _tail_0, "selected": _selected_0, "fuel": _fuel_0};
+  } else {
+    const _head_0 = _added_0["head"];
+    const _rest_0 = _added_0["tail"];
+    const _values_0 = {$: "Con", "head": _head_0, "tail": _rest_0};
+    return {$: "CaptureDepsWalking", "todo": $$List_append(_tail_0, _values_0), "selected": $$List_append(_selected_0, _values_0), "fuel": _fuel_0};
+  }
+}
+
+function $captures_dependency_advance(_tail_0, _selected_0, _dependencies_0, _remaining_0) {
+  if (_remaining_0.$ === "BudgetOverflow") {
+    return {$: "CaptureDepsExhaustedState"};
+  } else {
+    const _fuel_0 = _remaining_0["count"];
+    const _unique_0 = $$collections_union({$: "Nil"}, _dependencies_0);
+    const _added_0 = $$List_reverse($$collections_unseen_fold(_unique_0, _selected_0, {$: "Nil"}));
+    return $captures_dependency_join(_added_0, _tail_0, _selected_0, _fuel_0);
+  }
+}
+
+function $captures_dependency_observe(_request_0, _present_0, _dependencies_0) {
+  if (_request_0.$ === "CaptureDepsRequest") {
+    const _id_0 = _request_0["id"];
+    const _tail_0 = _request_0["tail"];
+    const _selected_0 = _request_0["selected"];
+    const _fuel_0 = _request_0["fuel"];
+    return $Bool_pick(_present_0, $$captures_dependency_advance(_tail_0, _selected_0, _dependencies_0, $$accounting_subtract(_fuel_0, $$accounting_one())), {$: "CaptureDepsMissingState", "id": _id_0});
+  } else if (_request_0.$ === "CaptureDepsReady") {
+    const _ids_0 = _request_0["ids"];
+    return {$: "CaptureDepsWalking", "todo": {$: "Nil"}, "selected": _ids_0, "fuel": $$accounting_zero()};
+  } else {
+    const _id_1 = _request_0["id"];
+    return {$: "CaptureDepsMissingState", "id": _id_1};
+  }
+}
+
+function $captures_generation_finish(_next_0, _generation_0, _previous_present_0, _previous_0, _head_present_0, _head_digest_0) {
+  if (_next_0.$ === "BudgetOverflow") {
+    return {$: "CaptureGenerationExhausted"};
+  } else {
+    const _count_0 = _next_0["count"];
+    return $Bool_pick($$Bool_and($$accounting_equal(_count_0, _generation_0), $$Bool_and($$Bool_not((_previous_present_0 !== _head_present_0)), $$String_eq(_previous_0, _head_digest_0))), {$: "CaptureGenerationReady"}, {$: "CaptureGenerationStale"});
+  }
+}
+
+function $captures_generation(_generation_0, _previous_present_0, _previous_0, _head_present_0, _head_0, _head_digest_0) {
+  return $captures_generation_finish($$accounting_add(_head_0, $$accounting_one()), _generation_0, _previous_present_0, _previous_0, _head_present_0, _head_digest_0);
+}
+
+function $captures_pointer(_current_0, _before_0, _digest_0, _published_0) {
+  const _x_0 = $$String_eq(_current_0, _before_0);
+  const _x_1 = $$String_eq(_digest_0, _published_0);
+  return (_x_0 || _x_1);
+}
+
+function $captures_receipt(_state_0, _completed_0, _files_0, _expected_0) {
+  return $Bool_pick($$String_eq(_state_0, "complete"), $$Bool_pick($$Bool_and($$accounting_equal(_completed_0, _expected_0), $$accounting_equal(_files_0, _expected_0)), {$: "CaptureReceiptReplay"}, {$: "CaptureReceiptConflict"}), $$Bool_pick($$String_eq(_state_0, "incomplete"), {$: "CaptureReceiptUnknown"}, $$Bool_pick($$String_eq(_state_0, "refused"), {$: "CaptureReceiptRefused"}, {$: "CaptureReceiptUnsupported"})));
+}
+
+function $captures_manifest_header(_generation_0, _previous_0) {
+  const _x_0 = $$Bool_not($$accounting_equal(_generation_0, $$accounting_one()));
+  return $Bool_and($$accounting_le($$accounting_one(), _generation_0), $$Bool_not((_previous_0 !== _x_0)));
+}
+
+function $captures_declaration(_availability_0, _restoration_0, _evidence_0, _disposition_0, _same_path_0) {
+  return $Bool_pick($$String_eq(_availability_0, "packed"), $$Bool_and($$Bool_not($$accounting_equal(_restoration_0, $$accounting_zero())), $$Bool_and($$Bool_not($$accounting_equal(_evidence_0, $$accounting_zero())), $$Bool_not(_same_path_0))), $$Bool_pick($$String_eq(_availability_0, "intentionally-retired"), $$Bool_not($$accounting_equal(_disposition_0, $$accounting_zero())), $$Bool_pick($$String_eq(_availability_0, "referenced"), $$Bool_and($$Bool_not($$accounting_equal(_evidence_0, $$accounting_zero())), $$Bool_not(_same_path_0)), true)));
+}
+
+function $captures_custody(_enabled_0, _confirmed_0, _owner_alive_0, _participants_0, _unknown_writers_0) {
+  return $Bool_and(_enabled_0, $$Bool_and(_confirmed_0, $$Bool_and(_owner_alive_0, $$Bool_and($$Bool_not($$accounting_equal(_participants_0, $$accounting_zero())), $$accounting_equal(_unknown_writers_0, $$accounting_zero())))));
+}
+
+function $captures_authority_change(_method_0) {
+  return $collections_contains({$: "Con", "head": "policy.activate", "tail": {$: "Con", "head": "grant.issue", "tail": {$: "Con", "head": "grant.revoke", "tail": {$: "Con", "head": "context.close", "tail": {$: "Con", "head": "context.limits", "tail": {$: "Nil"}}}}}}, _method_0);
+}
+
+function $captures_admission(_scoped_0, _revision_0, _authority_0, _incident_0, _support_0, _principal_0, _open_0) {
+  return $Bool_and(_open_0, $$Bool_pick(_scoped_0, $$Bool_and(_authority_0, $$Bool_and(_incident_0, $$Bool_and(_support_0, _principal_0))), _revision_0));
+}
+
+function $captures_lock_reclaim(_actual_operation_0, _expected_operation_0, _actual_scope_0, _expected_scope_0, _retired_0) {
+  return $Bool_and(_retired_0, $$Bool_and($$Bool_not($$String_eq(_expected_operation_0, "")), $$Bool_and($$String_eq(_actual_operation_0, _expected_operation_0), $$String_eq(_actual_scope_0, _expected_scope_0))));
+}
+
+function $captures_sum_fold($0, $1) {
   for (;;) {
     {
       const _values_0 = $0;
-      const _seen_0 = $1;
-      const _reversed_0 = $2;
+      const _total_0 = $1;
       if (_values_0.$ === "Nil") {
-        return $List_reverse(_reversed_0);
+        return _total_0;
       } else {
         const _head_0 = _values_0["head"];
         const _tail_0 = _values_0["tail"];
-        const _value_0 = _head_0;
-        const _present_0 = $$collections_contains(_seen_0, _value_0);
         $0 = _tail_0;
-        $1 = $$Bool_pick(_present_0, _seen_0, {$: "Con", "head": _value_0, "tail": _seen_0});
-        $2 = $$Bool_pick(_present_0, _reversed_0, {$: "Con", "head": _value_0, "tail": _reversed_0});
+        $1 = $$accounting_accumulate(_total_0, _head_0);
         continue;
       }
     }
   }
 }
 
-function $collections_union(_left_0, _right_0) {
-  return $collections_unique_fold($$List_append(_left_0, _right_0), {$: "Nil"}, {$: "Nil"});
+function $captures_sum(_values_0) {
+  return $captures_sum_fold(_values_0, {$: "BudgetFinite", "count": $$accounting_zero()});
 }
 
-function $collections_intersection_fold($0, $1, $2) {
+function $captures_support_required(_mode_0, _evidence_0, _limitations_0) {
+  const _x_0 = $$Bool_not($$String_eq(_mode_0, "historical"));
+  const _x_1 = $$Bool_not($$Bool_and(_evidence_0, _limitations_0));
+  return (_x_0 || _x_1);
+}
+
+function $captures_required_root(_protected_0, _guarantee_0, _support_0) {
+  const _x_0 = $$Bool_not($$collections_contains({$: "Con", "head": "exact", "tail": {$: "Con", "head": "rebuild", "tail": {$: "Con", "head": "meaning", "tail": {$: "Nil"}}}}, _guarantee_0));
+  const _x_1 = (_support_0 || _x_0);
+  return (_protected_0 || _x_1);
+}
+
+function $captures_dependency_root(_required_0, _container_0, _selected_0, _decision_0) {
+  if (_decision_0.$ === "CaptureRetentionKeepProtected") {
+    return true;
+  } else if (_decision_0.$ === "CaptureRetentionKeepActive") {
+    return true;
+  } else if (_decision_0.$ === "CaptureRetentionKeepOriginal") {
+    return true;
+  } else if (_decision_0.$ === "CaptureRetentionDeferUnsupported") {
+    return true;
+  } else if (_decision_0.$ === "CaptureRetentionDeferPolicy") {
+    const _x_0 = $$Bool_not(_container_0);
+    return (_required_0 || _x_0);
+  } else if (_decision_0.$ === "CaptureRetentionDeferDependencies") {
+    const _x_1 = $$Bool_not(_container_0);
+    return (_required_0 || _x_1);
+  } else if (_decision_0.$ === "CaptureRetentionDeferEvidence") {
+    const _x_2 = $$Bool_not(_container_0);
+    return (_required_0 || _x_2);
+  } else if (_decision_0.$ === "CaptureRetentionDeferConsumers") {
+    const _x_3 = $$Bool_not(_container_0);
+    return (_required_0 || _x_3);
+  } else if (_decision_0.$ === "CaptureRetentionDeferRecovery") {
+    const _x_4 = $$Bool_not(_container_0);
+    return (_required_0 || _x_4);
+  } else if (_decision_0.$ === "CaptureRetentionDeferLoss") {
+    const _x_5 = $$Bool_not(_container_0);
+    return (_required_0 || _x_5);
+  } else if (_decision_0.$ === "CaptureRetentionCandidateExact") {
+    const _x_6 = $$Bool_and($$Bool_not(_container_0), $$Bool_not(_selected_0));
+    return (_required_0 || _x_6);
+  } else if (_decision_0.$ === "CaptureRetentionCandidateRebuild") {
+    const _x_7 = $$Bool_and($$Bool_not(_container_0), $$Bool_not(_selected_0));
+    return (_required_0 || _x_7);
+  } else {
+    const _x_8 = $$Bool_and($$Bool_not(_container_0), $$Bool_not(_selected_0));
+    return (_required_0 || _x_8);
+  }
+}
+
+function $captures_retention_dependencies(_decision_0, _required_0) {
+  if (_decision_0.$ === "CaptureRetentionCandidateExact") {
+    return $Bool_pick(_required_0, {$: "CaptureRetentionDeferDependencies"}, {$: "CaptureRetentionCandidateExact"});
+  } else if (_decision_0.$ === "CaptureRetentionCandidateRebuild") {
+    return $Bool_pick(_required_0, {$: "CaptureRetentionDeferDependencies"}, {$: "CaptureRetentionCandidateRebuild"});
+  } else if (_decision_0.$ === "CaptureRetentionCandidateMeaning") {
+    return $Bool_pick(_required_0, {$: "CaptureRetentionDeferDependencies"}, {$: "CaptureRetentionCandidateMeaning"});
+  } else if (_decision_0.$ === "CaptureRetentionKeepProtected") {
+    return {$: "CaptureRetentionKeepProtected"};
+  } else if (_decision_0.$ === "CaptureRetentionKeepActive") {
+    return {$: "CaptureRetentionKeepActive"};
+  } else if (_decision_0.$ === "CaptureRetentionKeepOriginal") {
+    return {$: "CaptureRetentionKeepOriginal"};
+  } else if (_decision_0.$ === "CaptureRetentionDeferUnsupported") {
+    return {$: "CaptureRetentionDeferUnsupported"};
+  } else if (_decision_0.$ === "CaptureRetentionDeferPolicy") {
+    return {$: "CaptureRetentionDeferPolicy"};
+  } else if (_decision_0.$ === "CaptureRetentionDeferDependencies") {
+    return {$: "CaptureRetentionDeferDependencies"};
+  } else if (_decision_0.$ === "CaptureRetentionDeferEvidence") {
+    return {$: "CaptureRetentionDeferEvidence"};
+  } else if (_decision_0.$ === "CaptureRetentionDeferConsumers") {
+    return {$: "CaptureRetentionDeferConsumers"};
+  } else if (_decision_0.$ === "CaptureRetentionDeferRecovery") {
+    return {$: "CaptureRetentionDeferRecovery"};
+  } else {
+    return {$: "CaptureRetentionDeferLoss"};
+  }
+}
+
+function $captures_compactable(_availability_0, _decision_0) {
+  return $Bool_and($$String_eq(_availability_0, "intentionally-retired"), $$String_eq(_decision_0, "CaptureRetentionCandidateMeaning"));
+}
+
+function $captures_retention_admission(_guarantee_0, _policy_0, _dependencies_0, _evidence_0, _coverage_0, _released_0, _aware_0, _recovery_0, _loss_0) {
+  return $Bool_pick(_policy_0, $$Bool_pick(_dependencies_0, $$Bool_pick(_evidence_0, $$Bool_pick($$Bool_and(_coverage_0, $$Bool_and(_released_0, _aware_0)), $$Bool_pick($$String_eq(_guarantee_0, "exact"), $$Bool_pick(_recovery_0, {$: "CaptureRetentionCandidateExact"}, {$: "CaptureRetentionDeferRecovery"}), $$Bool_pick(_loss_0, $$Bool_pick($$String_eq(_guarantee_0, "rebuild"), {$: "CaptureRetentionCandidateRebuild"}, {$: "CaptureRetentionCandidateMeaning"}), {$: "CaptureRetentionDeferLoss"})), {$: "CaptureRetentionDeferConsumers"}), {$: "CaptureRetentionDeferEvidence"}), {$: "CaptureRetentionDeferDependencies"}), {$: "CaptureRetentionDeferPolicy"});
+}
+
+function $captures_retention(_guarantee_0, _protected_0, _active_0, _policy_0, _dependencies_0, _evidence_0, _coverage_0, _released_0, _aware_0, _recovery_0, _loss_0) {
+  return $Bool_pick(_protected_0, {$: "CaptureRetentionKeepProtected"}, $$Bool_pick(_active_0, {$: "CaptureRetentionKeepActive"}, $$Bool_pick($$String_eq(_guarantee_0, "original"), {$: "CaptureRetentionKeepOriginal"}, $$Bool_pick($$collections_contains({$: "Con", "head": "exact", "tail": {$: "Con", "head": "rebuild", "tail": {$: "Con", "head": "meaning", "tail": {$: "Nil"}}}}, _guarantee_0), $$captures_retention_admission(_guarantee_0, _policy_0, _dependencies_0, _evidence_0, _coverage_0, _released_0, _aware_0, _recovery_0, _loss_0), {$: "CaptureRetentionDeferUnsupported"}))));
+}
+
+function $housekeeping_protected_role(_role_0) {
+  return $collections_contains({$: "Con", "head": "source", "tail": {$: "Con", "head": "world", "tail": {$: "Con", "head": "state", "tail": {$: "Con", "head": "recovery", "tail": {$: "Con", "head": "private", "tail": {$: "Con", "head": "release", "tail": {$: "Nil"}}}}}}}, _role_0);
+}
+
+function $housekeeping_reducible_role(_role_0) {
+  return $collections_contains({$: "Con", "head": "environment", "tail": {$: "Con", "head": "staging", "tail": {$: "Con", "head": "intermediate", "tail": {$: "Nil"}}}}, _role_0);
+}
+
+function $housekeeping_index_root(_role_0, _selected_0, _terminal_0, _obligation_0) {
+  const _x_0 = $$collections_contains({$: "Con", "head": "result", "tail": {$: "Con", "head": "witness", "tail": {$: "Con", "head": "shared-input", "tail": {$: "Nil"}}}}, _role_0);
+  const _x_1 = $$Bool_and(_selected_0, $$String_eq(_role_0, "environment"));
+  const _x_2 = $$Bool_not(_terminal_0);
+  const _x_3 = (_x_0 || _x_1);
+  const _x_4 = (_x_2 || _x_3);
+  return (_obligation_0 || _x_4);
+}
+
+function $housekeeping_use_root(_use_0) {
+  const _x_0 = $$String_eq(_use_0, "support");
+  const _x_1 = $$String_eq(_use_0, "pin");
+  return (_x_0 || _x_1);
+}
+
+function $housekeeping_decision(_role_0, _protected_0, _selected_0, _terminal_0, _sealed_0, _coverage_0, _required_0, _readers_0, _policy_0, _evidence_0, _loss_0) {
+  const _x_0 = $$housekeeping_protected_role(_role_0);
+  return $Bool_pick((_protected_0 || _x_0), {$: "HousekeepingKeepProtected"}, $$Bool_pick(_required_0, {$: "HousekeepingKeepRequired"}, $$Bool_pick($$Bool_and(_selected_0, $$String_eq(_role_0, "environment")), {$: "HousekeepingKeepSelected"}, $$Bool_pick($$Bool_not(_terminal_0), {$: "HousekeepingKeepActive"}, $$Bool_pick($$Bool_not($$housekeeping_reducible_role(_role_0)), {$: "HousekeepingDeferClassification"}, $$Bool_pick($$Bool_not($$Bool_and(_sealed_0, _evidence_0)), {$: "HousekeepingDeferEvidence"}, $$Bool_pick($$Bool_not(_coverage_0), {$: "HousekeepingDeferCoverage"}, $$Bool_pick($$Bool_not(_policy_0), {$: "HousekeepingDeferPolicy"}, $$Bool_pick(_readers_0, {$: "HousekeepingDeferReaders"}, $$Bool_pick(_loss_0, {$: "HousekeepingCandidate"}, {$: "HousekeepingDeferLoss"}))))))))));
+}
+
+function $housekeeping_capacity_total(_available_0, _total_0) {
+  if (_total_0.$ === "BudgetOverflow") {
+    return false;
+  } else {
+    const _total_1 = _total_0["count"];
+    return $accounting_le(_total_1, _available_0);
+  }
+}
+
+function $housekeeping_capacity(_available_0, _reservations_0) {
+  return $housekeeping_capacity_total(_available_0, $$captures_sum(_reservations_0));
+}
+
+function $housekeeping_acquire(_held_0, _writer_0, _retiring_0, _write_0) {
+  return $Bool_and($$Bool_not(_retiring_0), $$Bool_and($$Bool_not(_writer_0), $$Bool_not($$Bool_and(_write_0, _held_0))));
+}
+
+function $housekeeping_pressure(_active_0, _available_0, _low_0, _target_0) {
+  return $Bool_pick($$accounting_le(_available_0, _low_0), true, $$Bool_pick($$accounting_le(_target_0, _available_0), false, _active_0));
+}
+
+function $managed_work_enrollment(_kind_0, _authenticated_0, _policy_0, _off_0, _capability_0, _budget_0) {
+  return $Bool_pick(_off_0, "off-explicit", $$Bool_pick($$Bool_not($$collections_contains({$: "Con", "head": "work", "tail": {$: "Con", "head": "helper", "tail": {$: "Nil"}}}, _kind_0)), "excluded-kind", $$Bool_pick($$Bool_not(_authenticated_0), "awaiting-host", $$Bool_pick($$Bool_not(_policy_0), "policy-required", $$Bool_pick($$Bool_not(_capability_0), "capability-unavailable", $$Bool_pick(_budget_0, "enabled", "resource-held"))))));
+}
+
+function $managed_work_attachment(_exact_0, _shared_0, _origin_0, _current_0) {
+  return $Bool_pick($$Bool_not(_current_0), "stale-checkout", $$Bool_pick((1 < _exact_0), "ambiguous-project", $$Bool_pick((_exact_0 === 1), "matched-location", $$Bool_pick((1 < _shared_0), "ambiguous-project", $$Bool_pick((_shared_0 === 1), "matched-worktree", $$Bool_pick(_origin_0, "origin-hint", "unbound"))))));
+}
+
+function $managed_work_participation(_authority_0, _scope_0, _current_0, _conflict_0) {
+  return $Bool_pick($$Bool_not(_authority_0), "authority-denied", $$Bool_pick($$Bool_not(_scope_0), "scope-unresolved", $$Bool_pick($$Bool_not(_current_0), "stale-basis", $$Bool_pick(_conflict_0, "resource-conflict", "ready"))));
+}
+
+function $managed_work_head(_authority_0, _current_0, _evidence_0, _history_0) {
+  return $Bool_pick($$Bool_not(_authority_0), "authority-denied", $$Bool_pick($$Bool_not(_current_0), "stale-basis", $$Bool_pick($$Bool_not(_evidence_0), "evidence-required", $$Bool_pick(_history_0, "ready", "history-required"))));
+}
+
+function $managed_work_review(_event_0, _terminal_0, _condition_0, _budget_0) {
+  return $Bool_pick($$Bool_not($$collections_contains({$: "Con", "head": "run-sealed", "tail": {$: "Con", "head": "successor-accepted", "tail": {$: "Con", "head": "reference-released", "tail": {$: "Con", "head": "review-due", "tail": {$: "Con", "head": "pressure", "tail": {$: "Nil"}}}}}}, _event_0)), "irrelevant-event", $$Bool_pick($$Bool_not(_terminal_0), "active-run", $$Bool_pick($$Bool_not(_condition_0), "condition-pending", $$Bool_pick(_budget_0, "review-queued", "resource-held"))));
+}
+
+function $managed_work_profile_condition(_profile_0, _state_0, _secondary_0, _count_0) {
+  const _x_0 = $$String_eq(_state_0, "not-started");
+  const _x_1 = $$Bool_and($$String_eq(_state_0, "verified"), (0 < _count_0));
+  const _x_2 = $$String_eq(_state_0, "proved");
+  const _x_3 = $$Bool_and($$String_eq(_state_0, "counterexample"), (0 < _count_0));
+  return $Bool_pick($$String_eq(_profile_0, "native-command"), $$String_eq(_state_0, "none"), $$Bool_pick($$String_eq(_profile_0, "gradle-java"), $$Bool_and($$String_eq(_state_0, "build-only"), (0 < _count_0)), $$Bool_pick($$String_eq(_profile_0, "native-review"), $$Bool_and($$String_eq(_state_0, "reviewed"), (0 < _count_0)), $$Bool_pick($$String_eq(_profile_0, "node-web"), $$Bool_and($$collections_contains({$: "Con", "head": "test", "tail": {$: "Con", "head": "private-preview", "tail": {$: "Nil"}}}, _state_0), $$collections_contains({$: "Con", "head": "none", "tail": {$: "Con", "head": "closed", "tail": {$: "Nil"}}}, _secondary_0)), $$Bool_pick($$String_eq(_profile_0, "edge-deployment"), (_x_0 || _x_1), $$Bool_pick($$String_eq(_profile_0, "cargo-package"), $$Bool_and($$String_eq(_state_0, "settled"), (0 < _count_0)), $$Bool_pick($$String_eq(_profile_0, "formal-model"), (_x_2 || _x_3), false)))))));
+}
+
+function $managed_work_profile(_profile_0, _state_0, _secondary_0, _count_0, _role_0, _required_0) {
+  return $Bool_pick($$Bool_not($$housekeeping_reducible_role(_role_0)), "role-held", $$Bool_pick(_required_0, "dependency-held", $$Bool_pick($$managed_work_profile_condition(_profile_0, _state_0, _secondary_0, _count_0), "declaration-current", "profile-condition-held")));
+}
+
+function $managed_work_edge(_use_0) {
+  return $Bool_pick($$collections_contains({$: "Con", "head": "original", "tail": {$: "Con", "head": "support", "tail": {$: "Con", "head": "runtime", "tail": {$: "Con", "head": "pin", "tail": {$: "Con", "head": "recovery", "tail": {$: "Con", "head": "current", "tail": {$: "Con", "head": "witness", "tail": {$: "Nil"}}}}}}}}, _use_0), "required", $$Bool_pick($$collections_contains({$: "Con", "head": "mention", "tail": {$: "Con", "head": "historical", "tail": {$: "Nil"}}}, _use_0), "historical", "unknown"));
+}
+
+function $managed_work_collectible(_complete_0, _saved_0, _undo_0, _plan_0, _active_0, _recovery_0) {
+  const _x_0 = (_active_0 || _recovery_0);
+  const _x_1 = (_plan_0 || _x_0);
+  const _x_2 = (_undo_0 || _x_1);
+  return $Bool_and(_complete_0, $$Bool_not((_saved_0 || _x_2)));
+}
+
+function $managed_work_finalization(_matches_0, _terminal_0, _known_0, _success_0) {
+  return $Bool_pick($$Bool_and(_matches_0, $$Bool_and(_terminal_0, _known_0)), $$Bool_pick(_success_0, "complete", "known-failure"), "unknown");
+}
+
+function $managed_work_reopen(_terminal_0, _authority_0, _current_0, _evidence_0, _criteria_0, _history_0) {
+  return $Bool_pick($$Bool_not(_terminal_0), "not-terminal", $$Bool_pick($$Bool_not(_authority_0), "authority-denied", $$Bool_pick($$Bool_not(_current_0), "stale-basis", $$Bool_pick($$Bool_not(_evidence_0), "evidence-required", $$Bool_pick($$Bool_not(_criteria_0), "criteria-change-unadmitted", $$Bool_pick(_history_0, "ready", "history-required"))))));
+}
+
+function $managed_work_handoff(_authority_0, _current_0, _released_0, _uncertain_0, _scope_0) {
+  const _x_0 = $$Bool_not(_released_0);
+  return $Bool_pick($$Bool_not(_authority_0), "authority-denied", $$Bool_pick($$Bool_not(_current_0), "stale-basis", $$Bool_pick((_uncertain_0 || _x_0), "custody-held", $$Bool_pick(_scope_0, "ready", "scope-unresolved"))));
+}
+
+function $managed_work_admission(_candidate_0, _authority_0, _current_0, _preservation_0, _readers_0, _capacity_0) {
+  return $Bool_pick($$Bool_not(_candidate_0), "not-selected", $$Bool_pick($$Bool_not(_authority_0), "authority-denied", $$Bool_pick($$Bool_not(_current_0), "stale-basis", $$Bool_pick($$Bool_not(_preservation_0), "preservation-held", $$Bool_pick(_readers_0, "reader-held", $$Bool_pick(_capacity_0, "native-candidate", "resource-held"))))));
+}
+
+function $topology_unpack(_pair_0, _continuation_0) {
+  const _a_0 = _pair_0["fst"];
+  const _b_0 = _pair_0["snd"];
+  return run_tail(_continuation_0(_a_0), _b_0);
+}
+
+function $topology_parent_allows(_exclusive_0, _old_0, _target_0) {
+  const _x_0 = ((_target_0 + 1) >>> 0);
+  const _x_1 = (_old_0 === 0);
+  const _x_2 = (_old_0 === _x_0);
+  const _x_3 = $$Bool_not(_exclusive_0);
+  const _x_4 = (_x_1 || _x_2);
+  return (_x_3 || _x_4);
+}
+
+function $topology_enqueue(_hit_0, _item_0, _rest_0) {
+  if (_hit_0) {
+    return {$: "Con", "head": _item_0, "tail": _rest_0};
+  } else {
+    return _rest_0;
+  }
+}
+
+function $topology_add_checked(_allowed_0, _source_0, _target_0, _count_0, _degree_0, _next_0, _parent_0) {
+  if (!_allowed_0) {
+    return {$: "TopBadParents"};
+  } else {
+    const _x_0 = ((_count_0 + 1) >>> 0);
+    const _degree_1 = (_degree_0[_target_0 % _degree_0.length] = _x_0, _degree_0);
+    const _x_1 = ((_target_0 + 1) >>> 0);
+    const _parent_1 = (_parent_0[_source_0 % _parent_0.length] = _x_1, _parent_0);
+    return $topology_unpack(tup_new(_next_0, _next_0[_source_0 % _next_0.length]), run_clo($topology_add_checked_c0(_parent_1,_target_0,_source_0,_degree_1)));
+  }
+}
+
+function $topology_add_checked_c0(_parent_1,_target_0,_source_0,_degree_1) {
+  return (_x_2) => {
+    return run_clo($topology_add_checked_c1(_parent_1,_target_0,_x_2,_source_0,_degree_1));
+  }
+}
+function $topology_add_checked_c1(_parent_1,_target_0,_x_2,_source_0,_degree_1) {
+  return (_x_3) => {
+    const _x_4 = {$: "Con", "head": _target_0, "tail": _x_3};
+    return {$: "TopBuilt", "degree": _degree_1, "next": (_x_2[_source_0 % _x_2.length] = _x_4, _x_2), "parent": _parent_1};
+  }
+}
+function $topology_add_indexed(_valid_0, _exclusive_0, _source_0, _target_0, _degree_0, _next_0, _parent_0) {
+  if (!_valid_0) {
+    return {$: "TopBadIndex"};
+  } else {
+    return $topology_unpack(tup_new(_degree_0, _degree_0[_target_0 % _degree_0.length]), run_clo($topology_add_indexed_c0(_parent_0,_source_0,_next_0,_exclusive_0,_target_0)));
+  }
+}
+
+function $topology_add_indexed_c0(_parent_0,_source_0,_next_0,_exclusive_0,_target_0) {
+  return (_x_0) => {
+    return run_clo($topology_add_indexed_c1(_parent_0,_source_0,_next_0,_exclusive_0,_x_0,_target_0));
+  }
+}
+function $topology_add_indexed_c1(_parent_0,_source_0,_next_0,_exclusive_0,_x_0,_target_0) {
+  return (_x_1) => {
+    return $topology_unpack(tup_new(_parent_0, _parent_0[_source_0 % _parent_0.length]), run_clo($topology_add_indexed_c2(_x_1,_source_0,_next_0,_exclusive_0,_x_0,_target_0)));
+  }
+}
+function $topology_add_indexed_c2(_x_1,_source_0,_next_0,_exclusive_0,_x_0,_target_0) {
+  return (_x_2) => {
+    return run_clo($topology_add_indexed_c3(_x_1,_source_0,_next_0,_x_2,_exclusive_0,_x_0,_target_0));
+  }
+}
+function $topology_add_indexed_c3(_x_1,_source_0,_next_0,_x_2,_exclusive_0,_x_0,_target_0) {
+  return (_x_3) => {
+    return $topology_add_checked($$topology_parent_allows(_exclusive_0, _x_3, _target_0), _source_0, _target_0, _x_1, _x_0, _next_0, _x_2);
+  }
+}
+function $topology_add(_state_0, _edge_0, _exclusive_0, _size_0) {
+  if (_state_0.$ === "TopBadParents") {
+    const _source_0 = _edge_0["source"];
+    const _target_0 = _edge_0["target"];
+    return $Bool_pick($$Bool_and((_source_0 < _size_0), (_target_0 < _size_0)), {$: "TopBadParents"}, {$: "TopBadIndex"});
+  } else if (_state_0.$ === "TopBadIndex") {
+    return {$: "TopBadIndex"};
+  } else {
+    const _degree_0 = _state_0["degree"];
+    const _next_0 = _state_0["next"];
+    const _parent_0 = _state_0["parent"];
+    const _a_0 = _edge_0["source"];
+    const _b_0 = _edge_0["target"];
+    const _source_1 = _a_0;
+    const _target_1 = _b_0;
+    return $topology_add_indexed($$Bool_and((_source_1 < _size_0), (_target_1 < _size_0)), _exclusive_0, _source_1, _target_1, _degree_0, _next_0, _parent_0);
+  }
+}
+
+function $topology_prepare($0, $1, $2, $3) {
   for (;;) {
     {
-      const _values_0 = $0;
-      const _allowed_0 = $1;
-      const _reversed_0 = $2;
-      if (_values_0.$ === "Nil") {
-        return $List_reverse(_reversed_0);
+      const _edges_0 = $0;
+      const _state_0 = $1;
+      const _exclusive_0 = $2;
+      const _size_0 = $3;
+      if (_edges_0.$ === "Nil") {
+        return _state_0;
       } else {
-        const _head_0 = _values_0["head"];
-        const _tail_0 = _values_0["tail"];
-        const _value_0 = _head_0;
+        const _head_0 = _edges_0["head"];
+        const _tail_0 = _edges_0["tail"];
         $0 = _tail_0;
-        $1 = _allowed_0;
-        $2 = $$Bool_pick($$collections_contains(_allowed_0, _value_0), {$: "Con", "head": _value_0, "tail": _reversed_0}, _reversed_0);
+        $1 = $$topology_add(_state_0, _head_0, _exclusive_0, _size_0);
+        $2 = _exclusive_0;
+        $3 = _size_0;
         continue;
       }
     }
   }
 }
 
-function $collections_intersection(_values_0, _allowed_0) {
-  return $collections_intersection_fold(_values_0, _allowed_0, {$: "Nil"});
+function $topology_zeros(_fuel_0, _index_0, _degree_0, _queue_0) {
+  if (_fuel_0 == 0) {
+    return {$: "Tuple", "fst": _degree_0, "snd": _queue_0};
+  } else {
+    const _rest_0 = (_fuel_0 - 1);
+    return $topology_unpack(tup_new(_degree_0, _degree_0[_index_0 % _degree_0.length]), run_clo($topology_zeros_c0(_rest_0,_queue_0,_index_0)));
+  }
 }
 
-function $collections_unseen_fold($0, $1, $2) {
+function $topology_zeros_c0(_rest_0,_queue_0,_index_0) {
+  return (_x_0) => {
+    return run_clo($topology_zeros_c1(_rest_0,_x_0,_queue_0,_index_0));
+  }
+}
+function $topology_zeros_c1(_rest_0,_x_0,_queue_0,_index_0) {
+  return (_x_1) => {
+    return $topology_zeros(_rest_0, ((_index_0 + 1) >>> 0), _x_0, $$topology_enqueue((_x_1 === 0), _index_0, _queue_0));
+  }
+}
+function $topology_release_one(_target_0, _queue_0, _pair_0) {
+  const _degree_0 = _pair_0["fst"];
+  const _count_0 = _pair_0["snd"];
+  const _x_0 = ((_count_0 - 1) >>> 0);
+  const _degree_1 = (_degree_0[_target_0 % _degree_0.length] = _x_0, _degree_0);
+  return {$: "Tuple", "fst": _degree_1, "snd": $$topology_enqueue((_count_0 === 1), _target_0, _queue_0)};
+}
+
+function $topology_release(_targets_0, _degree_0, _queue_0) {
+  if (_targets_0.$ === "Nil") {
+    return {$: "Tuple", "fst": _degree_0, "snd": _queue_0};
+  } else {
+    const _head_0 = _targets_0["head"];
+    const _tail_0 = _targets_0["tail"];
+    const _target_0 = _head_0;
+    return $topology_unpack($$topology_release_one(_target_0, _queue_0, tup_new(_degree_0, _degree_0[_target_0 % _degree_0.length])), run_clo($topology_release_c0(_tail_0)));
+  }
+}
+
+function $topology_release_c0(_tail_0) {
+  return (_x_0) => {
+    return run_clo($topology_release_c1(_tail_0,_x_0));
+  }
+}
+function $topology_release_c1(_tail_0,_x_0) {
+  return (_x_1) => {
+    return $topology_release(_tail_0, _x_0, _x_1);
+  }
+}
+function $topology_walk(_fuel_0, _queue_0, _count_0, _degree_0, _next_0, _rank_0) {
+  if (_fuel_0 == 0) {
+    return {$: "TopExhausted"};
+  } else {
+    const _rest_0 = (_fuel_0 - 1);
+    if (_queue_0.$ === "Nil") {
+      return {$: "TopSorted", "rank": _rank_0, "visited": _count_0};
+    } else {
+      const _head_0 = _queue_0["head"];
+      const _tail_0 = _queue_0["tail"];
+      const _node_0 = _head_0;
+      const _rank_1 = (_rank_0[_node_0 % _rank_0.length] = _count_0, _rank_0);
+      return $topology_unpack(tup_new(_next_0, _next_0[_node_0 % _next_0.length]), run_clo($topology_walk_c0(_count_0,_tail_0,_degree_0,_rest_0,_rank_1)));
+    }
+  }
+}
+
+function $topology_walk_c0(_count_0,_tail_0,_degree_0,_rest_0,_rank_1) {
+  return (_x_0) => {
+    return run_clo($topology_walk_c1(_x_0,_count_0,_tail_0,_degree_0,_rest_0,_rank_1));
+  }
+}
+function $topology_walk_c1(_x_0,_count_0,_tail_0,_degree_0,_rest_0,_rank_1) {
+  return (_x_1) => {
+    return $topology_unpack($$topology_release(_x_1, _degree_0, _tail_0), run_clo($topology_walk_c2(_x_0,_count_0,_rest_0,_rank_1)));
+  }
+}
+function $topology_walk_c2(_x_0,_count_0,_rest_0,_rank_1) {
+  return (_x_2) => {
+    return run_clo($topology_walk_c3(_x_0,_count_0,_x_2,_rest_0,_rank_1));
+  }
+}
+function $topology_walk_c3(_x_0,_count_0,_x_2,_rest_0,_rank_1) {
+  return (_x_3) => {
+    return $topology_walk(_rest_0, _x_3, ((_count_0 + 1) >>> 0), _x_2, _x_0, _rank_1);
+  }
+}
+function $topology_certify(_edges_0, _rank_0, _valid_0) {
+  if (_edges_0.$ === "Nil") {
+    return $Bool_pick(_valid_0, {$: "TopGood"}, {$: "TopInvalid"});
+  } else {
+    const _t_0 = _edges_0["head"];
+    const _source_0 = _t_0["source"];
+    const _target_0 = _t_0["target"];
+    const _tail_0 = _edges_0["tail"];
+    return $topology_unpack(tup_new(_rank_0, _rank_0[_source_0 % _rank_0.length]), run_clo($topology_certify_c0(_tail_0,_valid_0,_target_0)));
+  }
+}
+
+function $topology_certify_c0(_tail_0,_valid_0,_target_0) {
+  return (_x_0) => {
+    return run_clo($topology_certify_c1(_tail_0,_valid_0,_x_0,_target_0));
+  }
+}
+function $topology_certify_c1(_tail_0,_valid_0,_x_0,_target_0) {
+  return (_x_1) => {
+    return $topology_unpack(tup_new(_x_0, _x_0[_target_0 % _x_0.length]), run_clo($topology_certify_c2(_tail_0,_x_1,_valid_0)));
+  }
+}
+function $topology_certify_c2(_tail_0,_x_1,_valid_0) {
+  return (_x_2) => {
+    return run_clo($topology_certify_c3(_tail_0,_x_1,_valid_0,_x_2));
+  }
+}
+function $topology_certify_c3(_tail_0,_x_1,_valid_0,_x_2) {
+  return (_x_3) => {
+    return $topology_certify(_tail_0, _x_2, $$Bool_and(_valid_0, (_x_1 < _x_3)));
+  }
+}
+function $topology_finish_count(_complete_0, _edges_0, _rank_0) {
+  if (!_complete_0) {
+    return {$: "TopCycle"};
+  } else {
+    return $topology_certify(_edges_0, _rank_0, true);
+  }
+}
+
+function $topology_finish(_sorted_0, _size_0, _edges_0) {
+  if (_sorted_0.$ === "TopExhausted") {
+    return {$: "TopInvalid"};
+  } else {
+    const _rank_0 = _sorted_0["rank"];
+    const _visited_0 = _sorted_0["visited"];
+    return $topology_finish_count((_visited_0 === _size_0), _edges_0, _rank_0);
+  }
+}
+
+function $topology_start(_state_0, _size_0, _edges_0, _rank_0) {
+  if (_state_0.$ === "TopBadParents") {
+    return {$: "TopParents"};
+  } else if (_state_0.$ === "TopBadIndex") {
+    return {$: "TopInvalid"};
+  } else {
+    const _degree_0 = _state_0["degree"];
+    const _next_0 = _state_0["next"];
+    return $topology_unpack($$topology_zeros((_size_0 ), 0, _degree_0, {$: "Nil"}), run_clo($topology_start_c0(_next_0,_rank_0,_size_0,_edges_0)));
+  }
+}
+
+function $topology_start_c0(_next_0,_rank_0,_size_0,_edges_0) {
+  return (_x_0) => {
+    return run_clo($topology_start_c1(_next_0,_rank_0,_size_0,_x_0,_edges_0));
+  }
+}
+function $topology_start_c1(_next_0,_rank_0,_size_0,_x_0,_edges_0) {
+  return (_x_1) => {
+    const _x_2 = (_size_0 );
+    return $topology_finish($$topology_walk(nat_chk(_x_2 + 1), _x_1, 0, _x_0, _next_0, _rank_0), _size_0, _edges_0);
+  }
+}
+function $topology_check(_exclusive_0, _size_0, _edges_0, _degree_0, _next_0, _parent_0, _rank_0) {
+  return $topology_start($$topology_prepare(_edges_0, {$: "TopBuilt", "degree": _degree_0, "next": _next_0, "parent": _parent_0}, _exclusive_0, _size_0), _size_0, _edges_0, _rank_0);
+}
+
+function $topology_project(_active_0, _structural_0, _temporal_0, _context_0, _perspective_0, _framed_0, _frame_0, _child_0, _parent_0, _earlier_0, _later_0) {
+  return $Bool_pick(_active_0, $$Bool_pick(_structural_0, {$: "TopWithin", "scope": _perspective_0, "source": _child_0, "target": _parent_0}, $$Bool_pick(_temporal_0, {$: "TopBefore", "scope": $$Bool_pick(_framed_0, _frame_0, _context_0), "source": _earlier_0, "target": _later_0}, {$: "TopSkip"})), {$: "TopSkip"});
+}
+
+function $topology_combine_child(_result_0, _rest_0) {
+  if (_result_0.$ === "TopInvalid") {
+    if (_rest_0.$ === "TopInvalid") {
+      return {$: "TopInvalid"};
+    } else if (_rest_0.$ === "TopParents") {
+      return {$: "TopInvalid"};
+    } else if (_rest_0.$ === "TopCycle") {
+      return {$: "TopInvalid"};
+    } else {
+      return {$: "TopInvalid"};
+    }
+  } else if (_result_0.$ === "TopParents") {
+    if (_rest_0.$ === "TopInvalid") {
+      return {$: "TopInvalid"};
+    } else if (_rest_0.$ === "TopParents") {
+      return {$: "TopParents"};
+    } else if (_rest_0.$ === "TopCycle") {
+      return {$: "TopParents"};
+    } else {
+      return {$: "TopParents"};
+    }
+  } else if (_result_0.$ === "TopCycle") {
+    if (_rest_0.$ === "TopInvalid") {
+      return {$: "TopInvalid"};
+    } else if (_rest_0.$ === "TopParents") {
+      return {$: "TopParents"};
+    } else if (_rest_0.$ === "TopCycle") {
+      return {$: "TopCycle"};
+    } else {
+      return {$: "TopCycle"};
+    }
+  } else {
+    if (_rest_0.$ === "TopInvalid") {
+      return {$: "TopInvalid"};
+    } else if (_rest_0.$ === "TopParents") {
+      return {$: "TopParents"};
+    } else if (_rest_0.$ === "TopCycle") {
+      return {$: "TopCycle"};
+    } else {
+      return {$: "TopGood"};
+    }
+  }
+}
+
+function $topology_combine_fold($0, $1) {
   for (;;) {
     {
-      const _values_0 = $0;
-      const _seen_0 = $1;
-      const _reversed_0 = $2;
-      if (_values_0.$ === "Nil") {
-        return _reversed_0;
+      const _results_0 = $0;
+      const _accumulated_0 = $1;
+      if (_results_0.$ === "Nil") {
+        return _accumulated_0;
       } else {
-        const _head_0 = _values_0["head"];
-        const _tail_0 = _values_0["tail"];
-        const _value_0 = _head_0;
+        const _head_0 = _results_0["head"];
+        const _tail_0 = _results_0["tail"];
         $0 = _tail_0;
-        $1 = _seen_0;
-        $2 = $$Bool_pick($$collections_contains(_seen_0, _value_0), _reversed_0, {$: "Con", "head": _value_0, "tail": _reversed_0});
+        $1 = $$topology_combine_child(_accumulated_0, _head_0);
         continue;
       }
     }
   }
+}
+
+function $topology_combine(_results_0) {
+  return $topology_combine_fold(_results_0, {$: "TopGood"});
 }
 
 function $scheduler_active(_life_0) {
@@ -2106,7 +2732,7 @@ function $control_namespace(_names_0) {
   } else {
     const _head_0 = _names_0["head"];
     const _tail_0 = _names_0["tail"];
-    const _x_0 = $$collections_contains({$: "Con", "head": "policies", "tail": {$: "Con", "head": "grants", "tail": {$: "Con", "head": "rules", "tail": {$: "Con", "head": "capabilities", "tail": {$: "Con", "head": "schedules", "tail": {$: "Con", "head": "views", "tail": {$: "Con", "head": "guidanceSources", "tail": {$: "Con", "head": "guidanceCaptures", "tail": {$: "Nil"}}}}}}}}}, _head_0);
+    const _x_0 = $$collections_contains({$: "Con", "head": "policies", "tail": {$: "Con", "head": "grants", "tail": {$: "Con", "head": "rules", "tail": {$: "Con", "head": "capabilities", "tail": {$: "Con", "head": "schedules", "tail": {$: "Con", "head": "views", "tail": {$: "Con", "head": "guidanceSources", "tail": {$: "Con", "head": "guidanceCaptures", "tail": {$: "Con", "head": "managedRoots", "tail": {$: "Con", "head": "managedPolicies", "tail": {$: "Con", "head": "checkouts", "tail": {$: "Con", "head": "managedSessions", "tail": {$: "Con", "head": "participations", "tail": {$: "Con", "head": "streams", "tail": {$: "Con", "head": "streamRuns", "tail": {$: "Con", "head": "workHeads", "tail": {$: "Con", "head": "workHistories", "tail": {$: "Con", "head": "managedEvents", "tail": {$: "Con", "head": "incidentReopenings", "tail": {$: "Con", "head": "artifactRoots", "tail": {$: "Con", "head": "artifactRootHeads", "tail": {$: "Nil"}}}}}}}}}}}}}}}}}}}}}}, _head_0);
     const _x_1 = $$control_namespace(_tail_0);
     return (_x_0 || _x_1);
   }
@@ -3271,472 +3897,6 @@ function $memory_retention_classify(_kind_0) {
   return $Bool_pick($$memory_retention_known_kind(_kind_0), {$: "RetentionValueClass", "category": $$memory_retention_category(_kind_0)}, {$: "RetentionValueUnknown"});
 }
 
-function $captures_cohort_window(_snapshot_0, _current_0, _budget_0, _cursor_0, _total_0) {
-  return $Bool_pick(_snapshot_0, $$Bool_pick($$accounting_le(_cursor_0, _total_0), $$Bool_pick($$accounting_equal(_cursor_0, _total_0), "membership-exhausted", $$Bool_pick(_current_0, $$Bool_pick(_budget_0, "ready", "yielded"), "needs-recovery")), "invalid-cursor"), "different-snapshot");
-}
-
-function $captures_cohort_tune(_current_0, _ceiling_0, _slow_0, _fast_0) {
-  const _bounded_0 = $$Bool_pick((_ceiling_0 < _current_0), _ceiling_0, _current_0);
-  const _halved_0 = (2 === 0 ? 0 : (_bounded_0 / 2) >>> 0);
-  return $Bool_pick(_slow_0, $$Bool_pick((_halved_0 === 0), 1, _halved_0), $$Bool_pick($$Bool_and(_fast_0, (_bounded_0 < _ceiling_0)), ((_bounded_0 + 1) >>> 0), _bounded_0));
-}
-
-function $captures_assessment(_enabled_0, _changed_0, _budget_0) {
-  return $Bool_and(_enabled_0, $$Bool_and(_changed_0, _budget_0));
-}
-
-function $captures_protected_parts() {
-  return {$: "Con", "head": "state", "tail": {$: "Con", "head": "recipient-state", "tail": {$: "Con", "head": "recovery", "tail": {$: "Con", "head": "runtime", "tail": {$: "Con", "head": "retention", "tail": {$: "Con", "head": "storage-minimization", "tail": {$: "Con", "head": "world", "tail": {$: "Con", "head": "worlds", "tail": {$: "Con", "head": "saves", "tail": {$: "Con", "head": "backups", "tail": {$: "Con", "head": "lods", "tail": {$: "Nil"}}}}}}}}}}}};
-}
-
-function $captures_protected_kind(_kind_0) {
-  return $collections_contains({$: "Con", "head": "authored", "tail": {$: "Con", "head": "world", "tail": {$: "Con", "head": "state", "tail": {$: "Con", "head": "recovery", "tail": {$: "Con", "head": "private", "tail": {$: "Nil"}}}}}}, _kind_0);
-}
-
-function $captures_protection(_kind_0, _pins_0) {
-  const _x_0 = $$captures_protected_kind(_kind_0);
-  const _x_1 = $$Bool_not($$accounting_equal(_pins_0, $$accounting_zero()));
-  return (_x_0 || _x_1);
-}
-
-function $captures_world_released(_declared_0, _evidence_0, _released_0, _loss_0, _capacity_0) {
-  return $Bool_and(_declared_0, $$Bool_and(_evidence_0, $$Bool_and(_released_0, $$Bool_and(_loss_0, _capacity_0))));
-}
-
-function $captures_lifecycle_protection(_kind_0, _pins_0, _path_0, _world_0) {
-  const _x_0 = $$captures_protected_kind(_kind_0);
-  const _x_1 = $$Bool_not($$accounting_equal(_pins_0, $$accounting_zero()));
-  const _x_2 = $$Bool_and((_x_0 || _path_0), $$Bool_not($$Bool_and($$String_eq(_kind_0, "world"), _world_0)));
-  return (_x_1 || _x_2);
-}
-
-function $captures_protected_path(_parts_0) {
-  return $Bool_not($$List_is_empty($$collections_intersection(_parts_0, $$captures_protected_parts())));
-}
-
-function $captures_excluded(_container_0, _under_0, _contains_0) {
-  const _x_0 = $$Bool_and($$Bool_not(_container_0), _contains_0);
-  return (_under_0 || _x_0);
-}
-
-function $captures_local_representation(_kind_0) {
-  return $collections_contains({$: "Con", "head": "present", "tail": {$: "Con", "head": "exact-shared", "tail": {$: "Nil"}}}, _kind_0);
-}
-
-function $captures_protected_availability(_kind_0, _availability_0) {
-  const _x_0 = $$Bool_not($$captures_protected_kind(_kind_0));
-  const _x_1 = $$String_eq(_availability_0, "present");
-  return (_x_0 || _x_1);
-}
-
-function $captures_observation(_kind_0, _present_0, _archive_0) {
-  const _x_0 = $$String_eq(_kind_0, "intentionally-retired");
-  const _x_1 = $$String_eq(_kind_0, "referenced");
-  const _x_2 = $$String_eq(_kind_0, "packed");
-  const _x_3 = $$String_eq(_kind_0, "referenced");
-  return $Bool_pick(_present_0, $$Bool_pick((_x_0 || _x_1), "unexpectedly-present", "present-unverified"), $$Bool_pick($$Bool_and((_x_2 || _x_3), _archive_0), "materialization-required", "absent"));
-}
-
-function $captures_protected_payload(_kind_0, _pins_0, _parts_0, _allowed_0) {
-  const _x_0 = $$captures_protection(_kind_0, _pins_0);
-  const _x_1 = $$captures_protected_path(_parts_0);
-  const _x_2 = $$Bool_not($$collections_contains(_allowed_0, _kind_0));
-  const _x_3 = (_x_0 || _x_1);
-  return (_x_2 || _x_3);
-}
-
-function $captures_candidate(_source_0, _target_0, _allowed_0, _used_0, _maximum_0) {
-  const _a_0 = _source_0["id"];
-  const _ak_0 = _source_0["kind"];
-  const _av_0 = _source_0["availability"];
-  const _ad_0 = _source_0["digest"];
-  const _ab_0 = _source_0["bytes"];
-  const _ap_0 = _source_0["pins"];
-  const _ax_0 = _source_0["parts"];
-  const _b_0 = _target_0["id"];
-  const _bk_0 = _target_0["kind"];
-  const _bv_0 = _target_0["availability"];
-  const _bd_0 = _target_0["digest"];
-  const _bb_0 = _target_0["bytes"];
-  const _bp_0 = _target_0["pins"];
-  const _bx_0 = _target_0["parts"];
-  const _x_0 = $$captures_protected_payload(_ak_0, _ap_0, _ax_0, _allowed_0);
-  const _x_1 = $$captures_protected_payload(_bk_0, _bp_0, _bx_0, _allowed_0);
-  const _x_2 = $$String_eq(_a_0, _b_0);
-  const _x_3 = (_x_0 || _x_1);
-  return $Bool_pick((_x_2 || _x_3), {$: "CaptureCandidateProtected"}, $$Bool_pick($$Bool_not($$Bool_and($$captures_local_representation(_av_0), $$captures_local_representation(_bv_0))), {$: "CaptureCandidateAbsent"}, $$Bool_pick($$Bool_not($$Bool_and($$String_eq(_ad_0, _bd_0), $$accounting_equal(_ab_0, _bb_0))), {$: "CaptureCandidateDifferent"}, $$Bool_pick($$accounting_fits($$accounting_accumulate(_used_0, _bb_0), _maximum_0), {$: "CaptureCandidateReady"}, {$: "CaptureCandidateBudget"}))));
-}
-
-function $captures_observed_pair(_source_0, _target_0, _a_0, _b_0) {
-  const _sd_0 = _source_0["digest"];
-  const _sb_0 = _source_0["bytes"];
-  const _td_0 = _target_0["digest"];
-  const _tb_0 = _target_0["bytes"];
-  const _ad_0 = _a_0["digest"];
-  const _ab_0 = _a_0["bytes"];
-  const _am_0 = _a_0["mode"];
-  const _au_0 = _a_0["uid"];
-  const _ag_0 = _a_0["gid"];
-  const _af_0 = _a_0["flags"];
-  const _ax_0 = _a_0["attrs"];
-  const _bd_0 = _b_0["digest"];
-  const _bb_0 = _b_0["bytes"];
-  const _bm_0 = _b_0["mode"];
-  const _bu_0 = _b_0["uid"];
-  const _bg_0 = _b_0["gid"];
-  const _bf_0 = _b_0["flags"];
-  const _bx_0 = _b_0["attrs"];
-  const _x_0 = ((_am_0 | _bm_0) >>> 0);
-  const _x_1 = ((_x_0 & 73) >>> 0);
-  return $Bool_pick($$Bool_not($$Bool_and($$String_eq(_sd_0, _ad_0), $$Bool_and($$String_eq(_td_0, _bd_0), $$Bool_and($$accounting_equal(_sb_0, _ab_0), $$accounting_equal(_tb_0, _bb_0))))), {$: "CapturePairBytes"}, $$Bool_pick($$Bool_not($$Bool_and((_am_0 === _bm_0), $$Bool_and($$accounting_equal(_au_0, _bu_0), $$Bool_and($$accounting_equal(_ag_0, _bg_0), $$Bool_and((_af_0 === _bf_0), $$String_eq(_ax_0, _bx_0)))))), {$: "CapturePairMetadata"}, $$Bool_pick((_x_1 === 0), {$: "CapturePairReady"}, {$: "CapturePairExecutable"})));
-}
-
-function $captures_distinct_fold($0, $1, $2) {
-  for (;;) {
-    {
-      const _values_0 = $0;
-      const _seen_0 = $1;
-      const _accepted_0 = $2;
-      if (_values_0.$ === "Nil") {
-        return _accepted_0;
-      } else {
-        const _head_0 = _values_0["head"];
-        const _tail_0 = _values_0["tail"];
-        $0 = _tail_0;
-        $1 = {$: "Con", "head": _head_0, "tail": _seen_0};
-        $2 = $$Bool_and(_accepted_0, $$Bool_not($$collections_contains(_seen_0, _head_0)));
-        continue;
-      }
-    }
-  }
-}
-
-function $captures_targets(_count_0, _maximum_0, _ids_0) {
-  return $Bool_and($$Bool_not($$accounting_equal(_count_0, $$accounting_zero())), $$Bool_and($$accounting_le(_count_0, _maximum_0), $$captures_distinct_fold(_ids_0, {$: "Nil"}, true)));
-}
-
-function $captures_survivors(_sources_0, _targets_0) {
-  return $List_is_empty($$collections_intersection(_sources_0, _targets_0));
-}
-
-function $captures_capacity(_count_0, _maximum_count_0, _bytes_0, _maximum_bytes_0) {
-  return $Bool_and($$accounting_le(_count_0, _maximum_count_0), $$accounting_fits(_bytes_0, _maximum_bytes_0));
-}
-
-function $captures_group(_system_0, _context_0, _project_present_0, _project_0, _tree_present_0, _tree_0, _category_0) {
-  return {$: "CaptureRunGroup", "system": _system_0, "project": _project_present_0, "scope": $$Bool_pick(_project_present_0, _project_0, _context_0), "tree_present": _tree_present_0, "tree": _tree_0, "category": _category_0};
-}
-
-function $captures_run_compare(_a_0, _ai_0, _b_0, _bi_0) {
-  return $Bool_pick($$accounting_equal(_a_0, _b_0), $$String_order(_ai_0, _bi_0), $$Bool_pick($$accounting_le(_a_0, _b_0), {$: "GT"}, {$: "LT"}));
-}
-
-function $captures_id_compare(_a_0, _b_0) {
-  return $String_order(_a_0, _b_0);
-}
-
-function $captures_inputs(_count_0, _unique_0, _states_0) {
-  return $Bool_pick($$accounting_equal(_count_0, _unique_0), $$Bool_pick($$collections_subset(_states_0, {$: "Con", "head": "active", "tail": {$: "Con", "head": "completed", "tail": {$: "Con", "head": "cancelled", "tail": {$: "Nil"}}}}), {$: "CaptureInputsReady"}, {$: "CaptureInputsUnknown"}), {$: "CaptureInputsDuplicate"});
-}
-
-function $captures_active(_state_0, _current_0) {
-  const _x_0 = $$String_eq(_state_0, "active");
-  return (_current_0 || _x_0);
-}
-
-function $captures_work_active(_state_0, _current_0, _parent_terminal_0, _released_0, _retained_0) {
-  const _x_0 = $$Bool_not($$collections_contains({$: "Con", "head": "completed", "tail": {$: "Con", "head": "cancelled", "tail": {$: "Nil"}}}, _state_0));
-  const _x_1 = $$Bool_and($$Bool_not(_parent_terminal_0), $$Bool_not(_released_0));
-  const _x_2 = (_x_0 || _x_1);
-  const _x_3 = (_current_0 || _x_2);
-  return (_retained_0 || _x_3);
-}
-
-function $captures_active_fold($0, $1) {
-  for (;;) {
-    {
-      const _runs_0 = $0;
-      const _found_0 = $1;
-      if (_runs_0.$ === "Nil") {
-        return _found_0;
-      } else {
-        const _t_0 = _runs_0["head"];
-        const _state_0 = _t_0["state"];
-        const _current_0 = _t_0["current"];
-        const _tail_0 = _runs_0["tail"];
-        const _x_0 = $$captures_active(_state_0, _current_0);
-        $0 = _tail_0;
-        $1 = (_found_0 || _x_0);
-        continue;
-      }
-    }
-  }
-}
-
-function $captures_group_fold($0, $1, $2, $3) {
-  for (;;) {
-    {
-      const _runs_0 = $0;
-      const _has_active_0 = $1;
-      const _seen_0 = $2;
-      const _selected_0 = $3;
-      if (_runs_0.$ === "Nil") {
-        return $List_reverse(_selected_0);
-      } else {
-        const _t_0 = _runs_0["head"];
-        const _id_0 = _t_0["id"];
-        const _state_0 = _t_0["state"];
-        const _current_0 = _t_0["current"];
-        const _pins_0 = _t_0["pins"];
-        const _tail_0 = _runs_0["tail"];
-        const _completed_0 = $$String_eq(_state_0, "completed");
-        const _room_0 = (_seen_0 < 2);
-        const _x_0 = $$Bool_not($$accounting_equal(_pins_0, $$accounting_zero()));
-        const _x_1 = $$Bool_pick(_has_active_0, $$captures_active(_state_0, _current_0), $$Bool_and(_completed_0, _room_0));
-        const _keep_0 = (_x_0 || _x_1);
-        $0 = _tail_0;
-        $1 = _has_active_0;
-        $2 = $$Bool_pick($$Bool_and(_completed_0, _room_0), ((_seen_0 + 1) >>> 0), _seen_0);
-        $3 = $$Bool_pick(_keep_0, {$: "Con", "head": _id_0, "tail": _selected_0}, _selected_0);
-        continue;
-      }
-    }
-  }
-}
-
-function $captures_select_group(_runs_0) {
-  return $captures_group_fold(_runs_0, $$captures_active_fold(_runs_0, false), 0, {$: "Nil"});
-}
-
-function $captures_dependency_start(_ids_0, _size_0) {
-  return {$: "CaptureDepsWalking", "todo": _ids_0, "selected": _ids_0, "fuel": _size_0};
-}
-
-function $captures_dependency_walk(_todo_0, _selected_0, _fuel_0) {
-  if (_todo_0.$ === "Nil") {
-    return {$: "CaptureDepsReady", "ids": _selected_0};
-  } else {
-    const _head_0 = _todo_0["head"];
-    const _tail_0 = _todo_0["tail"];
-    return $Bool_pick($$accounting_equal(_fuel_0, $$accounting_zero()), {$: "CaptureDepsFailure", "reason": "exhausted", "id": _head_0}, {$: "CaptureDepsRequest", "id": _head_0, "tail": _tail_0, "selected": _selected_0, "fuel": _fuel_0});
-  }
-}
-
-function $captures_dependency_demand(_state_0) {
-  if (_state_0.$ === "CaptureDepsWalking") {
-    const _todo_0 = _state_0["todo"];
-    const _selected_0 = _state_0["selected"];
-    const _fuel_0 = _state_0["fuel"];
-    return $captures_dependency_walk(_todo_0, _selected_0, _fuel_0);
-  } else if (_state_0.$ === "CaptureDepsMissingState") {
-    const _id_0 = _state_0["id"];
-    return {$: "CaptureDepsFailure", "reason": "missing", "id": _id_0};
-  } else {
-    return {$: "CaptureDepsFailure", "reason": "exhausted", "id": ""};
-  }
-}
-
-function $captures_dependency_join(_added_0, _tail_0, _selected_0, _fuel_0) {
-  if (_added_0.$ === "Nil") {
-    return {$: "CaptureDepsWalking", "todo": _tail_0, "selected": _selected_0, "fuel": _fuel_0};
-  } else {
-    const _head_0 = _added_0["head"];
-    const _rest_0 = _added_0["tail"];
-    const _values_0 = {$: "Con", "head": _head_0, "tail": _rest_0};
-    return {$: "CaptureDepsWalking", "todo": $$List_append(_tail_0, _values_0), "selected": $$List_append(_selected_0, _values_0), "fuel": _fuel_0};
-  }
-}
-
-function $captures_dependency_advance(_tail_0, _selected_0, _dependencies_0, _remaining_0) {
-  if (_remaining_0.$ === "BudgetOverflow") {
-    return {$: "CaptureDepsExhaustedState"};
-  } else {
-    const _fuel_0 = _remaining_0["count"];
-    const _unique_0 = $$collections_union({$: "Nil"}, _dependencies_0);
-    const _added_0 = $$List_reverse($$collections_unseen_fold(_unique_0, _selected_0, {$: "Nil"}));
-    return $captures_dependency_join(_added_0, _tail_0, _selected_0, _fuel_0);
-  }
-}
-
-function $captures_dependency_observe(_request_0, _present_0, _dependencies_0) {
-  if (_request_0.$ === "CaptureDepsRequest") {
-    const _id_0 = _request_0["id"];
-    const _tail_0 = _request_0["tail"];
-    const _selected_0 = _request_0["selected"];
-    const _fuel_0 = _request_0["fuel"];
-    return $Bool_pick(_present_0, $$captures_dependency_advance(_tail_0, _selected_0, _dependencies_0, $$accounting_subtract(_fuel_0, $$accounting_one())), {$: "CaptureDepsMissingState", "id": _id_0});
-  } else if (_request_0.$ === "CaptureDepsReady") {
-    const _ids_0 = _request_0["ids"];
-    return {$: "CaptureDepsWalking", "todo": {$: "Nil"}, "selected": _ids_0, "fuel": $$accounting_zero()};
-  } else {
-    const _id_1 = _request_0["id"];
-    return {$: "CaptureDepsMissingState", "id": _id_1};
-  }
-}
-
-function $captures_generation_finish(_next_0, _generation_0, _previous_present_0, _previous_0, _head_present_0, _head_digest_0) {
-  if (_next_0.$ === "BudgetOverflow") {
-    return {$: "CaptureGenerationExhausted"};
-  } else {
-    const _count_0 = _next_0["count"];
-    return $Bool_pick($$Bool_and($$accounting_equal(_count_0, _generation_0), $$Bool_and($$Bool_not((_previous_present_0 !== _head_present_0)), $$String_eq(_previous_0, _head_digest_0))), {$: "CaptureGenerationReady"}, {$: "CaptureGenerationStale"});
-  }
-}
-
-function $captures_generation(_generation_0, _previous_present_0, _previous_0, _head_present_0, _head_0, _head_digest_0) {
-  return $captures_generation_finish($$accounting_add(_head_0, $$accounting_one()), _generation_0, _previous_present_0, _previous_0, _head_present_0, _head_digest_0);
-}
-
-function $captures_pointer(_current_0, _before_0, _digest_0, _published_0) {
-  const _x_0 = $$String_eq(_current_0, _before_0);
-  const _x_1 = $$String_eq(_digest_0, _published_0);
-  return (_x_0 || _x_1);
-}
-
-function $captures_receipt(_state_0, _completed_0, _files_0, _expected_0) {
-  return $Bool_pick($$String_eq(_state_0, "complete"), $$Bool_pick($$Bool_and($$accounting_equal(_completed_0, _expected_0), $$accounting_equal(_files_0, _expected_0)), {$: "CaptureReceiptReplay"}, {$: "CaptureReceiptConflict"}), $$Bool_pick($$String_eq(_state_0, "incomplete"), {$: "CaptureReceiptUnknown"}, $$Bool_pick($$String_eq(_state_0, "refused"), {$: "CaptureReceiptRefused"}, {$: "CaptureReceiptUnsupported"})));
-}
-
-function $captures_manifest_header(_generation_0, _previous_0) {
-  const _x_0 = $$Bool_not($$accounting_equal(_generation_0, $$accounting_one()));
-  return $Bool_and($$accounting_le($$accounting_one(), _generation_0), $$Bool_not((_previous_0 !== _x_0)));
-}
-
-function $captures_declaration(_availability_0, _restoration_0, _evidence_0, _disposition_0, _same_path_0) {
-  return $Bool_pick($$String_eq(_availability_0, "packed"), $$Bool_and($$Bool_not($$accounting_equal(_restoration_0, $$accounting_zero())), $$Bool_and($$Bool_not($$accounting_equal(_evidence_0, $$accounting_zero())), $$Bool_not(_same_path_0))), $$Bool_pick($$String_eq(_availability_0, "intentionally-retired"), $$Bool_not($$accounting_equal(_disposition_0, $$accounting_zero())), $$Bool_pick($$String_eq(_availability_0, "referenced"), $$Bool_and($$Bool_not($$accounting_equal(_evidence_0, $$accounting_zero())), $$Bool_not(_same_path_0)), true)));
-}
-
-function $captures_custody(_enabled_0, _confirmed_0, _owner_alive_0, _participants_0, _unknown_writers_0) {
-  return $Bool_and(_enabled_0, $$Bool_and(_confirmed_0, $$Bool_and(_owner_alive_0, $$Bool_and($$Bool_not($$accounting_equal(_participants_0, $$accounting_zero())), $$accounting_equal(_unknown_writers_0, $$accounting_zero())))));
-}
-
-function $captures_authority_change(_method_0) {
-  return $collections_contains({$: "Con", "head": "policy.activate", "tail": {$: "Con", "head": "grant.issue", "tail": {$: "Con", "head": "grant.revoke", "tail": {$: "Con", "head": "context.close", "tail": {$: "Con", "head": "context.limits", "tail": {$: "Nil"}}}}}}, _method_0);
-}
-
-function $captures_admission(_scoped_0, _revision_0, _authority_0, _incident_0, _support_0, _principal_0, _open_0) {
-  return $Bool_and(_open_0, $$Bool_pick(_scoped_0, $$Bool_and(_authority_0, $$Bool_and(_incident_0, $$Bool_and(_support_0, _principal_0))), _revision_0));
-}
-
-function $captures_lock_reclaim(_actual_operation_0, _expected_operation_0, _actual_scope_0, _expected_scope_0, _retired_0) {
-  return $Bool_and(_retired_0, $$Bool_and($$Bool_not($$String_eq(_expected_operation_0, "")), $$Bool_and($$String_eq(_actual_operation_0, _expected_operation_0), $$String_eq(_actual_scope_0, _expected_scope_0))));
-}
-
-function $captures_sum_fold($0, $1) {
-  for (;;) {
-    {
-      const _values_0 = $0;
-      const _total_0 = $1;
-      if (_values_0.$ === "Nil") {
-        return _total_0;
-      } else {
-        const _head_0 = _values_0["head"];
-        const _tail_0 = _values_0["tail"];
-        $0 = _tail_0;
-        $1 = $$accounting_accumulate(_total_0, _head_0);
-        continue;
-      }
-    }
-  }
-}
-
-function $captures_sum(_values_0) {
-  return $captures_sum_fold(_values_0, {$: "BudgetFinite", "count": $$accounting_zero()});
-}
-
-function $captures_support_required(_mode_0, _evidence_0, _limitations_0) {
-  const _x_0 = $$Bool_not($$String_eq(_mode_0, "historical"));
-  const _x_1 = $$Bool_not($$Bool_and(_evidence_0, _limitations_0));
-  return (_x_0 || _x_1);
-}
-
-function $captures_required_root(_protected_0, _guarantee_0, _support_0) {
-  const _x_0 = $$Bool_not($$collections_contains({$: "Con", "head": "exact", "tail": {$: "Con", "head": "rebuild", "tail": {$: "Con", "head": "meaning", "tail": {$: "Nil"}}}}, _guarantee_0));
-  const _x_1 = (_support_0 || _x_0);
-  return (_protected_0 || _x_1);
-}
-
-function $captures_dependency_root(_required_0, _container_0, _selected_0, _decision_0) {
-  if (_decision_0.$ === "CaptureRetentionKeepProtected") {
-    return true;
-  } else if (_decision_0.$ === "CaptureRetentionKeepActive") {
-    return true;
-  } else if (_decision_0.$ === "CaptureRetentionKeepOriginal") {
-    return true;
-  } else if (_decision_0.$ === "CaptureRetentionDeferUnsupported") {
-    return true;
-  } else if (_decision_0.$ === "CaptureRetentionDeferPolicy") {
-    const _x_0 = $$Bool_not(_container_0);
-    return (_required_0 || _x_0);
-  } else if (_decision_0.$ === "CaptureRetentionDeferDependencies") {
-    const _x_1 = $$Bool_not(_container_0);
-    return (_required_0 || _x_1);
-  } else if (_decision_0.$ === "CaptureRetentionDeferEvidence") {
-    const _x_2 = $$Bool_not(_container_0);
-    return (_required_0 || _x_2);
-  } else if (_decision_0.$ === "CaptureRetentionDeferConsumers") {
-    const _x_3 = $$Bool_not(_container_0);
-    return (_required_0 || _x_3);
-  } else if (_decision_0.$ === "CaptureRetentionDeferRecovery") {
-    const _x_4 = $$Bool_not(_container_0);
-    return (_required_0 || _x_4);
-  } else if (_decision_0.$ === "CaptureRetentionDeferLoss") {
-    const _x_5 = $$Bool_not(_container_0);
-    return (_required_0 || _x_5);
-  } else if (_decision_0.$ === "CaptureRetentionCandidateExact") {
-    const _x_6 = $$Bool_and($$Bool_not(_container_0), $$Bool_not(_selected_0));
-    return (_required_0 || _x_6);
-  } else if (_decision_0.$ === "CaptureRetentionCandidateRebuild") {
-    const _x_7 = $$Bool_and($$Bool_not(_container_0), $$Bool_not(_selected_0));
-    return (_required_0 || _x_7);
-  } else {
-    const _x_8 = $$Bool_and($$Bool_not(_container_0), $$Bool_not(_selected_0));
-    return (_required_0 || _x_8);
-  }
-}
-
-function $captures_retention_dependencies(_decision_0, _required_0) {
-  if (_decision_0.$ === "CaptureRetentionCandidateExact") {
-    return $Bool_pick(_required_0, {$: "CaptureRetentionDeferDependencies"}, {$: "CaptureRetentionCandidateExact"});
-  } else if (_decision_0.$ === "CaptureRetentionCandidateRebuild") {
-    return $Bool_pick(_required_0, {$: "CaptureRetentionDeferDependencies"}, {$: "CaptureRetentionCandidateRebuild"});
-  } else if (_decision_0.$ === "CaptureRetentionCandidateMeaning") {
-    return $Bool_pick(_required_0, {$: "CaptureRetentionDeferDependencies"}, {$: "CaptureRetentionCandidateMeaning"});
-  } else if (_decision_0.$ === "CaptureRetentionKeepProtected") {
-    return {$: "CaptureRetentionKeepProtected"};
-  } else if (_decision_0.$ === "CaptureRetentionKeepActive") {
-    return {$: "CaptureRetentionKeepActive"};
-  } else if (_decision_0.$ === "CaptureRetentionKeepOriginal") {
-    return {$: "CaptureRetentionKeepOriginal"};
-  } else if (_decision_0.$ === "CaptureRetentionDeferUnsupported") {
-    return {$: "CaptureRetentionDeferUnsupported"};
-  } else if (_decision_0.$ === "CaptureRetentionDeferPolicy") {
-    return {$: "CaptureRetentionDeferPolicy"};
-  } else if (_decision_0.$ === "CaptureRetentionDeferDependencies") {
-    return {$: "CaptureRetentionDeferDependencies"};
-  } else if (_decision_0.$ === "CaptureRetentionDeferEvidence") {
-    return {$: "CaptureRetentionDeferEvidence"};
-  } else if (_decision_0.$ === "CaptureRetentionDeferConsumers") {
-    return {$: "CaptureRetentionDeferConsumers"};
-  } else if (_decision_0.$ === "CaptureRetentionDeferRecovery") {
-    return {$: "CaptureRetentionDeferRecovery"};
-  } else {
-    return {$: "CaptureRetentionDeferLoss"};
-  }
-}
-
-function $captures_compactable(_availability_0, _decision_0) {
-  return $Bool_and($$String_eq(_availability_0, "intentionally-retired"), $$String_eq(_decision_0, "CaptureRetentionCandidateMeaning"));
-}
-
-function $captures_retention_admission(_guarantee_0, _policy_0, _dependencies_0, _evidence_0, _coverage_0, _released_0, _aware_0, _recovery_0, _loss_0) {
-  return $Bool_pick(_policy_0, $$Bool_pick(_dependencies_0, $$Bool_pick(_evidence_0, $$Bool_pick($$Bool_and(_coverage_0, $$Bool_and(_released_0, _aware_0)), $$Bool_pick($$String_eq(_guarantee_0, "exact"), $$Bool_pick(_recovery_0, {$: "CaptureRetentionCandidateExact"}, {$: "CaptureRetentionDeferRecovery"}), $$Bool_pick(_loss_0, $$Bool_pick($$String_eq(_guarantee_0, "rebuild"), {$: "CaptureRetentionCandidateRebuild"}, {$: "CaptureRetentionCandidateMeaning"}), {$: "CaptureRetentionDeferLoss"})), {$: "CaptureRetentionDeferConsumers"}), {$: "CaptureRetentionDeferEvidence"}), {$: "CaptureRetentionDeferDependencies"}), {$: "CaptureRetentionDeferPolicy"});
-}
-
-function $captures_retention(_guarantee_0, _protected_0, _active_0, _policy_0, _dependencies_0, _evidence_0, _coverage_0, _released_0, _aware_0, _recovery_0, _loss_0) {
-  return $Bool_pick(_protected_0, {$: "CaptureRetentionKeepProtected"}, $$Bool_pick(_active_0, {$: "CaptureRetentionKeepActive"}, $$Bool_pick($$String_eq(_guarantee_0, "original"), {$: "CaptureRetentionKeepOriginal"}, $$Bool_pick($$collections_contains({$: "Con", "head": "exact", "tail": {$: "Con", "head": "rebuild", "tail": {$: "Con", "head": "meaning", "tail": {$: "Nil"}}}}, _guarantee_0), $$captures_retention_admission(_guarantee_0, _policy_0, _dependencies_0, _evidence_0, _coverage_0, _released_0, _aware_0, _recovery_0, _loss_0), {$: "CaptureRetentionDeferUnsupported"}))));
-}
-
 function $storage_format(_component_0, _version_0) {
   const _x_0 = $$accounting_equal(_version_0, $$accounting_one());
   const _x_1 = $$accounting_equal(_version_0, {$: "BudgetCount", "high": 0, "low": 2});
@@ -3817,55 +3977,6 @@ function $storage_enrollment(_actual_session_0, _expected_session_0, _actual_key
 
 function $storage_initialization(_absent_0, _present_0, _version_0, _component_0, _stage_0, _actual_system_0, _expected_system_0, _actual_plan_0, _expected_plan_0) {
   return $Bool_and(_absent_0, $$Bool_and(_present_0, $$Bool_and($$storage_version_one(_version_0), $$Bool_and($$String_eq(_component_0, "memory"), $$Bool_and($$String_eq(_stage_0, "verified"), $$Bool_and($$String_eq(_actual_system_0, _expected_system_0), $$String_eq(_actual_plan_0, _expected_plan_0)))))));
-}
-
-function $housekeeping_protected_role(_role_0) {
-  return $collections_contains({$: "Con", "head": "source", "tail": {$: "Con", "head": "world", "tail": {$: "Con", "head": "state", "tail": {$: "Con", "head": "recovery", "tail": {$: "Con", "head": "private", "tail": {$: "Con", "head": "release", "tail": {$: "Nil"}}}}}}}, _role_0);
-}
-
-function $housekeeping_reducible_role(_role_0) {
-  return $collections_contains({$: "Con", "head": "environment", "tail": {$: "Con", "head": "staging", "tail": {$: "Con", "head": "intermediate", "tail": {$: "Nil"}}}}, _role_0);
-}
-
-function $housekeeping_index_root(_role_0, _selected_0, _terminal_0, _obligation_0) {
-  const _x_0 = $$collections_contains({$: "Con", "head": "result", "tail": {$: "Con", "head": "witness", "tail": {$: "Con", "head": "shared-input", "tail": {$: "Nil"}}}}, _role_0);
-  const _x_1 = $$Bool_and(_selected_0, $$String_eq(_role_0, "environment"));
-  const _x_2 = $$Bool_not(_terminal_0);
-  const _x_3 = (_x_0 || _x_1);
-  const _x_4 = (_x_2 || _x_3);
-  return (_obligation_0 || _x_4);
-}
-
-function $housekeeping_use_root(_use_0) {
-  const _x_0 = $$String_eq(_use_0, "support");
-  const _x_1 = $$String_eq(_use_0, "pin");
-  return (_x_0 || _x_1);
-}
-
-function $housekeeping_decision(_role_0, _protected_0, _selected_0, _terminal_0, _sealed_0, _coverage_0, _required_0, _readers_0, _policy_0, _evidence_0, _loss_0) {
-  const _x_0 = $$housekeeping_protected_role(_role_0);
-  return $Bool_pick((_protected_0 || _x_0), {$: "HousekeepingKeepProtected"}, $$Bool_pick(_required_0, {$: "HousekeepingKeepRequired"}, $$Bool_pick($$Bool_and(_selected_0, $$String_eq(_role_0, "environment")), {$: "HousekeepingKeepSelected"}, $$Bool_pick($$Bool_not(_terminal_0), {$: "HousekeepingKeepActive"}, $$Bool_pick($$Bool_not($$housekeeping_reducible_role(_role_0)), {$: "HousekeepingDeferClassification"}, $$Bool_pick($$Bool_not($$Bool_and(_sealed_0, _evidence_0)), {$: "HousekeepingDeferEvidence"}, $$Bool_pick($$Bool_not(_coverage_0), {$: "HousekeepingDeferCoverage"}, $$Bool_pick($$Bool_not(_policy_0), {$: "HousekeepingDeferPolicy"}, $$Bool_pick(_readers_0, {$: "HousekeepingDeferReaders"}, $$Bool_pick(_loss_0, {$: "HousekeepingCandidate"}, {$: "HousekeepingDeferLoss"}))))))))));
-}
-
-function $housekeeping_capacity_total(_available_0, _total_0) {
-  if (_total_0.$ === "BudgetOverflow") {
-    return false;
-  } else {
-    const _total_1 = _total_0["count"];
-    return $accounting_le(_total_1, _available_0);
-  }
-}
-
-function $housekeeping_capacity(_available_0, _reservations_0) {
-  return $housekeeping_capacity_total(_available_0, $$captures_sum(_reservations_0));
-}
-
-function $housekeeping_acquire(_held_0, _writer_0, _retiring_0, _write_0) {
-  return $Bool_and($$Bool_not(_retiring_0), $$Bool_and($$Bool_not(_writer_0), $$Bool_not($$Bool_and(_write_0, _held_0))));
-}
-
-function $housekeeping_pressure(_active_0, _available_0, _low_0, _target_0) {
-  return $Bool_pick($$accounting_le(_available_0, _low_0), true, $$Bool_pick($$accounting_le(_target_0, _available_0), false, _active_0));
 }
 
 function $housekeeping_decision_1(_role_0, _protected_0, _selected_0, _terminal_0, _sealed_0, _coverage_0, _required_0, _readers_0, _policy_0, _evidence_0, _loss_0) {
@@ -5515,20 +5626,64 @@ function $storage_initialization_1(_absent_0, _present_0, _version_0, _component
   return $storage_initialization(_absent_0, _present_0, _version_0, _component_0, _stage_0, _actual_system_0, _expected_system_0, _actual_plan_0, _expected_plan_0);
 }
 
-function $Bool_not(_b_0) {
-  if (!_b_0) {
-    return true;
-  } else {
-    return false;
-  }
+function $managed_enrollment(_kind_0, _authenticated_0, _policy_0, _off_0, _capability_0, _budget_0) {
+  return $managed_work_enrollment(_kind_0, _authenticated_0, _policy_0, _off_0, _capability_0, _budget_0);
 }
 
-function $Bool_pick(_c_0, _a_0, _b_0) {
-  if (!_c_0) {
-    return _b_0;
-  } else {
-    return _a_0;
-  }
+function $managed_attachment(_exact_0, _shared_0, _origin_0, _current_0) {
+  return $managed_work_attachment(_exact_0, _shared_0, _origin_0, _current_0);
+}
+
+function $managed_participation(_authority_0, _scope_0, _current_0, _conflict_0) {
+  return $managed_work_participation(_authority_0, _scope_0, _current_0, _conflict_0);
+}
+
+function $managed_head(_authority_0, _current_0, _evidence_0, _history_0) {
+  return $managed_work_head(_authority_0, _current_0, _evidence_0, _history_0);
+}
+
+function $managed_review(_event_0, _terminal_0, _condition_0, _budget_0) {
+  return $managed_work_review(_event_0, _terminal_0, _condition_0, _budget_0);
+}
+
+function $managed_profile(_profile_0, _state_0, _secondary_0, _count_0, _role_0, _required_0) {
+  return $managed_work_profile(_profile_0, _state_0, _secondary_0, _count_0, _role_0, _required_0);
+}
+
+function $managed_edge(_use_0) {
+  return $managed_work_edge(_use_0);
+}
+
+function $managed_finalization(_matches_0, _terminal_0, _known_0, _success_0) {
+  return $managed_work_finalization(_matches_0, _terminal_0, _known_0, _success_0);
+}
+
+function $managed_reopen(_terminal_0, _authority_0, _current_0, _evidence_0, _criteria_0, _history_0) {
+  return $managed_work_reopen(_terminal_0, _authority_0, _current_0, _evidence_0, _criteria_0, _history_0);
+}
+
+function $managed_handoff(_authority_0, _current_0, _released_0, _uncertain_0, _scope_0) {
+  return $managed_work_handoff(_authority_0, _current_0, _released_0, _uncertain_0, _scope_0);
+}
+
+function $managed_admission(_candidate_0, _authority_0, _current_0, _preservation_0, _readers_0, _capacity_0) {
+  return $managed_work_admission(_candidate_0, _authority_0, _current_0, _preservation_0, _readers_0, _capacity_0);
+}
+
+function $managed_collectible(_complete_0, _saved_0, _undo_0, _plan_0, _active_0, _recovery_0) {
+  return $managed_work_collectible(_complete_0, _saved_0, _undo_0, _plan_0, _active_0, _recovery_0);
+}
+
+function $composition_publish_1(_allowed_0, _old_0, _candidate_0) {
+  return $composition_publish(_allowed_0, _old_0, _candidate_0);
+}
+
+function $composition_fresh_1(_required_0, _actual_0) {
+  return $composition_fresh(_required_0, _actual_0);
+}
+
+function $String_eq(_a_0, _b_0) {
+  return $Cmp_is_eq($$String_order(_a_0, _b_0));
 }
 
 function $Bool_and(_a_0, _b_0) {
@@ -5539,12 +5694,16 @@ function $Bool_and(_a_0, _b_0) {
   }
 }
 
-function $String_eq(_a_0, _b_0) {
-  return $Cmp_is_eq($$String_order(_a_0, _b_0));
-}
-
 function $List_reverse(_xs_0) {
   return $List_reverse_go(_xs_0, {$: "Nil"});
+}
+
+function $Bool_pick(_c_0, _a_0, _b_0) {
+  if (!_c_0) {
+    return _b_0;
+  } else {
+    return _a_0;
+  }
 }
 
 function $List_append(_xs_0, _ys_0) {
@@ -5555,6 +5714,26 @@ function $List_append(_xs_0, _ys_0) {
     const _t_0 = _xs_0["tail"];
     return {$: "Con", "head": _h_0, "tail": $$List_append(_t_0, _ys_0)};
   }
+}
+
+function $Bool_not(_b_0) {
+  if (!_b_0) {
+    return true;
+  } else {
+    return false;
+  }
+}
+
+function $List_is_empty(_xs_0) {
+  if (_xs_0.$ === "Nil") {
+    return true;
+  } else {
+    return false;
+  }
+}
+
+function $String_order(_a_0, _b_0) {
+  return $String_order_go(_a_0, _b_0, {$: "EQ"});
 }
 
 function $String_starts_with(_s_0, _p_0) {
@@ -5576,18 +5755,6 @@ function $List_length(_xs_0) {
 
 function $String_is_lt(_a_0, _b_0) {
   return $Cmp_is_lt($$String_order(_a_0, _b_0));
-}
-
-function $List_is_empty(_xs_0) {
-  if (_xs_0.$ === "Nil") {
-    return true;
-  } else {
-    return false;
-  }
-}
-
-function $String_order(_a_0, _b_0) {
-  return $String_order_go(_a_0, _b_0, {$: "EQ"});
 }
 
 function $U32_min(_a_0, _b_0) {
@@ -5623,6 +5790,50 @@ function $List_reverse_go($0, $1) {
         $0 = _t_0;
         $1 = {$: "Con", "head": _h_0, "tail": _acc_0};
         continue;
+      }
+    }
+  }
+}
+
+function $String_order_go($0, $1, $2) {
+  for (;;) {
+    {
+      const _a_0 = $0;
+      const _b_0 = $1;
+      const _c_0 = $2;
+      if (_a_0 === "") {
+        if (_b_0 !== "") {
+          if (_c_0.$ === "EQ") {
+            return {$: "LT"};
+          } else {
+            return _c_0;
+          }
+        } else {
+          return _c_0;
+        }
+      } else {
+        const _t_1 = _a_0.slice(0, char_len(_a_0));
+        const _x_0 = char_code(_t_1);
+        const _t_2 = _a_0.slice(char_len(_a_0));
+        if (_b_0 === "") {
+          if (_c_0.$ === "EQ") {
+            return {$: "GT"};
+          } else {
+            return _c_0;
+          }
+        } else {
+          const _t_3 = _b_0.slice(0, char_len(_b_0));
+          const _y_0 = char_code(_t_3);
+          const _t2_0 = _b_0.slice(char_len(_b_0));
+          if (_c_0.$ === "EQ") {
+            $0 = _t_2;
+            $1 = _t2_0;
+            $2 = cmp_new(_x_0, _y_0);
+            continue;
+          } else {
+            return _c_0;
+          }
+        }
       }
     }
   }
@@ -5682,50 +5893,6 @@ function $Cmp_is_lt(_c_0) {
   }
 }
 
-function $String_order_go($0, $1, $2) {
-  for (;;) {
-    {
-      const _a_0 = $0;
-      const _b_0 = $1;
-      const _c_0 = $2;
-      if (_a_0 === "") {
-        if (_b_0 !== "") {
-          if (_c_0.$ === "EQ") {
-            return {$: "LT"};
-          } else {
-            return _c_0;
-          }
-        } else {
-          return _c_0;
-        }
-      } else {
-        const _t_1 = _a_0.slice(0, char_len(_a_0));
-        const _x_0 = char_code(_t_1);
-        const _t_2 = _a_0.slice(char_len(_a_0));
-        if (_b_0 === "") {
-          if (_c_0.$ === "EQ") {
-            return {$: "GT"};
-          } else {
-            return _c_0;
-          }
-        } else {
-          const _t_3 = _b_0.slice(0, char_len(_b_0));
-          const _y_0 = char_code(_t_3);
-          const _t2_0 = _b_0.slice(char_len(_b_0));
-          if (_c_0.$ === "EQ") {
-            $0 = _t_2;
-            $1 = _t2_0;
-            $2 = cmp_new(_x_0, _y_0);
-            continue;
-          } else {
-            return _c_0;
-          }
-        }
-      }
-    }
-  }
-}
-
 function $String_starts_with_go_if($0, $1, $2) {
   let $pc = 1;
   for (;;) switch ($pc) {
@@ -5770,19 +5937,17 @@ function $Char_is_eq(_a_0, _b_0) {
   return (_x_0 === _y_0);
 }
 
-const $$execution_result = $execution_result;
-const $$Bool_not = $Bool_not;
-const $$topology_parent_allows = $topology_parent_allows;
+const $$String_eq = $String_eq;
+const $$collections_contains = $collections_contains;
 const $$Bool_and = $Bool_and;
-const $$topology_add = (a0,a1,a2,a3) => run_loop($topology_add(a0,a1,a2,a3));
-const $$topology_enqueue = $topology_enqueue;
-const $$topology_release_one = $topology_release_one;
-const $$topology_release = (a0,a1,a2) => run_loop($topology_release(a0,a1,a2));
-const $$topology_zeros = (a0,a1,a2,a3) => run_loop($topology_zeros(a0,a1,a2,a3));
-const $$topology_walk = (a0,a1,a2,a3,a4,a5) => run_loop($topology_walk(a0,a1,a2,a3,a4,a5));
-const $$topology_prepare = $topology_prepare;
 const $$Bool_pick = $Bool_pick;
-const $$topology_combine_child = $topology_combine_child;
+const $$List_append = $List_append;
+const $$composition_has_key = $composition_has_key;
+const $$Bool_not = $Bool_not;
+const $$composition_consistent = $composition_consistent;
+const $$composition_one_current = $composition_one_current;
+const $$composition_fresh = $composition_fresh;
+const $$execution_result = $execution_result;
 const $$accounting_le = $accounting_le;
 const $$accounting_zero = $accounting_zero;
 const $$accounting_accumulate = $accounting_accumulate;
@@ -5798,19 +5963,46 @@ const $$accounting_empty = $accounting_empty;
 const $$accounting_requests_fold = $accounting_requests_fold;
 const $$accounting_subtract = $accounting_subtract;
 const $$accounting_remaining = $accounting_remaining;
-const $$String_eq = $String_eq;
-const $$collections_contains = $collections_contains;
-const $$List_append = $List_append;
 const $$accounting_equal = $accounting_equal;
+const $$captures_protected_kind = $captures_protected_kind;
+const $$captures_protected_parts = $captures_protected_parts;
+const $$collections_intersection = $collections_intersection;
+const $$List_is_empty = $List_is_empty;
+const $$captures_protection = $captures_protection;
+const $$captures_protected_path = $captures_protected_path;
+const $$captures_protected_payload = $captures_protected_payload;
+const $$captures_local_representation = $captures_local_representation;
+const $$captures_distinct_fold = $captures_distinct_fold;
+const $$String_order = $String_order;
+const $$collections_subset = $collections_subset;
+const $$captures_active = $captures_active;
+const $$captures_active_fold = $captures_active_fold;
+const $$collections_union = $collections_union;
+const $$collections_unseen_fold = $collections_unseen_fold;
+const $$List_reverse = $List_reverse;
+const $$captures_dependency_advance = $captures_dependency_advance;
+const $$accounting_add = $accounting_add;
+const $$captures_retention_admission = $captures_retention_admission;
+const $$housekeeping_protected_role = $housekeeping_protected_role;
+const $$housekeeping_reducible_role = $housekeeping_reducible_role;
+const $$captures_sum = $captures_sum;
+const $$managed_work_profile_condition = $managed_work_profile_condition;
+const $$topology_parent_allows = $topology_parent_allows;
+const $$topology_add = (a0,a1,a2,a3) => run_loop($topology_add(a0,a1,a2,a3));
+const $$topology_enqueue = $topology_enqueue;
+const $$topology_release_one = $topology_release_one;
+const $$topology_release = (a0,a1,a2) => run_loop($topology_release(a0,a1,a2));
+const $$topology_zeros = (a0,a1,a2,a3) => run_loop($topology_zeros(a0,a1,a2,a3));
+const $$topology_walk = (a0,a1,a2,a3,a4,a5) => run_loop($topology_walk(a0,a1,a2,a3,a4,a5));
+const $$topology_prepare = $topology_prepare;
+const $$topology_combine_child = $topology_combine_child;
 const $$scheduler_active = $scheduler_active;
 const $$scheduler_unblocked = $scheduler_unblocked;
 const $$scheduler_resource_known = $scheduler_resource_known;
 const $$String_starts_with = $String_starts_with;
 const $$List_length = $List_length;
 const $$Nat_is_le = $Nat_is_le;
-const $$collections_union = $collections_union;
 const $$scheduler_merged = $scheduler_merged;
-const $$accounting_add = $accounting_add;
 const $$scheduler_runnable = $scheduler_runnable;
 const $$scheduler_candidate_order = $scheduler_candidate_order;
 const $$scheduler_candidate_eligible = $scheduler_candidate_eligible;
@@ -5822,22 +6014,16 @@ const $$scheduler_first_key = $scheduler_first_key;
 const $$scheduler_fallback = $scheduler_fallback;
 const $$scheduler_choose_key = $scheduler_choose_key;
 const $$scheduler_oldest = $scheduler_oldest;
-const $$collections_intersection = $collections_intersection;
-const $$collections_unseen_fold = $collections_unseen_fold;
 const $$scheduler_step_event = $scheduler_step_event;
 const $$capability_schema_equal = $capability_schema_equal;
-const $$collections_subset = $collections_subset;
-const $$List_is_empty = $List_is_empty;
 const $$capability_grant_fold = $capability_grant_fold;
 const $$capability_reason = $capability_reason;
 const $$capability_compatibility = $capability_compatibility;
 const $$capability_incident_fold = $capability_incident_fold;
-const $$String_order = $String_order;
 const $$capability_eligibility_rank = $capability_eligibility_rank;
 const $$capability_room = $capability_room;
 const $$policy_query_charge = $policy_query_charge;
 const $$policy_query_project_step = $policy_query_project_step;
-const $$List_reverse = $List_reverse;
 const $$policy_query_project_fold = $policy_query_project_fold;
 const $$policy_query_readable_fold = $policy_query_readable_fold;
 const $$policy_query_edge_charge = $policy_query_edge_charge;
@@ -5906,21 +6092,7 @@ const $$memory_retention_selected = $memory_retention_selected;
 const $$memory_retention_retire_step = $memory_retention_retire_step;
 const $$memory_retention_known_basis = $memory_retention_known_basis;
 const $$memory_retention_category = $memory_retention_category;
-const $$captures_protected_kind = $captures_protected_kind;
-const $$captures_protected_parts = $captures_protected_parts;
-const $$captures_protection = $captures_protection;
-const $$captures_protected_path = $captures_protected_path;
-const $$captures_protected_payload = $captures_protected_payload;
-const $$captures_local_representation = $captures_local_representation;
-const $$captures_distinct_fold = $captures_distinct_fold;
-const $$captures_active = $captures_active;
-const $$captures_active_fold = $captures_active_fold;
-const $$captures_dependency_advance = $captures_dependency_advance;
-const $$captures_retention_admission = $captures_retention_admission;
 const $$storage_version_one = $storage_version_one;
-const $$housekeeping_protected_role = $housekeeping_protected_role;
-const $$housekeeping_reducible_role = $housekeeping_reducible_role;
-const $$captures_sum = $captures_sum;
 const $$truth_all = $truth_all;
 const $$truth_any = $truth_any;
 const $$same_scope = $same_scope;
@@ -5951,30 +6123,25 @@ const $$queued_maintenance = $queued_maintenance;
 const $$marker_present = $marker_present;
 const $$policy_query_charges = $policy_query_charges;
 const $$Char_is_eq = $Char_is_eq;export default {
+  "collections:contains_fold": run_lib((a0,a1,a2) => run_loop($collections_contains_fold(a0,str_in(a1),a2)), 3),
+  "collections:contains": run_lib((a0,a1) => run_loop($collections_contains(a0,str_in(a1))), 2),
+  "collections:subset_fold": run_lib((a0,a1,a2) => run_loop($collections_subset_fold(a0,a1,a2)), 3),
+  "collections:subset": run_lib((a0,a1) => run_loop($collections_subset(a0,a1)), 2),
+  "collections:unique_fold": run_lib((a0,a1,a2) => run_loop($collections_unique_fold(a0,a1,a2)), 3),
+  "collections:union": run_lib((a0,a1) => run_loop($collections_union(a0,a1)), 2),
+  "collections:intersection_fold": run_lib((a0,a1,a2) => run_loop($collections_intersection_fold(a0,a1,a2)), 3),
+  "collections:intersection": run_lib((a0,a1) => run_loop($collections_intersection(a0,a1)), 2),
+  "collections:unseen_fold": run_lib((a0,a1,a2) => run_loop($collections_unseen_fold(a0,a1,a2)), 3),
+  "composition:publish": run_lib((a0,a1,a2) => str_out(run_loop($composition_publish(a0,str_in(a1),str_in(a2)))), 3),
+  "composition:guards": run_lib((a0,a1) => run_loop($composition_guards(a0,a1)), 2),
+  "composition:has_key": run_lib((a0,a1) => run_loop($composition_has_key(str_in(a0),a1)), 2),
+  "composition:consistent": run_lib((a0,a1,a2) => run_loop($composition_consistent(str_in(a0),str_in(a1),a2)), 3),
+  "composition:one_current": run_lib((a0,a1,a2) => run_loop($composition_one_current(str_in(a0),str_in(a1),a2)), 3),
+  "composition:fresh": run_lib((a0,a1) => run_loop($composition_fresh(a0,a1)), 2),
   "execution:terminal": run_lib((a0) => run_loop($execution_terminal(a0)), 1),
   "execution:result": run_lib((a0) => run_loop($execution_result(a0)), 1),
   "execution:finish_leased": run_lib((a0) => run_loop($execution_finish_leased(a0)), 1),
   "execution:step": run_lib((a0,a1) => run_loop($execution_step(a0,a1)), 2),
-  "topology:unpack": run_lib((a0,a1) => run_loop($topology_unpack(a0,a1)), 2),
-  "topology:parent_allows": run_lib((a0,a1,a2) => run_loop($topology_parent_allows(a0,a1,a2)), 3),
-  "topology:enqueue": run_lib((a0,a1,a2) => run_loop($topology_enqueue(a0,a1,a2)), 3),
-  "topology:add_checked": run_lib((a0,a1,a2,a3,a4,a5,a6) => run_loop($topology_add_checked(a0,a1,a2,a3,a4,a5,a6)), 7),
-  "topology:add_indexed": run_lib((a0,a1,a2,a3,a4,a5,a6) => run_loop($topology_add_indexed(a0,a1,a2,a3,a4,a5,a6)), 7),
-  "topology:add": run_lib((a0,a1,a2,a3) => run_loop($topology_add(a0,a1,a2,a3)), 4),
-  "topology:prepare": run_lib((a0,a1,a2,a3) => run_loop($topology_prepare(a0,a1,a2,a3)), 4),
-  "topology:zeros": run_lib((a0,a1,a2,a3) => run_loop($topology_zeros(nat_in(a0),a1,a2,a3)), 4),
-  "topology:release_one": run_lib((a0,a1,a2) => run_loop($topology_release_one(a0,a1,a2)), 3),
-  "topology:release": run_lib((a0,a1,a2) => run_loop($topology_release(a0,a1,a2)), 3),
-  "topology:walk": run_lib((a0,a1,a2,a3,a4,a5) => run_loop($topology_walk(nat_in(a0),a1,a2,a3,a4,a5)), 6),
-  "topology:certify": run_lib((a0,a1,a2) => run_loop($topology_certify(a0,a1,a2)), 3),
-  "topology:finish_count": run_lib((a0,a1,a2) => run_loop($topology_finish_count(a0,a1,a2)), 3),
-  "topology:finish": run_lib((a0,a1,a2) => run_loop($topology_finish(a0,a1,a2)), 3),
-  "topology:start": run_lib((a0,a1,a2,a3) => run_loop($topology_start(a0,a1,a2,a3)), 4),
-  "topology:check": run_lib((a0,a1,a2,a3,a4,a5,a6) => run_loop($topology_check(a0,a1,a2,a3,a4,a5,a6)), 7),
-  "topology:project": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10) => run_loop($topology_project(a0,a1,a2,str_in(a3),str_in(a4),a5,str_in(a6),str_in(a7),str_in(a8),str_in(a9),str_in(a10))), 11),
-  "topology:combine_child": run_lib((a0,a1) => run_loop($topology_combine_child(a0,a1)), 2),
-  "topology:combine_fold": run_lib((a0,a1) => run_loop($topology_combine_fold(a0,a1)), 2),
-  "topology:combine": run_lib((a0) => run_loop($topology_combine(a0)), 1),
   "accounting:zero": run_lib(() => run_loop($accounting_zero()), 0),
   "accounting:one": run_lib(() => run_loop($accounting_one()), 0),
   "accounting:le": run_lib((a0,a1) => run_loop($accounting_le(a0,a1)), 2),
@@ -6003,15 +6170,102 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "accounting:remaining": run_lib((a0) => run_loop($accounting_remaining(a0)), 1),
   "accounting:available_fold": run_lib((a0,a1) => run_loop($accounting_available_fold(a0,a1)), 2),
   "accounting:available": run_lib((a0) => run_loop($accounting_available(a0)), 1),
-  "collections:contains_fold": run_lib((a0,a1,a2) => run_loop($collections_contains_fold(a0,str_in(a1),a2)), 3),
-  "collections:contains": run_lib((a0,a1) => run_loop($collections_contains(a0,str_in(a1))), 2),
-  "collections:subset_fold": run_lib((a0,a1,a2) => run_loop($collections_subset_fold(a0,a1,a2)), 3),
-  "collections:subset": run_lib((a0,a1) => run_loop($collections_subset(a0,a1)), 2),
-  "collections:unique_fold": run_lib((a0,a1,a2) => run_loop($collections_unique_fold(a0,a1,a2)), 3),
-  "collections:union": run_lib((a0,a1) => run_loop($collections_union(a0,a1)), 2),
-  "collections:intersection_fold": run_lib((a0,a1,a2) => run_loop($collections_intersection_fold(a0,a1,a2)), 3),
-  "collections:intersection": run_lib((a0,a1) => run_loop($collections_intersection(a0,a1)), 2),
-  "collections:unseen_fold": run_lib((a0,a1,a2) => run_loop($collections_unseen_fold(a0,a1,a2)), 3),
+  "captures:cohort_window": run_lib((a0,a1,a2,a3,a4) => str_out(run_loop($captures_cohort_window(a0,a1,a2,a3,a4))), 5),
+  "captures:cohort_tune": run_lib((a0,a1,a2,a3) => run_loop($captures_cohort_tune(a0,a1,a2,a3)), 4),
+  "captures:assessment": run_lib((a0,a1,a2) => run_loop($captures_assessment(a0,a1,a2)), 3),
+  "captures:protected_parts": run_lib(() => run_loop($captures_protected_parts()), 0),
+  "captures:protected_kind": run_lib((a0) => run_loop($captures_protected_kind(str_in(a0))), 1),
+  "captures:protection": run_lib((a0,a1) => run_loop($captures_protection(str_in(a0),a1)), 2),
+  "captures:world_released": run_lib((a0,a1,a2,a3,a4) => run_loop($captures_world_released(a0,a1,a2,a3,a4)), 5),
+  "captures:lifecycle_protection": run_lib((a0,a1,a2,a3) => run_loop($captures_lifecycle_protection(str_in(a0),a1,a2,a3)), 4),
+  "captures:protected_path": run_lib((a0) => run_loop($captures_protected_path(a0)), 1),
+  "captures:excluded": run_lib((a0,a1,a2) => run_loop($captures_excluded(a0,a1,a2)), 3),
+  "captures:local_representation": run_lib((a0) => run_loop($captures_local_representation(str_in(a0))), 1),
+  "captures:protected_availability": run_lib((a0,a1) => run_loop($captures_protected_availability(str_in(a0),str_in(a1))), 2),
+  "captures:observation": run_lib((a0,a1,a2) => str_out(run_loop($captures_observation(str_in(a0),a1,a2))), 3),
+  "captures:protected_payload": run_lib((a0,a1,a2,a3) => run_loop($captures_protected_payload(str_in(a0),a1,a2,a3)), 4),
+  "captures:candidate": run_lib((a0,a1,a2,a3,a4) => run_loop($captures_candidate(a0,a1,a2,a3,a4)), 5),
+  "captures:observed_pair": run_lib((a0,a1,a2,a3) => run_loop($captures_observed_pair(a0,a1,a2,a3)), 4),
+  "captures:distinct_fold": run_lib((a0,a1,a2) => run_loop($captures_distinct_fold(a0,a1,a2)), 3),
+  "captures:targets": run_lib((a0,a1,a2) => run_loop($captures_targets(a0,a1,a2)), 3),
+  "captures:survivors": run_lib((a0,a1) => run_loop($captures_survivors(a0,a1)), 2),
+  "captures:capacity": run_lib((a0,a1,a2,a3) => run_loop($captures_capacity(a0,a1,a2,a3)), 4),
+  "captures:group": run_lib((a0,a1,a2,a3,a4,a5,a6) => run_loop($captures_group(str_in(a0),str_in(a1),a2,str_in(a3),a4,str_in(a5),str_in(a6))), 7),
+  "captures:run_compare": run_lib((a0,a1,a2,a3) => run_loop($captures_run_compare(a0,str_in(a1),a2,str_in(a3))), 4),
+  "captures:id_compare": run_lib((a0,a1) => run_loop($captures_id_compare(str_in(a0),str_in(a1))), 2),
+  "captures:inputs": run_lib((a0,a1,a2) => run_loop($captures_inputs(a0,a1,a2)), 3),
+  "captures:active": run_lib((a0,a1) => run_loop($captures_active(str_in(a0),a1)), 2),
+  "captures:work_active": run_lib((a0,a1,a2,a3,a4) => run_loop($captures_work_active(str_in(a0),a1,a2,a3,a4)), 5),
+  "captures:active_fold": run_lib((a0,a1) => run_loop($captures_active_fold(a0,a1)), 2),
+  "captures:group_fold": run_lib((a0,a1,a2,a3) => run_loop($captures_group_fold(a0,a1,a2,a3)), 4),
+  "captures:select_group": run_lib((a0) => run_loop($captures_select_group(a0)), 1),
+  "captures:dependency_start": run_lib((a0,a1) => run_loop($captures_dependency_start(a0,a1)), 2),
+  "captures:dependency_walk": run_lib((a0,a1,a2) => run_loop($captures_dependency_walk(a0,a1,a2)), 3),
+  "captures:dependency_demand": run_lib((a0) => run_loop($captures_dependency_demand(a0)), 1),
+  "captures:dependency_join": run_lib((a0,a1,a2,a3) => run_loop($captures_dependency_join(a0,a1,a2,a3)), 4),
+  "captures:dependency_advance": run_lib((a0,a1,a2,a3) => run_loop($captures_dependency_advance(a0,a1,a2,a3)), 4),
+  "captures:dependency_observe": run_lib((a0,a1,a2) => run_loop($captures_dependency_observe(a0,a1,a2)), 3),
+  "captures:generation_finish": run_lib((a0,a1,a2,a3,a4,a5) => run_loop($captures_generation_finish(a0,a1,a2,str_in(a3),a4,str_in(a5))), 6),
+  "captures:generation": run_lib((a0,a1,a2,a3,a4,a5) => run_loop($captures_generation(a0,a1,str_in(a2),a3,a4,str_in(a5))), 6),
+  "captures:pointer": run_lib((a0,a1,a2,a3) => run_loop($captures_pointer(str_in(a0),str_in(a1),str_in(a2),str_in(a3))), 4),
+  "captures:receipt": run_lib((a0,a1,a2,a3) => run_loop($captures_receipt(str_in(a0),a1,a2,a3)), 4),
+  "captures:manifest_header": run_lib((a0,a1) => run_loop($captures_manifest_header(a0,a1)), 2),
+  "captures:declaration": run_lib((a0,a1,a2,a3,a4) => run_loop($captures_declaration(str_in(a0),a1,a2,a3,a4)), 5),
+  "captures:custody": run_lib((a0,a1,a2,a3,a4) => run_loop($captures_custody(a0,a1,a2,a3,a4)), 5),
+  "captures:authority_change": run_lib((a0) => run_loop($captures_authority_change(str_in(a0))), 1),
+  "captures:admission": run_lib((a0,a1,a2,a3,a4,a5,a6) => run_loop($captures_admission(a0,a1,a2,a3,a4,a5,a6)), 7),
+  "captures:lock_reclaim": run_lib((a0,a1,a2,a3,a4) => run_loop($captures_lock_reclaim(str_in(a0),str_in(a1),str_in(a2),str_in(a3),a4)), 5),
+  "captures:sum_fold": run_lib((a0,a1) => run_loop($captures_sum_fold(a0,a1)), 2),
+  "captures:sum": run_lib((a0) => run_loop($captures_sum(a0)), 1),
+  "captures:support_required": run_lib((a0,a1,a2) => run_loop($captures_support_required(str_in(a0),a1,a2)), 3),
+  "captures:required_root": run_lib((a0,a1,a2) => run_loop($captures_required_root(a0,str_in(a1),a2)), 3),
+  "captures:dependency_root": run_lib((a0,a1,a2,a3) => run_loop($captures_dependency_root(a0,a1,a2,a3)), 4),
+  "captures:retention_dependencies": run_lib((a0,a1) => run_loop($captures_retention_dependencies(a0,a1)), 2),
+  "captures:compactable": run_lib((a0,a1) => run_loop($captures_compactable(str_in(a0),str_in(a1))), 2),
+  "captures:retention_admission": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8) => run_loop($captures_retention_admission(str_in(a0),a1,a2,a3,a4,a5,a6,a7,a8)), 9),
+  "captures:retention": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10) => run_loop($captures_retention(str_in(a0),a1,a2,a3,a4,a5,a6,a7,a8,a9,a10)), 11),
+  "housekeeping:protected_role": run_lib((a0) => run_loop($housekeeping_protected_role(str_in(a0))), 1),
+  "housekeeping:reducible_role": run_lib((a0) => run_loop($housekeeping_reducible_role(str_in(a0))), 1),
+  "housekeeping:index_root": run_lib((a0,a1,a2,a3) => run_loop($housekeeping_index_root(str_in(a0),a1,a2,a3)), 4),
+  "housekeeping:use_root": run_lib((a0) => run_loop($housekeeping_use_root(str_in(a0))), 1),
+  "housekeeping:decision": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10) => run_loop($housekeeping_decision(str_in(a0),a1,a2,a3,a4,a5,a6,a7,a8,a9,a10)), 11),
+  "housekeeping:capacity_total": run_lib((a0,a1) => run_loop($housekeeping_capacity_total(a0,a1)), 2),
+  "housekeeping:capacity": run_lib((a0,a1) => run_loop($housekeeping_capacity(a0,a1)), 2),
+  "housekeeping:acquire": run_lib((a0,a1,a2,a3) => run_loop($housekeeping_acquire(a0,a1,a2,a3)), 4),
+  "housekeeping:pressure": run_lib((a0,a1,a2,a3) => run_loop($housekeeping_pressure(a0,a1,a2,a3)), 4),
+  "managed-work:enrollment": run_lib((a0,a1,a2,a3,a4,a5) => str_out(run_loop($managed_work_enrollment(str_in(a0),a1,a2,a3,a4,a5))), 6),
+  "managed-work:attachment": run_lib((a0,a1,a2,a3) => str_out(run_loop($managed_work_attachment(a0,a1,a2,a3))), 4),
+  "managed-work:participation": run_lib((a0,a1,a2,a3) => str_out(run_loop($managed_work_participation(a0,a1,a2,a3))), 4),
+  "managed-work:head": run_lib((a0,a1,a2,a3) => str_out(run_loop($managed_work_head(a0,a1,a2,a3))), 4),
+  "managed-work:review": run_lib((a0,a1,a2,a3) => str_out(run_loop($managed_work_review(str_in(a0),a1,a2,a3))), 4),
+  "managed-work:profile_condition": run_lib((a0,a1,a2,a3) => run_loop($managed_work_profile_condition(str_in(a0),str_in(a1),str_in(a2),a3)), 4),
+  "managed-work:profile": run_lib((a0,a1,a2,a3,a4,a5) => str_out(run_loop($managed_work_profile(str_in(a0),str_in(a1),str_in(a2),a3,str_in(a4),a5))), 6),
+  "managed-work:edge": run_lib((a0) => str_out(run_loop($managed_work_edge(str_in(a0)))), 1),
+  "managed-work:collectible": run_lib((a0,a1,a2,a3,a4,a5) => run_loop($managed_work_collectible(a0,a1,a2,a3,a4,a5)), 6),
+  "managed-work:finalization": run_lib((a0,a1,a2,a3) => str_out(run_loop($managed_work_finalization(a0,a1,a2,a3))), 4),
+  "managed-work:reopen": run_lib((a0,a1,a2,a3,a4,a5) => str_out(run_loop($managed_work_reopen(a0,a1,a2,a3,a4,a5))), 6),
+  "managed-work:handoff": run_lib((a0,a1,a2,a3,a4) => str_out(run_loop($managed_work_handoff(a0,a1,a2,a3,a4))), 5),
+  "managed-work:admission": run_lib((a0,a1,a2,a3,a4,a5) => str_out(run_loop($managed_work_admission(a0,a1,a2,a3,a4,a5))), 6),
+  "topology:unpack": run_lib((a0,a1) => run_loop($topology_unpack(a0,a1)), 2),
+  "topology:parent_allows": run_lib((a0,a1,a2) => run_loop($topology_parent_allows(a0,a1,a2)), 3),
+  "topology:enqueue": run_lib((a0,a1,a2) => run_loop($topology_enqueue(a0,a1,a2)), 3),
+  "topology:add_checked": run_lib((a0,a1,a2,a3,a4,a5,a6) => run_loop($topology_add_checked(a0,a1,a2,a3,a4,a5,a6)), 7),
+  "topology:add_indexed": run_lib((a0,a1,a2,a3,a4,a5,a6) => run_loop($topology_add_indexed(a0,a1,a2,a3,a4,a5,a6)), 7),
+  "topology:add": run_lib((a0,a1,a2,a3) => run_loop($topology_add(a0,a1,a2,a3)), 4),
+  "topology:prepare": run_lib((a0,a1,a2,a3) => run_loop($topology_prepare(a0,a1,a2,a3)), 4),
+  "topology:zeros": run_lib((a0,a1,a2,a3) => run_loop($topology_zeros(nat_in(a0),a1,a2,a3)), 4),
+  "topology:release_one": run_lib((a0,a1,a2) => run_loop($topology_release_one(a0,a1,a2)), 3),
+  "topology:release": run_lib((a0,a1,a2) => run_loop($topology_release(a0,a1,a2)), 3),
+  "topology:walk": run_lib((a0,a1,a2,a3,a4,a5) => run_loop($topology_walk(nat_in(a0),a1,a2,a3,a4,a5)), 6),
+  "topology:certify": run_lib((a0,a1,a2) => run_loop($topology_certify(a0,a1,a2)), 3),
+  "topology:finish_count": run_lib((a0,a1,a2) => run_loop($topology_finish_count(a0,a1,a2)), 3),
+  "topology:finish": run_lib((a0,a1,a2) => run_loop($topology_finish(a0,a1,a2)), 3),
+  "topology:start": run_lib((a0,a1,a2,a3) => run_loop($topology_start(a0,a1,a2,a3)), 4),
+  "topology:check": run_lib((a0,a1,a2,a3,a4,a5,a6) => run_loop($topology_check(a0,a1,a2,a3,a4,a5,a6)), 7),
+  "topology:project": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10) => run_loop($topology_project(a0,a1,a2,str_in(a3),str_in(a4),a5,str_in(a6),str_in(a7),str_in(a8),str_in(a9),str_in(a10))), 11),
+  "topology:combine_child": run_lib((a0,a1) => run_loop($topology_combine_child(a0,a1)), 2),
+  "topology:combine_fold": run_lib((a0,a1) => run_loop($topology_combine_fold(a0,a1)), 2),
+  "topology:combine": run_lib((a0) => run_loop($topology_combine(a0)), 1),
   "scheduler:active": run_lib((a0) => run_loop($scheduler_active(a0)), 1),
   "scheduler:cancellable": run_lib((a0) => run_loop($scheduler_cancellable(a0)), 1),
   "scheduler:unblocked": run_lib((a0,a1) => run_loop($scheduler_unblocked(a0,a1)), 2),
@@ -6276,60 +6530,6 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "memory-retention:known_basis": run_lib((a0) => run_loop($memory_retention_known_basis(str_in(a0))), 1),
   "memory-retention:availability": run_lib((a0,a1,a2,a3,a4) => run_loop($memory_retention_availability(a0,str_in(a1),a2,str_in(a3),str_in(a4))), 5),
   "memory-retention:classify": run_lib((a0) => run_loop($memory_retention_classify(str_in(a0))), 1),
-  "captures:cohort_window": run_lib((a0,a1,a2,a3,a4) => str_out(run_loop($captures_cohort_window(a0,a1,a2,a3,a4))), 5),
-  "captures:cohort_tune": run_lib((a0,a1,a2,a3) => run_loop($captures_cohort_tune(a0,a1,a2,a3)), 4),
-  "captures:assessment": run_lib((a0,a1,a2) => run_loop($captures_assessment(a0,a1,a2)), 3),
-  "captures:protected_parts": run_lib(() => run_loop($captures_protected_parts()), 0),
-  "captures:protected_kind": run_lib((a0) => run_loop($captures_protected_kind(str_in(a0))), 1),
-  "captures:protection": run_lib((a0,a1) => run_loop($captures_protection(str_in(a0),a1)), 2),
-  "captures:world_released": run_lib((a0,a1,a2,a3,a4) => run_loop($captures_world_released(a0,a1,a2,a3,a4)), 5),
-  "captures:lifecycle_protection": run_lib((a0,a1,a2,a3) => run_loop($captures_lifecycle_protection(str_in(a0),a1,a2,a3)), 4),
-  "captures:protected_path": run_lib((a0) => run_loop($captures_protected_path(a0)), 1),
-  "captures:excluded": run_lib((a0,a1,a2) => run_loop($captures_excluded(a0,a1,a2)), 3),
-  "captures:local_representation": run_lib((a0) => run_loop($captures_local_representation(str_in(a0))), 1),
-  "captures:protected_availability": run_lib((a0,a1) => run_loop($captures_protected_availability(str_in(a0),str_in(a1))), 2),
-  "captures:observation": run_lib((a0,a1,a2) => str_out(run_loop($captures_observation(str_in(a0),a1,a2))), 3),
-  "captures:protected_payload": run_lib((a0,a1,a2,a3) => run_loop($captures_protected_payload(str_in(a0),a1,a2,a3)), 4),
-  "captures:candidate": run_lib((a0,a1,a2,a3,a4) => run_loop($captures_candidate(a0,a1,a2,a3,a4)), 5),
-  "captures:observed_pair": run_lib((a0,a1,a2,a3) => run_loop($captures_observed_pair(a0,a1,a2,a3)), 4),
-  "captures:distinct_fold": run_lib((a0,a1,a2) => run_loop($captures_distinct_fold(a0,a1,a2)), 3),
-  "captures:targets": run_lib((a0,a1,a2) => run_loop($captures_targets(a0,a1,a2)), 3),
-  "captures:survivors": run_lib((a0,a1) => run_loop($captures_survivors(a0,a1)), 2),
-  "captures:capacity": run_lib((a0,a1,a2,a3) => run_loop($captures_capacity(a0,a1,a2,a3)), 4),
-  "captures:group": run_lib((a0,a1,a2,a3,a4,a5,a6) => run_loop($captures_group(str_in(a0),str_in(a1),a2,str_in(a3),a4,str_in(a5),str_in(a6))), 7),
-  "captures:run_compare": run_lib((a0,a1,a2,a3) => run_loop($captures_run_compare(a0,str_in(a1),a2,str_in(a3))), 4),
-  "captures:id_compare": run_lib((a0,a1) => run_loop($captures_id_compare(str_in(a0),str_in(a1))), 2),
-  "captures:inputs": run_lib((a0,a1,a2) => run_loop($captures_inputs(a0,a1,a2)), 3),
-  "captures:active": run_lib((a0,a1) => run_loop($captures_active(str_in(a0),a1)), 2),
-  "captures:work_active": run_lib((a0,a1,a2,a3,a4) => run_loop($captures_work_active(str_in(a0),a1,a2,a3,a4)), 5),
-  "captures:active_fold": run_lib((a0,a1) => run_loop($captures_active_fold(a0,a1)), 2),
-  "captures:group_fold": run_lib((a0,a1,a2,a3) => run_loop($captures_group_fold(a0,a1,a2,a3)), 4),
-  "captures:select_group": run_lib((a0) => run_loop($captures_select_group(a0)), 1),
-  "captures:dependency_start": run_lib((a0,a1) => run_loop($captures_dependency_start(a0,a1)), 2),
-  "captures:dependency_walk": run_lib((a0,a1,a2) => run_loop($captures_dependency_walk(a0,a1,a2)), 3),
-  "captures:dependency_demand": run_lib((a0) => run_loop($captures_dependency_demand(a0)), 1),
-  "captures:dependency_join": run_lib((a0,a1,a2,a3) => run_loop($captures_dependency_join(a0,a1,a2,a3)), 4),
-  "captures:dependency_advance": run_lib((a0,a1,a2,a3) => run_loop($captures_dependency_advance(a0,a1,a2,a3)), 4),
-  "captures:dependency_observe": run_lib((a0,a1,a2) => run_loop($captures_dependency_observe(a0,a1,a2)), 3),
-  "captures:generation_finish": run_lib((a0,a1,a2,a3,a4,a5) => run_loop($captures_generation_finish(a0,a1,a2,str_in(a3),a4,str_in(a5))), 6),
-  "captures:generation": run_lib((a0,a1,a2,a3,a4,a5) => run_loop($captures_generation(a0,a1,str_in(a2),a3,a4,str_in(a5))), 6),
-  "captures:pointer": run_lib((a0,a1,a2,a3) => run_loop($captures_pointer(str_in(a0),str_in(a1),str_in(a2),str_in(a3))), 4),
-  "captures:receipt": run_lib((a0,a1,a2,a3) => run_loop($captures_receipt(str_in(a0),a1,a2,a3)), 4),
-  "captures:manifest_header": run_lib((a0,a1) => run_loop($captures_manifest_header(a0,a1)), 2),
-  "captures:declaration": run_lib((a0,a1,a2,a3,a4) => run_loop($captures_declaration(str_in(a0),a1,a2,a3,a4)), 5),
-  "captures:custody": run_lib((a0,a1,a2,a3,a4) => run_loop($captures_custody(a0,a1,a2,a3,a4)), 5),
-  "captures:authority_change": run_lib((a0) => run_loop($captures_authority_change(str_in(a0))), 1),
-  "captures:admission": run_lib((a0,a1,a2,a3,a4,a5,a6) => run_loop($captures_admission(a0,a1,a2,a3,a4,a5,a6)), 7),
-  "captures:lock_reclaim": run_lib((a0,a1,a2,a3,a4) => run_loop($captures_lock_reclaim(str_in(a0),str_in(a1),str_in(a2),str_in(a3),a4)), 5),
-  "captures:sum_fold": run_lib((a0,a1) => run_loop($captures_sum_fold(a0,a1)), 2),
-  "captures:sum": run_lib((a0) => run_loop($captures_sum(a0)), 1),
-  "captures:support_required": run_lib((a0,a1,a2) => run_loop($captures_support_required(str_in(a0),a1,a2)), 3),
-  "captures:required_root": run_lib((a0,a1,a2) => run_loop($captures_required_root(a0,str_in(a1),a2)), 3),
-  "captures:dependency_root": run_lib((a0,a1,a2,a3) => run_loop($captures_dependency_root(a0,a1,a2,a3)), 4),
-  "captures:retention_dependencies": run_lib((a0,a1) => run_loop($captures_retention_dependencies(a0,a1)), 2),
-  "captures:compactable": run_lib((a0,a1) => run_loop($captures_compactable(str_in(a0),str_in(a1))), 2),
-  "captures:retention_admission": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8) => run_loop($captures_retention_admission(str_in(a0),a1,a2,a3,a4,a5,a6,a7,a8)), 9),
-  "captures:retention": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10) => run_loop($captures_retention(str_in(a0),a1,a2,a3,a4,a5,a6,a7,a8,a9,a10)), 11),
   "storage:format": run_lib((a0,a1) => run_loop($storage_format(str_in(a0),a1)), 2),
   "storage:version_one": run_lib((a0) => run_loop($storage_version_one(a0)), 1),
   "storage:ready": run_lib((a0,a1,a2) => run_loop($storage_ready(a0,a1,str_in(a2))), 3),
@@ -6344,15 +6544,6 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "storage:conversion_needed": run_lib((a0) => run_loop($storage_conversion_needed(str_in(a0))), 1),
   "storage:enrollment": run_lib((a0,a1,a2,a3,a4) => run_loop($storage_enrollment(str_in(a0),str_in(a1),str_in(a2),str_in(a3),a4)), 5),
   "storage:initialization": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8) => run_loop($storage_initialization(a0,a1,a2,str_in(a3),str_in(a4),str_in(a5),str_in(a6),str_in(a7),str_in(a8))), 9),
-  "housekeeping:protected_role": run_lib((a0) => run_loop($housekeeping_protected_role(str_in(a0))), 1),
-  "housekeeping:reducible_role": run_lib((a0) => run_loop($housekeeping_reducible_role(str_in(a0))), 1),
-  "housekeeping:index_root": run_lib((a0,a1,a2,a3) => run_loop($housekeeping_index_root(str_in(a0),a1,a2,a3)), 4),
-  "housekeeping:use_root": run_lib((a0) => run_loop($housekeeping_use_root(str_in(a0))), 1),
-  "housekeeping:decision": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10) => run_loop($housekeeping_decision(str_in(a0),a1,a2,a3,a4,a5,a6,a7,a8,a9,a10)), 11),
-  "housekeeping:capacity_total": run_lib((a0,a1) => run_loop($housekeeping_capacity_total(a0,a1)), 2),
-  "housekeeping:capacity": run_lib((a0,a1) => run_loop($housekeeping_capacity(a0,a1)), 2),
-  "housekeeping:acquire": run_lib((a0,a1,a2,a3) => run_loop($housekeeping_acquire(a0,a1,a2,a3)), 4),
-  "housekeeping:pressure": run_lib((a0,a1,a2,a3) => run_loop($housekeeping_pressure(a0,a1,a2,a3)), 4),
   "housekeeping_decision": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10) => run_loop($housekeeping_decision_1(str_in(a0),a1,a2,a3,a4,a5,a6,a7,a8,a9,a10)), 11),
   "housekeeping_protected_role": run_lib((a0) => run_loop($housekeeping_protected_role_1(str_in(a0))), 1),
   "housekeeping_index_root": run_lib((a0,a1,a2,a3) => run_loop($housekeeping_index_root_1(str_in(a0),a1,a2,a3)), 4),
@@ -6667,4 +6858,18 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "capture_authority_change": run_lib((a0) => run_loop($capture_authority_change(str_in(a0))), 1),
   "capture_admission": run_lib((a0,a1,a2,a3,a4,a5,a6) => run_loop($capture_admission(a0,a1,a2,a3,a4,a5,a6)), 7),
   "storage_initialization": run_lib((a0,a1,a2,a3,a4,a5,a6,a7,a8) => run_loop($storage_initialization_1(a0,a1,a2,str_in(a3),str_in(a4),str_in(a5),str_in(a6),str_in(a7),str_in(a8))), 9),
+  "managed_enrollment": run_lib((a0,a1,a2,a3,a4,a5) => str_out(run_loop($managed_enrollment(str_in(a0),a1,a2,a3,a4,a5))), 6),
+  "managed_attachment": run_lib((a0,a1,a2,a3) => str_out(run_loop($managed_attachment(a0,a1,a2,a3))), 4),
+  "managed_participation": run_lib((a0,a1,a2,a3) => str_out(run_loop($managed_participation(a0,a1,a2,a3))), 4),
+  "managed_head": run_lib((a0,a1,a2,a3) => str_out(run_loop($managed_head(a0,a1,a2,a3))), 4),
+  "managed_review": run_lib((a0,a1,a2,a3) => str_out(run_loop($managed_review(str_in(a0),a1,a2,a3))), 4),
+  "managed_profile": run_lib((a0,a1,a2,a3,a4,a5) => str_out(run_loop($managed_profile(str_in(a0),str_in(a1),str_in(a2),a3,str_in(a4),a5))), 6),
+  "managed_edge": run_lib((a0) => str_out(run_loop($managed_edge(str_in(a0)))), 1),
+  "managed_finalization": run_lib((a0,a1,a2,a3) => str_out(run_loop($managed_finalization(a0,a1,a2,a3))), 4),
+  "managed_reopen": run_lib((a0,a1,a2,a3,a4,a5) => str_out(run_loop($managed_reopen(a0,a1,a2,a3,a4,a5))), 6),
+  "managed_handoff": run_lib((a0,a1,a2,a3,a4) => str_out(run_loop($managed_handoff(a0,a1,a2,a3,a4))), 5),
+  "managed_admission": run_lib((a0,a1,a2,a3,a4,a5) => str_out(run_loop($managed_admission(a0,a1,a2,a3,a4,a5))), 6),
+  "managed_collectible": run_lib((a0,a1,a2,a3,a4,a5) => run_loop($managed_collectible(a0,a1,a2,a3,a4,a5)), 6),
+  "composition_publish": run_lib((a0,a1,a2) => str_out(run_loop($composition_publish_1(a0,str_in(a1),str_in(a2)))), 3),
+  "composition_fresh": run_lib((a0,a1) => run_loop($composition_fresh_1(a0,a1)), 2),
 };

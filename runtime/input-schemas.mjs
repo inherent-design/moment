@@ -73,7 +73,7 @@ export const inputSchemas = {
   'housekeeping.enroll':object({producer:{...string,minLength:1,maxLength:128},target:object({systemId:id,contextId:id,incidentId:id}),record:reference('Ref'),manifestDigest:hash,completion:object({writerReleased:{const:true},wrapperPid:{type:'integer',minimum:1,maximum:2147483647},nativePids:{...array({type:'integer',minimum:1,maximum:2147483647}),maxItems:64,uniqueItems:true},major:{type:'boolean'}})}),
   'housekeeping.verify':object({id,contextId:id,expectedRevision:integer,idempotencyKey:{...string,maxLength:64},parent:object({systemId:id,contextId:id,incidentId:id}),sharedInput:object({target:object({systemId:id,contextId:id,incidentId:id}),payloadId:string}),expectedDigest:hash,category:string,order:integer,question:string,nextAction:string,maximumInputBytes:integer,maximumOutputBytes:integer,recoveryBytes:integer},{scratchBytes:integer}),
   'housekeeping.release':{anyOf:[object({kind:{const:'artifacts'},expectedRevision:integer,idempotencyKey:string,leases:{type:'array',minItems:1,maxItems:64}}),object({kind:{const:'capacity'},expectedRevision:integer,idempotencyKey:string,reservation:true})]},
-  'system.describe': object({ protocolVersion: { const: '0.1' } },{includeCapabilities:{type:'boolean'},includeCohorts:{type:'boolean'}}),
+  'system.describe': object({ protocolVersion: { const: '0.1' } },{includeCapabilities:{type:'boolean'},includeCohorts:{type:'boolean'},includeManagedNamespaces:{type:'boolean'}}),
   'service.stop': object({ expectedInstanceId: id }),
   'memory.read':object({session:reference('MemorySession')},{sourceIds:{...array(string),maxItems:100,uniqueItems:true},maximumBytes:{type:'integer',minimum:1,maximum:262144},workingSetId:{...string,maxLength:128},includeWorkingSets:{type:'boolean'}}),
   'memory.assessments.read':object({session:reference('MemorySession')},{assessmentId:{...string,maxLength:128},maximumBytes:{type:'integer',minimum:1,maximum:262144},limit:{type:'integer',minimum:1,maximum:32},cursor:{...string,maxLength:1024},part:enumeration('basis','profile','nativeProfile','preparation','request','renderedInput','nativeSchema','outcome','rawOutput'),bodyRange:object({offset:integer,byteLength:{type:'integer',minimum:1,maximum:131072}})}),
@@ -134,3 +134,27 @@ export const inputSchemas = {
   'captures.read':object({target:object({systemId:id,contextId:id,incidentId:id})},{payloadIds:{...array({...string,maxLength:128}),maxItems:64,uniqueItems:true},maximumBytes:{type:'integer',minimum:1024,maximum:65536},membership:object({payloadId:{...string,maxLength:128},page:{type:'integer',minimum:0,maximum:15}}),includeLifecycle:{type:'boolean'},includeHistory:{type:'boolean'},cohort:object({},{operationId:id,snapshotId:id,cursor:integer,limit:{type:'integer',minimum:1,maximum:4096}}),historical:object({record:reference('Ref'),digest:hash})}),
   'workspace.read':object({target:object({systemId:id,contextId:id},{incidentId:id,projectId:id})}, {maximumBytes:{type:'integer',minimum:1,maximum:65536},limit:page,detailRefs:{...array(reference('Ref')),maxItems:100},includeMessages:{type:'boolean'}}),
 };
+
+const managedObject=(required,optional={})=>object({...mutation,...Object.fromEntries(required.map(key=>[key,true]))},Object.fromEntries(Object.keys(optional).map(key=>[key,true])));
+Object.assign(inputSchemas,{
+ 'host.observe':object({id,configurationDigest:hash,event:true},{intakeOrdinal:{type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER}}),
+ 'host.produce':object({contextId:id,id}),
+ 'managed.configure':managedObject(['policy']),
+ 'artifact.bind':managedObject(['id','runId','target','outputId','evidence'],{previous:true}),
+ 'artifact.resolve':object({contextId:id,id,effect:{enum:['read','produce','retire']}},{review:object({ref:reference('Ref'),digest:hash}),roots:{...array(object({id:text,path:text})),maxItems:128}}),
+ 'checkout.observe':managedObject(['checkoutId','projectId','location','evidence']),
+ 'session.attach':managedObject(['observation'],{work:true,overrides:true}),
+ 'session.bind':managedObject(['session','expectedFocusRevision','purpose'],{work:true,checkouts:true,guidance:true}),
+ 'session.close':managedObject(['session','reason','operations']),
+ 'work.publish':managedObject(['id','historyId','incidentId','expectedIncidentDigest','head']),
+ 'participation.claim':managedObject(['id','session','work','role','resources','evidence']),
+ 'participation.release':managedObject(['id','session','operations','evidence']),
+ 'stream.configure':managedObject(['stream']),
+ 'stream.begin':managedObject(['id','streamId','session','participationId','sourceBasis','invocation','expectedOutputBytes','evidence']),
+ 'stream.observe':managedObject(['id']),
+ 'stream.seal':managedObject(['id','streamId','operation','artifacts','outcome','evidence'],{artifactIndex:true,outputContract:true,head:true}),
+ 'incident.reopen':managedObject(['incidentId','expectedIncidentDigest','state','reason','evidence'],{criteria:true,criteriaChangeEvidence:true}),
+ 'session.read':object({contextId:id,session:reference('MemorySession')},{maximumBytes:{...integer,minimum:1024,maximum:262144},cursor:string,limit:{...integer,minimum:1,maximum:100}}),
+ 'managed.status':object({contextId:id},{includeProfiles:{type:'boolean'},includeUseIndex:{type:'boolean'},session:reference('MemorySession'),work:true,sections:{...array({enum:['streams','runs','participations','maintenance']}),maxItems:4,uniqueItems:true},streamIds:{...array(id),maxItems:64,uniqueItems:true},maximumBytes:{...integer,minimum:1024,maximum:262144},cursor:string,limit:{...integer,minimum:1,maximum:100}}),
+ 'workspace.register':managedObject(['expectedRegistryDigest','project','location','evidence'],{associationContextId:true}),
+});

@@ -227,3 +227,20 @@ test('two actual competing processes admit only one global checker dispatch',asy
   const results=await Promise.all([run(),run()]);assert.equal(results.filter(Boolean).length,1);assert.equal(results.find(Boolean).kind,'dispatch');
   assert.equal(memory.active().key,memorySessionKey(s));
 });
+
+
+test('settled conversation history does not consume a processing slot and unknown work keeps its slot',t=>{
+ const {memory}=fixture(t,{maxSessions:1}),first=session(),second=session(),third=session(),original=observe(memory,first,'An original remains inspectable after its work settles.');
+ let dispatch=memory.claim(provider);memory.finish(dispatch.id,{kind:'unchanged',explanation:'Owned fixture settles without deleting its original.'});
+ const next=observe(memory,second,'A different native session needs one processing slot.');assert.equal(next.sequence,1);assert.equal(memory.read({session:first,sourceIds:original.sourceIds}).sources[0].text,'An original remains inspectable after its work settles.');
+ assert.equal(memory.read({session:second}).limits.processingSessions.retained,1);
+ dispatch=memory.claim(provider);memory.unknown(dispatch.id,'Owned fixture has no terminal receipt');
+ assert.throws(()=>observe(memory,third,'Do not displace an unknown operation.'),{code:'LIMIT_EXCEEDED'});assert.equal(memory.read({session:third}).exists,false);
+ memory.reconcile(dispatch.id,{kind:'cancelled',evidence:'Owned fixture reports actual cancellation; retained sources stay unchanged.'});
+ assert.equal(observe(memory,third,'The independently settled slot can serve new work.').sequence,1);assert.equal(memory.read({session:first}).observedThrough,1);
+});
+
+test('aggregate retained input metadata has its own transactional byte ceiling',t=>{
+ const {memory}=fixture(t,{maxInputMetadataBytes:1}),s=session();
+ assert.throws(()=>observe(memory,s,'Refuse the whole input before committing partial sources.'),{code:'LIMIT_EXCEEDED'});assert.equal(memory.read({session:s}).exists,false);assert.equal(memory.db.prepare('SELECT count(*) AS n FROM sources').get().n,0);
+});

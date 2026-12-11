@@ -1,0 +1,38 @@
+import {randomUUID} from 'node:crypto';
+import {join} from 'node:path';
+import {readJsonInput} from './input.mjs';
+import {inspectHome} from './home.mjs';
+import {digest} from './json.mjs';
+import {managedHookContractDigest} from './managed-hooks.mjs';
+import {readPrivateJson} from './private-files.mjs';
+import {enqueueManagedHook,acknowledgeManagedHook,managedHookDelivery} from './managed-hook-intake.mjs';
+
+async function run(){
+ // Exclusion can only reduce capture. Internal providers also disable hooks in
+ // their actual private native configuration; this is additional protection.
+ if(['internal','test','private','unknown'].includes(process.env.MOMENT_SESSION_KIND))return {};
+ const home=inspectHome();if(!home.registry)return {};
+ let config;try{config=readPrivateJson(join(home.root,'runtime/managed-host.json'),65536);}catch(error){if(error.code==='ENOENT')return {};throw error;}
+ if(!config.enabled||config.contractDigest!==managedHookContractDigest)return {};
+ const raw=await readJsonInput('-');
+ // Keep routine tool output and environment values out of the intake journal.
+ const fields=['hook_event_name','hook_event_id','session_id','agent_id','transcript_path','cwd','turn_id','prompt','tool_name','tool_use_id'];
+ const event=Object.fromEntries(fields.filter(k=>raw[k]!==undefined).map(k=>[k,raw[k]]));
+ if(typeof event.session_id!=='string')return {};
+ if(raw.tool_input!==undefined)event.toolInputDigest=digest(raw.tool_input);
+ if(raw.tool_response!==undefined)event.toolResultDigest=digest(raw.tool_response);
+ const identity=typeof event.hook_event_id==='string'?digest([config.hostId,event.session_id,event.agent_id??null,event.hook_event_name,event.hook_event_id]).slice(7,39):undefined;
+ const input={id:identity?`${identity.slice(0,8)}-${identity.slice(8,12)}-${identity.slice(12,16)}-${identity.slice(16,20)}-${identity.slice(20)}`:randomUUID(),configurationDigest:digest(config),event};
+ const path=enqueueManagedHook(home.root,input);
+ // These native callbacks have a three-second limit. Durability is the only
+ // synchronous promise: never start/wait for a daemon or model at this edge.
+ if(['SessionEnd','Interrupt'].includes(event.hook_event_name))return {};
+ const [{createService},{createClient},{readCredential}]=await Promise.all([import('./service.mjs'),import('./client.mjs'),import('./credentials.mjs')]);
+ const service=createService({root:home.root}),ready=await service.ensure();if(!ready.ok)throw Object.assign(Error(ready.error.message),ready.error);
+ const credential=readCredential(join(home.root,'runtime/owner.json')),client=createClient(home.root,{token:credential.token});
+ const result=await client.call('host.observe',managedHookDelivery(path,input));
+ if(!result.ok)throw Object.assign(Error(result.error.message),result.error);
+ acknowledgeManagedHook(path,input);return result.value.hookOutput;
+}
+try{console.log(JSON.stringify(await run()));}
+catch(error){console.log(JSON.stringify({systemMessage:'Moment automatic continuity is unavailable ('+(error.code??'INPUT_ERROR')+'); continue the conversation and inspect managed status.'}));}

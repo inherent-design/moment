@@ -1,6 +1,6 @@
 // Scripted child only: ordinary tests never invoke real Codex or OpenAI.
 import {createInterface} from 'node:readline';
-import {writeFileSync} from 'node:fs';
+import {writeFileSync,mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 if(process.argv.includes('--version')) {console.log('codex-cli 0.169.0');process.exit(0);}
 let logged=false,scenario='normal',threadId='owned-thread',turnId='owned-turn',threadRequest;
@@ -33,6 +33,14 @@ createInterface({input:process.stdin}).on('line',line=>{
     const sections=markers.map((marker,index)=>JSON.parse(text.slice(positions[index]+marker.length,positions[index+1]??text.length)));
     const input={...sections[0],sources:sections[1],cache:sections[2],incomingSourceIds:sections[3]};
     writeFileSync(join(process.env.CODEX_HOME,'observed-request.json'),JSON.stringify({threadStart:threadRequest,turnStart:params}),{mode:0o600});
+    if(['lost-interruption','lost-terminal'].includes(scenario)) {
+      if(scenario==='lost-interruption') {
+        const directory=join(process.env.CODEX_HOME,'sessions/2026/12/11');mkdirSync(directory,{recursive:true,mode:0o700});
+        const frames=[{type:'session_meta',payload:{id:threadId,cli_version:'0.169.0'}},{type:'event_msg',payload:{type:'task_started',turn_id:turnId}},{type:'event_msg',payload:{type:'turn_aborted',turn_id:turnId,reason:'interrupted'}}];
+        writeFileSync(join(directory,'rollout-fixture-'+threadId+'.jsonl'),frames.map(x=>JSON.stringify(x)).join('\n')+'\n',{mode:0o600});
+      }
+      send({id,result:{turn:{id:turnId}}});setTimeout(()=>process.exit(9),20);return;
+    }
     const expectedIds=[...new Set([...input.cache.map(entry=>entry.sourceId),...input.incomingSourceIds,...input.focusSourceIds??[]])];
     if(params.outputSchema.properties.entries.maxItems!==Math.min(input.capacity,expectedIds.length) || JSON.stringify(params.outputSchema.properties.entries.items.properties.sourceId.enum)!==JSON.stringify(expectedIds)) {send({id,error:{code:-32602,message:'Native output schema is not bound to the actual cache basis'}});return;}
     const entry={sourceId:input.incomingSourceIds.at(-1),weight:0.8,generality:null,note:scenario==='invalid-unicode-output'?String.fromCharCode(0xd800):'Scripted provider fixture.'};

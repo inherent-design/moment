@@ -34,6 +34,12 @@ test('single upgrade stages exact archive, switches once and preserves hooks/pol
  assert.ok(f.calls.indexOf('preview')<f.calls.indexOf('stop'));assert.ok(f.calls.indexOf('stop')<f.calls.indexOf('apply'));assert.equal(f.calls.filter(x=>x==='stop').length,1);
  assert.equal(existsSync(join(f.cli,'upgrade.lock')),false);
 });
+test('upgrade preserves configured managed-host adoption and its exact setup receipt',async t=>{
+ const f=fixture(t),paths=['managed-host.json','managed-setup.json'].map(name=>join(f.moment,'runtime',name));
+ for(const path of paths)writeFileSync(path,JSON.stringify({owned:'original managed configuration',enabled:false})+'\n',{mode:0o600});
+ const before=paths.map(path=>readFileSync(path));await upgradeHost(release,f.options);for(const [i,path]of paths.entries())assert.deepEqual(readFileSync(path),before[i]);
+});
+
 test('live clients and registration conflicts refuse without stopping or changing current',async t=>{
  for(const scenario of [{live:true},{conflict:true}]){
   const f=fixture(t,scenario);await assert.rejects(upgradeHost(release,f.options),scenario.live?/Close Codex/:/conflicts/);assert.equal(readlinkSync(f.link),f.old);assert.ok(!f.calls.includes('stop'));

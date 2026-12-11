@@ -38,10 +38,11 @@ if(command==='build') {
   if(JSON.stringify(verifySemanticBuild(directory))!==JSON.stringify(manifest))throw Error('Executable identity changed before proof qualification');
   const bend=tools.invoke(tools.bend,['core/PROOF.bend','--verdict'],{cwd:directory});
   if(!bend.includes('ALL PROOFS CHECK')||bend.includes('SOME PROOFS FAIL'))throw Error('Bend kernel verdict did not accept every law\n'+bend);
-  const lean=tools.invoke(tools.lean,['--run','proof/Moment.lean'],{cwd:directory});
+  const proofModules=['proof/Composition.lean','proof/ManagedWork.lean'];
+  const lean=proofModules.map(path=>tools.invoke(tools.lean,['-o',path.replace(/\.lean$/,'.olean'),path],{cwd:directory})).join('\n')+'\n'+tools.invoke(tools.lean,['--run','proof/Moment.lean'],{cwd:directory});
   const {checkCorrespondence,checkAxioms,checkModelDiagnostics}=await import(pathToFileURL(join(directory,'scripts/core-correspondence.mjs')).href);
   checkModelDiagnostics(lean);
-  const declarations=[...readFileSync(join(directory,'proof/Moment.lean'),'utf8').matchAll(/^#print axioms ([\w.]+)$/gm)].map(m=>m[1].startsWith('Moment.')?m[1]:'Moment.'+m[1]);
+  const declarations=[...proofModules,'proof/Moment.lean'].flatMap(path=>[...readFileSync(join(directory,path),'utf8').matchAll(/^#print axioms ([\w.]+)$/gm)]).map(m=>m[1].startsWith('Moment.')?m[1]:'Moment.'+m[1]);
   if(!declarations.length)throw Error('No declared Lean claims to audit');
   const audits=checkAxioms(lean,declarations),correspondence=checkCorrespondence(lean);
   unchanged(manifest.sources);if(JSON.stringify(verifySemanticBuild(root))!==JSON.stringify(manifest))throw Error('Executable identity changed during proof qualification');

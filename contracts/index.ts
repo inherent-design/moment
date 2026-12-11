@@ -3,6 +3,8 @@ import type {HousekeepingPublication,HousekeepingPublicationResult,HousekeepingR
 export type * from './captures.js';
 export type * from './cohorts.js';
 export type * from './housekeeping.js';
+export type * from './managed-work.js';
+import type {ManagedWorkMethods,ManagedControl} from './managed-work.js';
 /** Public protocol 0.1 shapes; reference documents own semantics. Availability is catalogued separately. */
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type Id = string;
@@ -510,7 +512,7 @@ export interface ContextPacket {
   captureDisposition?: {availability: "unregistered" | "registered" | "unavailable"; reason?: string; generation?: Revision; manifestDigest?: Digest; record?: Ref};
 }
 /** Adapter operations, distinct from kernel RPCs; transport identity is never an input. */
-export interface ManagedMethods {
+export interface ManagedMethods extends Pick<ManagedWorkMethods,'workspace.register'> {
   "housekeeping.record": {input:HousekeepingPublication; output:HousekeepingPublicationResult};
   "housekeeping.read": {input:HousekeepingReadInput; output:HousekeepingPacket};
   "captures.read": {input:CaptureReadInput; output:CapturePacket};
@@ -827,11 +829,12 @@ export interface MemoryPacket {
   lastAssessment?: MemoryAssessment;
   activeAssessment?: MemoryAssessment;
   selectedAssessment?: MemoryAssessment;
+  assessmentContext?: {scope:'working-set-purpose';state:'current'|'changed'|'unknown';assessmentId:string;changedFields:('purposeKey'|'label'|'purpose'|'returnPoint')[];reason:string};
   focus?: MemoryFocusState;
   workingSet?: MemoryWorkingSet;
   workingSets?: (MemoryWorkingSetSummary & { active: boolean })[];
   bindings?: MemoryBindingsRead;
-  limits?: { workingSets: { retained: number; maximum: number }; selectedEntries: { retained: number; maximum: number } };
+  limits?: { inputMetadata?:{retainedBytes:number;completionReservedBytes:number;maximum:number}; processingSessions?:{retained:number;maximum:number}; workingSets: { retained: number; maximum: number }; selectedEntries: { retained: number; maximum: number } };
   /** Automatic presentation preference, separate from explicit read ceilings or model capacity. */
   presentation?: { maximumBytes: number };
   worker?: MemoryWorkerStatus;
@@ -933,10 +936,12 @@ export interface Fault {
 export type Result<T> = { ok: true; value: T } | { ok: false; error: Fault };
 
 /** Public operations. Authentication is bound by transport outside these inputs. */
-export interface Methods {
+export interface Methods extends Omit<ManagedWorkMethods,'workspace.register'> {
+  "host.observe": {input:{id:Id;configurationDigest:Digest;intakeOrdinal?:number;event:Json};output:{accepted:boolean;session?:import('./managed-work.js').ManagedSession;hookOutput:Json;diagnostic?:string}};
+  "host.produce": {input:{contextId:Id;id:Id};output:import('./managed-work.js').NativeProducerResult};
   "system.describe": {
-    input: { protocolVersion: "0.1"; includeCapabilities?:boolean; includeCohorts?:boolean };
-    output: { systemId: Id; protocolVersion: "0.1"; methods: string[]; implementationVersion: string; catalog?: CatalogIdentity; instanceId?: Id; principalId?: Id; grants?: { [contextId: string]: Ref }; captureAdmission?:'scoped-v1'; captureCohorts?:'indexed-v1' };
+    input: { protocolVersion: "0.1"; includeCapabilities?:boolean; includeCohorts?:boolean; includeManagedNamespaces?:boolean };
+    output: { systemId: Id; protocolVersion: "0.1"; methods: string[]; implementationVersion: string; catalog?: CatalogIdentity; instanceId?: Id; principalId?: Id; grants?: { [contextId: string]: Ref }; captureAdmission?:'scoped-v1'; captureCohorts?:'indexed-v1'; captureManagedNamespaces?:'bound-v1' };
   };
   "service.stop": { input: { expectedInstanceId: Id }; output: { accepted: true; instanceId: Id } };
   "housekeeping.enroll": {input:HousekeepingEnrollment; output:HousekeepingEnrollmentResult};
@@ -965,7 +970,7 @@ export interface Methods {
   "context.limits": { input: Mutation & { limits: Limits; evidence: Evidence }; output: Commit };
   "control.get": {
     input: Read & { ref: Ref };
-    output: Stored<Policy | Grant | ReactionRule | Capability | Schedule | View | GuidanceSource | GuidanceCapture>;
+    output: Stored<Policy | Grant | ReactionRule | Capability | Schedule | View | GuidanceSource | GuidanceCapture | ManagedControl>;
   };
   "context.close": { input: Mutation & { reason: string }; output: Commit };
   "schema.publish": {

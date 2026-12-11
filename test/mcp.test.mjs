@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, readFileSync, statSync, writeFileSync, mkdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -18,6 +18,7 @@ import { createService } from '../runtime/service.mjs';
 import { createManaged } from '../runtime/managed.mjs';
 import { managedMethods } from '../runtime/operations.mjs';
 import { promptSchema } from '../runtime/builtins.mjs';
+import {managedDefaultResources,managedDefaultProducerResources} from '../runtime/managed-work.mjs';
 import { SessionMemory } from '../runtime/session-memory.mjs';
 import {publishCapture} from '../runtime/captures.mjs';
 import { issueCredential } from '../runtime/credentials.mjs';
@@ -331,6 +332,33 @@ test('every continuity tool executes a connected admitted workflow with native-e
   await nativeWrite('execution.heartbeat',{executionId:recoverable.intent.id,...lease,leaseMillis:30000});
   const uncertain=await nativeWrite('execution.finish',{executionId:recoverable.intent.id,...lease,outcome:{kind:'unknown',detail:'Owned SDK protocol fixture',evidence:{...evidence,sources:[registration.capability]}},usage:{cpuMillis:0,memoryBytes:0,outputBytes:64,modelTokens:0,apiSpendMicrounits:0}});
   const reconciled=await write('execution.reconcile',{executionId:uncertain.intent.id,attempt:1,resolution:{kind:'observed',outcome:{kind:'cancelled',evidence:{...evidence,sources:[registration.capability]}}},usage:uncertain.usage});assert.equal(reconciled.state,'cancelled');
+  // Exercise the newly installed managed domain through the same actual MCP,
+  // native socket and CLI boundary rather than reducing this coverage check.
+  const projectPath=join(root,'sdk-producer');mkdirSync(projectPath);const projectId=randomUUID(),profile={name:'native-command',version:'1',semanticDigest:digest('sdk-owned-native-profile')},managedEvidence={...evidence,sources:[ref(sourceId)]};
+  const policy={formatVersion:1,id:randomUUID(),revision:1,enabled:true,runtimes:[{runtimeId:memorySession.runtimeId,contractDigest:digest('sdk-owned-hook'),kinds:['work']}],defaults:{memory:true,guidance:true,preparation:false,production:true,retirement:false},roots:[{path:projectPath,read:true,produce:true,retire:false}],profiles:[profile],resources:managedDefaultResources,nativeProducer:managedDefaultProducerResources,privacy:{captureHistory:false,includeSecrets:false},evidence:managedEvidence};
+  assert.equal((await native.call('managed.configure',{contextId,expectedRevision:(await context()).revision,idempotencyKey:randomUUID(),policy})).ok,true);
+  const registrationInput={contextId,expectedRevision:(await context()).revision,idempotencyKey:randomUUID(),expectedRegistryDigest:bytesDigest(readFileSync(join(root,'registry.json'))),project:{id:projectId,label:'Owned SDK native project'},location:projectPath,evidence:managedEvidence},projectRegistration=await createManaged({root,profile:'operator'}).call('workspace.register',registrationInput);assert.equal(projectRegistration.ok,true,JSON.stringify(projectRegistration));
+  const checkout=await write('checkout.observe',{checkoutId:projectRegistration.value.checkout.id,projectId,location:projectPath,evidence:managedEvidence});
+  await write('session.attach',{observation:{kind:'explicit-registration',hostId:randomUUID(),contractDigest:digest('sdk-owned-hook'),eventId:randomUUID(),session:memorySession,sessionKind:'work',observedAt:new Date().toISOString()}});
+  const focused=await native.call('memory.read',{session:memorySession});assert.equal(focused.ok,true);
+  await write('session.bind',{session:memorySession,expectedFocusRevision:focused.value.focus.revision,work:workTarget,checkouts:[checkout.id],purpose:'Continue this exact MCP-managed work'});
+  await equivalent('session.read',{contextId,session:memorySession,maximumBytes:16384});
+  const sourcePacket=await native.call('graph.query',{contextId,selector:{ids:[sourceId],assertionStatus:'asserted'},limit:1}),sourceDigest=sourcePacket.value.items[0].record.digest,priorIncident=await native.call('incident.get',{contextId,incidentId});
+  const head={formatVersion:1,work:workTarget,summary:'Source selected through the actual connected SDK workflow',state:'open',basis:[{key:`ref:${system.systemId}/${contextId}/${sourceId}`,revision:sourceDigest}],findings:[],provisional:[],required:[{ref:ref(sourceId),use:'support',qualification:'Original quoted SDK fixture source',availability:'present'}],history:[],pendingOperations:[],nextAction:'Run the selected owned zero-output process',evidence:managedEvidence};
+  await write('work.publish',{id:randomUUID(),historyId:randomUUID(),incidentId,expectedIncidentDigest:priorIncident.value.digest,head});
+  const stream={formatVersion:1,id:randomUUID(),revision:1,work:workTarget,checkoutId:checkout.id,checkoutGeneration:checkout.generation,profile,sourceBasis:[],outputRoots:[{id:'out',path:projectPath,namespace:'project-generated'}],retention:{meaningLossAcknowledged:true,minimumGraceMillis:1000,reviewAfterMillis:1000,maximumRecentRuns:2,maximumRecentBytes:1048576,allowLegacy:false,evidence:managedEvidence},resources:managedDefaultResources,nativeProducer:managedDefaultProducerResources,consumers:[],enabled:true,evidence:managedEvidence};
+  await write('stream.configure',{stream});
+  const participationId=randomUUID();await write('participation.claim',{id:participationId,session:memorySession,work:workTarget,role:'produce',resources:[{kind:'stream',streamId:stream.id,revision:1}],evidence:managedEvidence});
+  const run=await write('stream.begin',{id:randomUUID(),streamId:stream.id,session:memorySession,participationId,sourceBasis:[],invocation:{argv:[realpathSync(process.execPath),'-e','0'],environment:{},secretsExcluded:true},expectedOutputBytes:0,evidence:managedEvidence});
+  const produced=await native.call('host.produce',{contextId,id:run.id});assert.equal(produced.ok,true,JSON.stringify(produced));assert.equal(produced.value.operation.state,'succeeded');
+  await write('stream.observe',{id:run.id});
+  await write('stream.seal',{id:run.id,streamId:stream.id,operation:produced.value.operation,artifacts:[],outcome:'The owned zero-output process actually exited0; no product or artifact acceptance inferred',evidence:managedEvidence});
+  await write('participation.release',{id:participationId,session:memorySession,operations:[produced.value.operation],evidence:managedEvidence});
+  await write('session.close',{session:memorySession,reason:'The actual SDK-native fixture is terminal and sealed',operations:[produced.value.operation]});
+  const currentIncident=(await native.call('incident.get',{contextId,incidentId})).value;
+  const completed=await write('incident.update',{incidentId,incident:{...currentIncident.value,status:'completed'},evidence:managedEvidence});
+  await write('incident.reopen',{incidentId,expectedIncidentDigest:completed.digest,state:'resting',reason:'Restore a resting purpose without activating a native goal',evidence:managedEvidence});
+  const current=await equivalent('managed.status',{contextId,session:memorySession,work:workTarget,maximumBytes:65536});assert.equal(current.workApplicability.state,'historical');assert.equal(current.session.lifecycle,'closed');assert.equal(current.runs[0].state,'sealed');
   assert.deepEqual([...seen].sort(),exposedOperations().sort());
 });
 

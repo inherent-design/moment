@@ -48,6 +48,8 @@ export interface CaptureCohortPolicy {
   formatVersion:1; id:Id; revision:number; enabled:boolean;
   target:CaptureTarget;
   namespace:string;
+  /** Native managed output binding, not an arbitrary physical root. */
+  namespaceBinding?:{ref:Ref;digest:Digest;review?:{ref:Ref;digest:Digest}};
   roots:CaptureCohortRoot[];
   /** Optional streamed private JSONL of literal {rootId,path} rows. Paths are
    * relative to declared roots; no glob, recursion or whole-world coverage is inferred. */
@@ -126,6 +128,7 @@ export interface CaptureCohortAdmission {
   incidentRevision:number; incidentDigest:Digest;
   contextRevision:number;
   evidence:{ref:Ref; digest:Digest; supportDigest:Digest}[];
+  managedNamespace?:CaptureManagedNamespace;
 }
 
 export interface CaptureCohortPlan {
@@ -136,7 +139,7 @@ export interface CaptureCohortPlan {
   policyDigest:Digest; custodyDigest:Digest;
   admission:CaptureCohortAdmission;
   limits:CaptureCohortLimits;
-  publicationBasis:{namespace:string;authority:Evidence;findings:Evidence;continuation:CaptureManifest['continuation']};
+  publicationBasis:{namespace:string;authority:Evidence;findings:Evidence;continuation:CaptureManifest['continuation'];managedNamespace?:CaptureManagedNamespace};
   files:number; held:number; logicalBytes:number;
   dispositionBefore?:{generation:number; digest:Digest; record:Ref};
   legacyReview?:{manifestDigest:Digest; policyDigest:Digest; custodyDigest:Digest; intersections:number; intersectionDigest:Digest};
@@ -185,7 +188,7 @@ export interface CaptureCohortPacket {
     dispatch?:{attempts:number; observedStarts:number; chargedMillis:number};
     limitations:string[];
   };
-  members:{member:CaptureCohortMember; availability:'present-unverified'|'intentionally-retired'|'materialization-required'|'unexpectedly-present'|'unknown'|'historical-declaration'; evidence?:Ref}[];
+  members:{member:CaptureCohortMember; currentPath?:string; currentDisposition?:CaptureCohortAvailability; availability:'present-unverified'|'intentionally-retired'|'materialization-required'|'unexpectedly-present'|'unknown'|'historical-declaration'; evidence?:Ref}[];
   nextCursor?:number;
   omissions:string[];
 }
@@ -207,6 +210,26 @@ export interface CaptureIndexedManifest extends Omit<CaptureNamespacedManifest,'
   cohorts:CaptureCohortSummary[];
   /** Immutable cold/current index. Hot summaries are only a bounded convenience. */
   cohortCatalogue:{id:Id; path:string; digest:Digest; identity:CaptureCohortIndexIdentity; operations:number};
+}
+
+/** New representation. Formats1–4 and their snapshot encodings stay frozen. */
+export interface CaptureManagedNamespace {
+  path:string;
+  binding:{ref:Ref;digest:Digest;review?:{ref:Ref;digest:Digest}};
+  /** Original observed namespace location, not the current locator or authority. */
+  origin:{path:string;device:string;inode:string;birthtimeNs:string};
+}
+export interface CaptureManagedCohortSummary extends CaptureCohortSummary {
+  managedNamespace:CaptureManagedNamespace;
+}
+export interface CaptureManagedManifest extends Omit<CaptureNamespacedManifest,'formatVersion'|'namespace'> {
+  formatVersion:5;
+  /** The retained top namespace is the catalogue identity. Each indexed
+   * operation independently qualifies its actual native output namespace. */
+  namespaceMode?:'per-cohort';
+  namespace:CaptureManagedNamespace&{evidence:Evidence};
+  cohorts:CaptureManagedCohortSummary[];
+  cohortCatalogue:CaptureIndexedManifest['cohortCatalogue'];
 }
 
 export interface CaptureCohortRecoveryRequest {

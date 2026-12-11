@@ -13,6 +13,7 @@ import { Events,mutationEvents } from './events.mjs';
 import { Scheduler } from './scheduler.mjs';
 import { Awareness } from './awareness.mjs';
 import { Guidance } from './guidance.mjs';
+import {ManagedWork} from './managed-work.mjs';
 import * as core from './semantic-core.mjs';
 
 import { kernelMethods as methods } from './operations.mjs';
@@ -40,6 +41,7 @@ export class Kernel {
     this.scheduler=new Scheduler(this);
     this.awareness=new Awareness(this);
     this.guidance=new Guidance(this,guidance);
+    this.managed=new ManagedWork(this);
   }
   ref(contextId, id) { return { systemId: this.store.systemId, contextId, id }; }
   stored(contextId, value, revision, principalId, id=value.id) {
@@ -107,12 +109,13 @@ export class Kernel {
       if (!principalId) fail('UNAUTHENTICATED', 'Authenticated principal required');
       if (!methods.includes(method)) fail('INVALID_ARGUMENT', 'Method is not implemented');
       validateInput(method, input);
-      if (method === 'system.describe') return ok({ systemId: this.store.systemId, protocolVersion: '0.1', methods: [...methods], implementationVersion: packageMetadata.version, ...(input.includeCapabilities?{captureAdmission:'scoped-v1'}:{}), ...(input.includeCohorts?{captureCohorts:'indexed-v1'}:{}), ...(this.catalog?{catalog:this.catalog}:{}), ...(this.instanceId?{instanceId:this.instanceId}:{}) });
+      if (method === 'system.describe') return ok({ systemId: this.store.systemId, protocolVersion: '0.1', methods: [...methods], implementationVersion: packageMetadata.version, ...(input.includeCapabilities?{captureAdmission:'scoped-v1'}:{}), ...(input.includeCohorts?{captureCohorts:'indexed-v1'}:{}), ...(input.includeManagedNamespaces?{captureManagedNamespaces:'bound-v1'}:{}), ...(this.catalog?{catalog:this.catalog}:{}), ...(this.instanceId?{instanceId:this.instanceId}:{}) });
       if (method === 'context.create') return this.create(input, principalId);
       if (principalId!==this.ownerId && !boundGrant) fail('NOT_FOUND','Context is not accessible');
       this.executions.maintain(input.contextId);
       const current = this.store.read(input.contextId);
       const access = this.authorize(current, method, principalId, input, boundGrant);
+      this.managed.requestAccess(current,method,input,access);
       if(method.startsWith('guidance.'))this.guidance.requestAccess(current,method,input,access);
       if(method==='guidance.review') {
         if(!core.boundGrantSelected(access.operator,input.grant,boundGrant))fail('FORBIDDEN','Guidance assessment requires the selected bound grant');
@@ -145,6 +148,12 @@ export class Kernel {
       const revision = mutation?core.counterNext(current.context.revision,'Context revision'):current.context.revision;
       const control = (namespace, key, value) => batch.controlChanges.push({ namespace, key, value });
       switch (method) {
+        case 'artifact.resolve': case 'managed.status': case 'session.read':
+          return ok(this.managed.handle(method,snapshot,input,principalId,access,control,revision,boundGrant));
+        case 'artifact.bind': case 'managed.configure': case 'checkout.observe': case 'session.attach': case 'session.bind': case 'session.close':
+        case 'work.publish': case 'participation.claim': case 'participation.release':
+        case 'stream.configure': case 'stream.observe': case 'stream.begin': case 'stream.seal': case 'incident.reopen':
+          batch.response=this.managed.handle(method,current,input,principalId,access,control,revision,boundGrant);break;
         case 'guidance.register': batch.response=this.guidance.register(current,input,principalId,access,control);break;
         case 'guidance.refresh': batch.response=this.guidance.refresh(current,input,principalId,access,control);break;
         case 'guidance.read': return ok(this.guidance.read(current,input,principalId,access));
@@ -247,11 +256,12 @@ export class Kernel {
           control('contextMetadata', 'state', 'closed');
           this.executions.cancelMatching(current,()=>true,'Context closed',principalId,control);break;
         case 'control.get': {
+          this.managed.guardControl(current,input.ref,access);
           if (!core.any([core.boundGrantSelected(access.operator,input.ref,boundGrant),access.canRead(input.ref)])) fail('NOT_FOUND','Control object is not accessible');
           if(current.controlState.guidanceSources?.[input.ref.id])this.guidance.source(current,input.ref.id,access);
           if(current.controlState.guidanceCaptures?.[input.ref.id])this.guidance.capture(current,input.ref.id,access);
           const item = this.lookup(snapshot, input.ref);
-          if (!core.controlNamespace(Object.keys(snapshot.controlState).filter(namespace=>snapshot.controlState[namespace]?.[input.ref.id]))) fail('NOT_FOUND', 'Control object not found');
+          if (!core.controlNamespace(Object.keys(snapshot.controlState).filter(namespace=>Object.values(snapshot.controlState[namespace]??{}).some(item=>item?.ref?.id===input.ref.id)))) fail('NOT_FOUND', 'Control object not found');
           return ok(item);
         }
         case 'schema.publish': {

@@ -62,3 +62,12 @@ test('an explicit static group name is not an implicit producer-family enrollmen
  assert.equal(f.preparation.family.config,undefined);
  const background=enrolled(t,f);await background.idle();assert.equal(background.status().jobs[0].phase,'complete',JSON.stringify(background.status()));assert.equal(f.preparation.family.saved,undefined);
 });
+
+
+test('a relevant wake arriving during a draining turn is carried to exactly one subsequent turn',async t=>{
+ const f=await housekeepingFixture(t),preparation={family:{needsRefresh:()=>true,executionConfiguration:()=>undefined}},background=new HousekeepingBackground(f.directory,preparation,async()=>assert.fail('No domain access in the scheduler barrier'),{watchFiles:false});
+ t.after(()=>background.close());let entered,release,calls=0;const first=new Promise(resolve=>entered=resolve),resume=new Promise(resolve=>release=resolve);
+ background.drain=async()=>{calls++;if(calls===1){entered();await resume;}};
+ background.wake();await first;background.wake();background.wake();release();await background.idle();assert.equal(calls,2);
+ await new Promise(resolve=>setImmediate(resolve));assert.equal(calls,2);
+});

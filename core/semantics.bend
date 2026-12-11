@@ -1,4 +1,6 @@
 import Base
+import ./managed-work.bend as Managed
+import ./composition.bend as Compose
 import ./execution.bend as Run
 import ./topology.bend as Top
 import ./accounting.bend as Budget
@@ -1459,3 +1461,47 @@ def capture_admission(scoped: Bool, revision: Bool, authority: Bool, incident: B
 
 def storage_initialization(absent: Bool, present: Bool, version: Budget.Count, component: String, stage: String, actual_system: String, expected_system: String, actual_plan: String, expected_plan: String) -> Bool:
   Storage.initialization(absent, present, version, component, stage, actual_system, expected_system, actual_plan, expected_plan)
+
+# Managed work declarations share the same emitted executable as legacy laws.
+
+def managed_enrollment(kind: String, authenticated: Bool, policy: Bool, off: Bool, capability: Bool, budget: Bool) -> String:
+  Managed.enrollment(kind, authenticated, policy, off, capability, budget)
+
+def managed_attachment(exact: U32, shared: U32, origin: Bool, current: Bool) -> String:
+  Managed.attachment(exact, shared, origin, current)
+
+def managed_participation(authority: Bool, scope: Bool, current: Bool, conflict: Bool) -> String:
+  Managed.participation(authority, scope, current, conflict)
+
+def managed_head(authority: Bool, current: Bool, evidence: Bool, history: Bool) -> String:
+  Managed.head(authority, current, evidence, history)
+
+def managed_review(event: String, terminal: Bool, condition: Bool, budget: Bool) -> String:
+  Managed.review(event, terminal, condition, budget)
+
+def managed_profile(profile: String, state: String, secondary: String, count: U32, role: String, required: Bool) -> String:
+  Managed.profile(profile, state, secondary, count, role, required)
+
+def managed_edge(use: String) -> String:
+  Managed.edge(use)
+
+def managed_finalization(matches: Bool, terminal: Bool, known: Bool, success: Bool) -> String:
+  Managed.finalization(matches, terminal, known, success)
+
+def managed_reopen(terminal: Bool, authority: Bool, current: Bool, evidence: Bool, criteria: Bool, history: Bool) -> String:
+  Managed.reopen(terminal, authority, current, evidence, criteria, history)
+
+def managed_handoff(authority: Bool, current: Bool, released: Bool, uncertain: Bool, scope: Bool) -> String:
+  Managed.handoff(authority, current, released, uncertain, scope)
+
+def managed_admission(candidate: Bool, authority: Bool, current: Bool, preservation: Bool, readers: Bool, capacity: Bool) -> String:
+  Managed.admission(candidate, authority, current, preservation, readers, capacity)
+
+def managed_collectible(complete: Bool, saved: Bool, undo: Bool, plan: Bool, active: Bool, recovery: Bool) -> Bool:
+  Managed.collectible(complete, saved, undo, plan, active, recovery)
+
+def composition_publish(allowed: Bool, old: String, candidate: String) -> String:
+  Compose.publish(allowed, old, candidate)
+
+def composition_fresh(required: +List<Compose.Version>, actual: +List<Compose.Version>) -> Bool:
+  Compose.fresh(required, actual)

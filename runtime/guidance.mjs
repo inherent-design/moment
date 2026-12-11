@@ -107,18 +107,18 @@ export class Guidance {
     const stored=this.k.stored(snapshot.context.id,value,snapshot.context.revision+1,principal);
     control('guidanceSources',input.id,stored);return stored;
   }
-  readFile(path) {
+  readFile(path,managedRoots=[],maximumBytes=this.bodies.maximumBodyBytes) {
     const real=realpathSync(path);
     if(real!==path)fail('IDENTITY_CONFLICT','Registered file resolved differently; revise its locator explicitly');
-    if(!this.fileRoots.some(root=>within(root,real)))fail('FORBIDDEN','Registered file is outside configured capture roots');
+    if(![...this.fileRoots,...managedRoots].some(root=>within(root,real)))fail('FORBIDDEN','Registered file is outside configured capture roots');
     const selectedStat=statSync(real);const fd=openSync(real,constants.O_RDONLY|constants.O_NOFOLLOW);
     try {
       const before=fstatSync(fd);if(realpathSync(path)!==real || before.dev!==selectedStat.dev || before.ino!==selectedStat.ino)fail('IDENTITY_CONFLICT','Source path changed during open');if(!before.isFile())fail('INVALID_ARGUMENT','Source must be a regular file');
-      if(before.size>this.bodies.maximumBodyBytes)fail('LIMIT_EXCEEDED','Whole source exceeds intake bound');
-      const bytes=Buffer.alloc(this.bodies.maximumBodyBytes+1);let length=0,n;
+      if(before.size>maximumBytes)fail('LIMIT_EXCEEDED','Whole source exceeds intake bound');
+      const bytes=Buffer.alloc(maximumBytes+1);let length=0,n;
       while(length<bytes.length && (n=readSync(fd,bytes,length,bytes.length-length,null)))length+=n;
       const after=fstatSync(fd),currentPath=statSync(path);if(realpathSync(path)!==real || after.dev!==currentPath.dev || after.ino!==currentPath.ino)fail('IDENTITY_CONFLICT','Source path changed during capture');
-      if(length>this.bodies.maximumBodyBytes)fail('LIMIT_EXCEEDED','Whole source grew beyond intake bound');
+      if(length>maximumBytes)fail('LIMIT_EXCEEDED','Whole source grew beyond intake bound');
       if(before.dev!==after.dev || before.ino!==after.ino || before.size!==after.size || before.mtimeMs!==after.mtimeMs)fail('IDENTITY_CONFLICT','Source changed during capture');
       return {bytes:bytes.subarray(0,length),origin:{kind:'file',path:real,device:String(after.dev),inode:String(after.ino),mtimeMillis:after.mtimeMs}};
     } finally{closeSync(fd);}
@@ -131,7 +131,10 @@ export class Guidance {
     const observedAt=new Date(this.k.clock.wall()).toISOString();let latest;
     try {
       let whole,origin,locator=d.locator,representation='utf8';
-      if(locator.kind==='file')({bytes:whole,origin}=this.readFile(locator.path));
+      if(locator.kind==='file'){
+        const policy=this.k.managed?.policy(snapshot),roots=policy?.enabled&&policy.defaults.guidance?this.k.managed.readRoots(snapshot):[];
+        ({bytes:whole,origin}=this.readFile(locator.path,roots,Math.min(this.bodies.maximumBodyBytes,policy?.enabled&&policy.defaults.guidance?policy.resources.maximumSourceBytes:this.bodies.maximumBodyBytes)));
+      }
       else {const record=this.k.lookup(snapshot,locator.ref);whole=Buffer.from(canonical(record.value));origin={kind:'record',ref:record.ref,digest:record.digest,revision:record.revision};locator={...locator,digest:record.digest};representation='canonical-json';}
       const selected=selectSource(whole,d.selection),wholeDigest=this.bodies.put(whole),contentDigest=this.bodies.put(selected.bytes);
       const value={source:stored.ref,definitionDigest:source.definitionDigest,wholeDigest,wholeByteLength:whole.length,transformation:d.selection.kind==='whole'?representation:selected.transformation,origin,capture:{locator,selection:d.selection,contentDigest,mediaType:(d.selection.kind==='json-pointer' && selected.transformation==='canonical-json' || d.selection.kind==='whole' && representation==='canonical-json')?'application/json':'text/plain; charset=utf-8',classification:d.classification,content:{kind:'stored-bytes',digest:contentDigest,byteLength:selected.bytes.length},observedAt,evidence:{...d.evidence,sources:[...d.evidence.sources,...(d.locator.kind==='record'?[d.locator.ref]:[])]}}};

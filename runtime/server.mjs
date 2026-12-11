@@ -1,3 +1,5 @@
+import {ManagedProducer} from './managed-producer.mjs';
+import {ManagedLifecycle} from './managed-lifecycle.mjs';
 import net from 'node:net';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, lstatSync, unlinkSync, chmodSync } from 'node:fs';
@@ -25,6 +27,7 @@ import { DomainError, resultError } from './json.mjs';
 import {CaptureAssessmentRuntime} from './capture-assessment.mjs';
 import {HousekeepingRuntime} from './housekeeping-runtime.mjs';
 import {HousekeepingBackground} from './housekeeping-background.mjs';
+import {ManagedHost} from './managed-host.mjs';
 import {verifyHousekeeping} from './housekeeping-verifier.mjs';
 
 export function credentials(root) {
@@ -52,7 +55,7 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
   assertMigrationReady(root);
   const socketPath=runtimeSocket(root),auth=credentials(root),directory=join(root,'runtime');
   const store=new Store(join(directory,'store.sqlite'),systemId);
-  let claim,memory,memoryWorker,guidanceWorker,nativeLabor,enrollmentIssue,captureAssessment,housekeeping,housekeepingBackground;
+  let claim,memory,memoryWorker,guidanceWorker,nativeLabor,enrollmentIssue,captureAssessment,housekeeping,housekeepingBackground,managedHost,managedProducer,managedLifecycle;
   try {
     claim=store.claimWriter();
     try {
@@ -110,7 +113,7 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
       pumping=false;if (failed) { maintenanceFailure();return; }armMaintenance();queuePump();
     };
     const verifier=new VerifierRuntime(kernel,root,{ onChange:queuePump });
-    const onCommit=event=>{const {contextId,method}=event;captureAssessment.committed(event);housekeeping?.committed(event);if (!method.startsWith('$runtime.schedule.') && !method.startsWith('$runtime.provider.')) queuePump(contextId);};
+    const onCommit=event=>{const {contextId,method}=event;captureAssessment.committed(event);housekeeping?.committed(event);managedLifecycle?.committed(event);if (!method.startsWith('$runtime.schedule.') && !method.startsWith('$runtime.provider.')) queuePump(contextId);};
     store.notifications.on('commit',onCommit);
     const maintenanceFailure=()=>{
       clearTimeout(maintenanceTimer);
@@ -123,12 +126,15 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
       clearTimeout(maintenanceTimer);
       if (closed) return;
       try {
-        const delays=[kernel.executions.nextDelay(),kernel.scheduler.nextDelay(),housekeeping?.nextDelay()??null,housekeepingBackground?.nextDelay()??null].filter(value=>value!==null);
+        const delays=[kernel.executions.nextDelay(),kernel.scheduler.nextDelay(),housekeeping?.nextDelay()??null,housekeepingBackground?.nextDelay()??null,managedLifecycle?.nextDelay()??null].filter(value=>value!==null);
         if (delays.length) maintenanceTimer=setTimeout(runMaintenance,Math.min(...delays,2147483647));
       } catch { maintenanceFailure(); }
     };
-    const runMaintenance=()=>{ if (closed) return;try { kernel.executions.maintainAll();housekeeping?.maintain();housekeepingBackground?.maintain();for (const id of store.contextIds()) queuePump(id);armMaintenance(); } catch { maintenanceFailure(); } };
+    const runMaintenance=()=>{ if (closed) return;try { kernel.executions.maintainAll();housekeeping?.maintain();housekeepingBackground?.maintain();managedLifecycle?.maintain();for (const id of store.contextIds()) queuePump(id);armMaintenance(); } catch { maintenanceFailure(); } };
     const housekeepingDomain=async(method,input)=>{
+      if(method==='housekeeping.status'){const admitted=await housekeeping.authorizeStatus(input);return housekeeping.status(input,admitted);}
+      if(method==='housekeeping.acquire')return housekeeping.acquire(input);
+      if(method==='housekeeping.release')return housekeeping.release(input);
       const result=kernel.call(method,input,auth.principalId);if(!result.ok)throw Object.assign(new DomainError(result.error.code,result.error.message,result.error.retry),{details:result.error.details});
       // Match the actual authenticated owner projection supplied over sockets;
       // a bare kernel description has no transport principal observation.
@@ -136,6 +142,9 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
     };
     housekeeping=new HousekeepingRuntime(root,systemId,housekeepingDomain,{instanceId:claim.nonce,onChange:cause=>{armMaintenance();if(cause==='configuration')housekeepingBackground?.reload();else housekeepingBackground?.wake();}});
     housekeepingBackground=new HousekeepingBackground(root,housekeeping,housekeepingDomain,{instanceId:claim.nonce,onChange:armMaintenance});housekeeping.executionStatus=()=>housekeepingBackground.status();
+    managedProducer=new ManagedProducer(root,{kernel,principalId:auth.principalId});
+    managedLifecycle=new ManagedLifecycle(root,{kernel,principalId:auth.principalId,config:()=>managedHost?.config(),domain:housekeepingDomain,onChange:armMaintenance});
+    managedHost=new ManagedHost(root,{kernel,memory,memoryWorker,principalId:auth.principalId,updateEnrollment,engine:managedLifecycle});managedLifecycle.wake();
     kernel.executions.maintainAll();
     const sockets=new Set();
     const server=net.createServer(socket=>{
@@ -200,6 +209,16 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
             }catch(error){if(!(error instanceof DomainError))throw error;result=resultError(error);}
             socket.end(JSON.stringify({jsonrpc:'2.0',id:request.id,result})+'\n');return;
           }
+          if(request.method==='host.observe'||request.method==='host.produce') {
+            validateBoundary(request.method,'input',request.params);
+            let result;
+            if(session.principalId!==auth.principalId||session.grants)result={ok:false,error:{code:'FORBIDDEN',message:'Native host intake requires the local owner integration',retry:'never',details:null}};
+            else try{
+              if(request.method==='host.produce')socket.setTimeout(managedProducer.current(request.params).stream.nativeProducer.maximumMillis+30000,()=>socket.destroy());
+              result={ok:true,value:await (request.method==='host.produce'?managedProducer.execute(structuredClone(request.params)):managedHost.observe(structuredClone(request.params)))};validateBoundary(request.method,'output',result.value);
+            }catch(error){if(!(error instanceof DomainError))throw error;result=resultError(error);}
+            socket.end(JSON.stringify({jsonrpc:'2.0',id:request.id,result})+'\n');return;
+          }
           if(request.method.startsWith('memory.')) {
             validateInput(request.method,request.params);
             let result;
@@ -213,7 +232,7 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
                 value=memory.configure(request.params,session.principalId);updateEnrollment();
                 if(enrollmentIssue)throw new DomainError('OUTCOME_UNKNOWN',enrollmentIssue+' Retry the exact configuration request to reconcile publication.','reconcile');
               }
-              else if(request.method==='memory.observe') value=memory.observe(request.params);
+              else if(request.method==='memory.observe') {if(request.params.automatic&&!managedHost.allowAutomatic(request.params.session))throw new DomainError('FORBIDDEN','Current managed policy/session stops automatic intake');value=memory.observe(request.params);}
               else if(request.method==='memory.rebuild') value=memory.rebuild(request.params);
               else if(request.method==='memory.cancel') value=memoryWorker.cancel(request.params.session,request.params.sequence);
               else if(request.method==='memory.reconcile') value=memoryWorker.reconcile(request.params.dispatchId,request.params.resolution);
@@ -239,7 +258,9 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
           // valid, preserve the kernel's domain result and its recovery details.
           validateBoundary(request.method,'input',request.params);
           const grant=session.grants?.[request.params?.contextId];
-          let result=kernel.call(request.method,request.params,session.principalId,grant);
+          let result;
+          if(request.method==='session.bind')try{result={ok:true,value:await managedHost.bind(structuredClone(request.params),session.principalId,grant)};}catch(error){if(!(error instanceof DomainError))throw error;result=resultError(error);}
+          else result=kernel.call(request.method,request.params,session.principalId,grant);
           if(request.method==='system.describe' && result.ok) {
             result.value.methods.push(...serviceMethods);result.value.principalId=session.principalId;
             if(session.grants) result.value.grants=session.grants;
@@ -269,11 +290,12 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
     closeService=async()=>{
       if (closed) return;closed=true;clearTimeout(maintenanceTimer);clearImmediate(pumpHandle);store.notifications.off('commit',onCommit);
       for (const socket of sockets) socket.destroy();
-      nativeLabor.close();housekeeping.closed=true;await captureAssessment.close();await housekeepingBackground.close();await housekeeping.close();await verifier.close();await guidanceWorker.close();await memoryWorker.close();memory.close();
+      await managedLifecycle.close();await managedHost.close();await managedProducer.close();nativeLabor.close();housekeeping.closed=true;await captureAssessment.close();await housekeepingBackground.close();await housekeeping.close();await verifier.close();await guidanceWorker.close();await memoryWorker.close();memory.close();
       await new Promise(resolve=>server.close(resolve));store.releaseWriter(claim);store.close();
     };
     return { socketPath,close:closeService };
   } catch(error) {
+    await managedLifecycle?.close();await managedHost?.close();await managedProducer?.close();
     if(captureAssessment)await captureAssessment.close();if(housekeepingBackground)await housekeepingBackground.close();if(housekeeping)await housekeeping.close();
     nativeLabor?.close();if(guidanceWorker)await guidanceWorker.close();if(memoryWorker) await memoryWorker.close();if(memory) memory.close();
     if (claim) store.releaseWriter(claim);

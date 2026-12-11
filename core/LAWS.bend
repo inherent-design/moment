@@ -1,5 +1,6 @@
 import Base
 import ./semantics.bend as Core
+import ./composition.bend as Compose
 import ./execution.bend as Run
 import ./topology.bend as Top
 import ./accounting.bend as Budget
@@ -1415,3 +1416,126 @@ law housekeeping_pressure_clears_at_target:
 law housekeeping_pressure_middle_preserves_state:
   for active: Bool
   {Core.housekeeping_pressure(active, Budget.BudgetCount{0, 15}, Budget.BudgetCount{0, 10}, Budget.BudgetCount{0, 20}) == active : Bool}
+
+# Managed work: current rules supplement frozen historical interfaces.
+
+law composition_refusal_preserves:
+  for old: String
+  for candidate: String
+  {Core.composition_publish(False{}, old, candidate) == old : String}
+
+law composition_missing_basis_refuses:
+  for key: String
+  for revision: String
+  {Core.composition_fresh(Con{Compose.Version{key, revision}, Nil{}}, Nil{}) == False{} : Bool}
+
+law composition_conflicting_observations_refuse:
+  {Core.composition_fresh(Con{Compose.Version{"source", "one"}, Nil{}}, Con{Compose.Version{"source", "one"}, Con{Compose.Version{"source", "two"}, Nil{}}}) == False{} : Bool}
+
+law managed_explicit_off_wins:
+  for kind: String
+  for authenticated: Bool
+  for policy: Bool
+  for capability: Bool
+  for budget: Bool
+  {Core.managed_enrollment(kind, authenticated, policy, True{}, capability, budget) == "off-explicit" : String}
+
+law managed_internal_is_excluded:
+  for authenticated: Bool
+  for policy: Bool
+  for capability: Bool
+  for budget: Bool
+  {Core.managed_enrollment("internal", authenticated, policy, False{}, capability, budget) == "excluded-kind" : String}
+
+law managed_ordinary_session_is_useful:
+  {Core.managed_enrollment("work", True{}, True{}, False{}, True{}, True{}) == "enabled" : String}
+
+law managed_origin_is_not_identity:
+  {Core.managed_attachment(0, 0, True{}, True{}) == "origin-hint" : String}
+
+law managed_writer_conflict_is_scoped:
+  {Core.managed_participation(True{}, True{}, True{}, True{}) == "resource-conflict" : String}
+
+law managed_stale_head_preserves_basis:
+  for evidence: Bool
+  for history: Bool
+  {Core.managed_head(True{}, False{}, evidence, history) == "stale-basis" : String}
+
+law managed_head_needs_history:
+  {Core.managed_head(True{}, True{}, True{}, False{}) == "history-required" : String}
+
+law managed_compaction_does_not_seal:
+  for terminal: Bool
+  for condition: Bool
+  for budget: Bool
+  {Core.managed_review("context-compacted", terminal, condition, budget) == "irrelevant-event" : String}
+
+law managed_real_review_is_useful:
+  {Core.managed_review("run-sealed", True{}, True{}, True{}) == "review-queued" : String}
+
+law managed_profile_source_is_not_transient:
+  for profile: String
+  for state: String
+  for secondary: String
+  for count: U32
+  for required: Bool
+  {Core.managed_profile(profile, state, secondary, count, "source", required) == "role-held" : String}
+
+law managed_profile_client_is_not_build_terminal:
+  {Core.managed_profile("gradle-java", "client", "", 1, "staging", False{}) == "profile-condition-held" : String}
+
+law managed_profile_accepted_is_not_verified:
+  {Core.managed_profile("edge-deployment", "accepted", "", 1, "staging", False{}) == "profile-condition-held" : String}
+
+law managed_profile_known_command_is_useful:
+  {Core.managed_profile("native-command", "none", "", 0, "staging", False{}) == "declaration-current" : String}
+
+law managed_mention_is_historical:
+  {Core.managed_edge("mention") == "historical" : String}
+
+law managed_support_remains_required:
+  {Core.managed_edge("original") == "required" : String}
+
+law managed_unknown_edge_is_not_free:
+  {Core.managed_edge("unrecognized") == "unknown" : String}
+
+law managed_incomplete_roots_cannot_collect:
+  for saved: Bool
+  for undo: Bool
+  for plan: Bool
+  for active: Bool
+  for recovery: Bool
+  {Core.managed_collectible(False{}, saved, undo, plan, active, recovery) == False{} : Bool}
+
+law managed_plan_is_a_root:
+  {Core.managed_collectible(True{}, False{}, False{}, True{}, False{}, False{}) == False{} : Bool}
+
+law managed_settled_collection_is_useful:
+  {Core.managed_collectible(True{}, False{}, False{}, False{}, False{}, False{}) == True{} : Bool}
+
+law managed_missing_receipt_is_unknown:
+  {Core.managed_finalization(True{}, True{}, False{}, True{}) == "unknown" : String}
+
+law managed_known_success_is_useful:
+  {Core.managed_finalization(True{}, True{}, True{}, True{}) == "complete" : String}
+
+law managed_explicit_reopen_is_useful:
+  {Core.managed_reopen(True{}, True{}, True{}, True{}, True{}, True{}) == "ready" : String}
+
+law managed_criteria_change_needs_admission:
+  for history: Bool
+  {Core.managed_reopen(True{}, True{}, True{}, True{}, False{}, history) == "criteria-change-unadmitted" : String}
+
+law managed_unknown_handoff_keeps_custody:
+  {Core.managed_handoff(True{}, True{}, True{}, True{}, True{}) == "custody-held" : String}
+
+law managed_released_handoff_is_useful:
+  {Core.managed_handoff(True{}, True{}, True{}, False{}, True{}) == "ready" : String}
+
+law managed_preservation_is_not_waived:
+  for readers: Bool
+  for capacity: Bool
+  {Core.managed_admission(True{}, True{}, True{}, False{}, readers, capacity) == "preservation-held" : String}
+
+law managed_native_candidate_is_useful:
+  {Core.managed_admission(True{}, True{}, True{}, True{}, False{}, True{}) == "native-candidate" : String}

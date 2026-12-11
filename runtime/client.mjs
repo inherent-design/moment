@@ -26,7 +26,7 @@ export function request(root,method,params,{ token,credentialFile=process.env.MO
     const socket=net.createConnection(join(root,'runtime','moment.sock'));
     let buffer=Buffer.alloc(0),finished=false,connected=false;
     const fail=cause=>{ if (finished) return;finished=true;socket.destroy();reject(unknown(original,{connected,...(['ECONNREFUSED','ENOENT'].includes(cause?.code)?{code:cause.code}:{})})); };
-    const timeout=timeoutMillis ?? (method==='events.read' && Number.isInteger(params?.waitMillis)?Math.max(10000,Math.min(31000,params.waitMillis+1000)):10000);
+    const timeout=timeoutMillis ?? (method==='host.produce'?86430000:method==='events.read' && Number.isInteger(params?.waitMillis)?Math.max(10000,Math.min(31000,params.waitMillis+1000)):10000);
     socket.setTimeout(timeout,fail);socket.on('error',fail);socket.on('end',()=>{ if (!finished) fail(); });
     socket.on('connect',()=>{connected=true;socket.write(`Authorization: Bearer ${token}\n${encoded}\n`);});
     socket.on('data',bytes=>{

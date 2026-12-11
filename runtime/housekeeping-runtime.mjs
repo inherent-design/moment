@@ -1,6 +1,7 @@
 import {watch,lstatSync} from 'node:fs';
 import {join,dirname,isAbsolute} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {MetadataSignals} from './metadata-signals.mjs';
 import {HousekeepingLedger} from './housekeeping-ledger.mjs';
 import {HousekeepingProducerFamily} from './housekeeping-producer.mjs';
 import {HousekeepingFamily} from './housekeeping-family.mjs';
@@ -45,9 +46,11 @@ export class HousekeepingRuntime{
  constructor(root,systemId,domain,{now=()=>Date.now(),watchFiles=true,onChange=()=>{},instanceId=randomUUID()}={}){
   Object.assign(this,{root,systemId,domain,now,watchFiles,onChange,instanceId});this.dir=join(root,'runtime/housekeeping');this.configPath=join(root,'runtime/housekeeping-preparation.json');this.watchers=[];this.dependencies=new Map();this.state={state:'disabled',reason:'Concurrent preparation is not enabled'};
   this.verifierFamily=new HousekeepingFamily(root,domain);this.producerFamily=new HousekeepingProducerFamily(root,domain);this.family=this.verifierFamily;
-  if(watchFiles)try{this.configWatcher=watch(join(root,'runtime'),(_kind,name)=>{if(['housekeeping-preparation.json','housekeeping-family.json','housekeeping-producer.json'].includes(name?.toString()))this.reload();}).on('error',()=>this.unavailable('Preparation configuration watch is unavailable; inspect custody'));}catch{this.unavailable('Preparation configuration directory is unavailable');return;}
+  this.onConfigurationSignal=()=>this.reload();this.signals=new MetadataSignals({automatic:watchFiles});this.signals.select(this.configurationSignals());
+  if(watchFiles)try{this.configWatcher=watch(join(root,'runtime'),(_kind,name)=>{if(['housekeeping-preparation.json','housekeeping-family.json','housekeeping-producer.json'].includes(name?.toString()))this.reload();}).on('error',()=>{this.watchIssue='Configuration notifications unavailable; bounded metadata reconciliation remains active';});}catch{this.watchIssue='Configuration notifications unavailable; bounded metadata reconciliation remains active';}
   this.reload();
  }
+ configurationSignals(){return ['housekeeping-preparation.json','housekeeping-family.json','housekeeping-producer.json'].map(name=>({path:join(this.root,'runtime',name),notify:this.onConfigurationSignal}));}
  change(method,input){return this.ledger[method]({expectedRevision:this.ledger.revision(),idempotencyKey:randomUUID(),...input});}
  ensureLedger(){return this.ledger??=new HousekeepingLedger(join(this.dir,'coordination.sqlite'),this.systemId);}
  async enroll(input){if(this.family!==this.producerFamily)fail('CAPABILITY_UNAVAILABLE','No ordinary producer is enrolled; select its explicit standing policy first');const result=await this.producerFamily.enroll(input);this.onChange('configuration');return result;}
@@ -58,9 +61,9 @@ export class HousekeepingRuntime{
   this.foreground??=new Set();const work=Promise.resolve().then(run);this.foreground.add(work);this.onChange();
   try{return await work;}finally{this.foreground.delete(work);this.onChange();}
  }
- unavailable(reason){this.config=undefined;this.state={state:'unavailable',reason};for(const w of this.watchers)w.close();this.watchers=[];this.onChange();}
+ unavailable(reason){this.signals.select(this.configurationSignals());this.config=undefined;this.state={state:'unavailable',reason};for(const w of this.watchers)w.close();this.watchers=[];this.onChange();}
  reload(){
-  if(this.closed)return;this.generation=(this.generation??0)+1;for(const w of this.watchers)w.close();this.watchers=[];
+  if(this.closed)return;this.signals.select(this.configurationSignals(),{refresh:true});this.generation=(this.generation??0)+1;for(const w of this.watchers)w.close();this.watchers=[];
   try{
    this.verifierFamily.reload();this.producerFamily.reload();
    if(this.verifierFamily.error)throw this.verifierFamily.error;if(this.producerFamily.error)throw this.producerFamily.error;
@@ -78,20 +81,22 @@ export class HousekeepingRuntime{
    }
    this.nextReconcile=this.now()+this.config.reconciliationMillis;
    const files=new Map();
+   const signalFiles=this.configurationSignals();
    for(const group of this.config.groups){
     const paths=[...group.frontier.map(target=>join(captureDirectory(this.root,target),'current.json')),...group.reviews.flatMap(review=>[review.policyFile,review.custodyFile])];
+    const notify=()=>this.notice(group,'metadata-reconciliation');for(const path of paths)signalFiles.push({path,notify});
     for(const path of paths){if(!files.has(dirname(path)))files.set(dirname(path),new Map());const dir=files.get(dirname(path));if(!dir.has(path))dir.set(path,[]);dir.get(path).push(group);}
-    this.notice(group,'startup:'+this.instanceId);
    }
+   this.signals.select(signalFiles);for(const group of this.config.groups)this.notice(group,'startup:'+this.instanceId);
    if(this.watchFiles)for(const [dir,paths]of files){
     const stat=lstatSync(dir);if(!stat.isDirectory()||stat.isSymbolicLink()||stat.uid!==process.getuid())fail('IDENTITY_CONFLICT','Preparation watches only existing owned metadata directories');
-    const watcher=watch(dir,(_kind,name)=>{for(const [path,groups]of paths)if(!name||join(dir,name.toString())===path)for(const group of groups)this.notice(group,'metadata');});watcher.on('error',()=>this.unavailable('Preparation input watch is unavailable; inspect its exact scope'));this.watchers.push(watcher);
+    let watcher;try{watcher=watch(dir,(_kind,name)=>{for(const [path,groups]of paths)if(!name||join(dir,name.toString())===path)for(const group of groups)this.notice(group,'metadata');});}catch{this.watchIssue='Input notifications unavailable; bounded metadata reconciliation remains active';continue;}watcher.on('error',()=>{this.watchIssue='Input notifications unavailable; bounded metadata reconciliation remains active';watcher.close();});this.watchers.push(watcher);
    }
    this.wake();this.onChange('configuration');
   }catch(error){this.unavailable(error.code??'Preparation configuration/custody is unavailable');}
  }
  notice(group,cause){
-  if(!this.config?.enabled||this.closed)return;
+  if(!this.config?.enabled||this.closed||!this.config.groups.some(current=>canonical(current)===canonical(group)))return;
   try{
    const values=[...group.frontier.map(target=>join(captureDirectory(this.root,target),'current.json')),...group.reviews.flatMap(review=>[review.policyFile,review.custodyFile])].map(path=>{try{return {path,digest:bytesDigest(readPrivateBytes(path))};}catch(error){return {path,error:error.code??'unavailable'};}});
    this.change('notice',{job:group.id,selection:group,signal:digest({cause,group,values})});this.wake();
@@ -114,6 +119,7 @@ export class HousekeepingRuntime{
   return Math.max(0,Math.ceil(Math.min(this.nextReconcile??Infinity,this.budgetUntil??Infinity)-this.now()));
  }
  maintain(){
+  this.signals.poll();
   if(!this.config?.enabled||this.closed)return;
   if(this.now()>=(this.nextReconcile??Infinity)){this.nextReconcile=this.now()+this.config.reconciliationMillis;for(const group of this.config.groups)this.notice(group,'reconcile:'+this.now());}
   if(this.now()>=(this.budgetUntil??Infinity)){this.budgetUntil=undefined;this.wake();}
@@ -186,7 +192,7 @@ export class HousekeepingRuntime{
   if(proposalDigest&&!job)fail('INVALID_ARGUMENT','Select --job with its exact proposal digest');
   const jobs=this.ledger?this.ledger.db.prepare('SELECT id FROM preparations ORDER BY id').all().map(row=>{const value=this.ledger.readPreparation(row.id);return {id:row.id,phase:value.phase,...(value.proposal?{proposalDigest:value.proposal.digest}:{})};}):[];
   let unloaded=false;if(!this.ledger)try{lstatSync(join(this.dir,'coordination.sqlite'));unloaded=true;}catch(error){if(error.code!=='ENOENT')unloaded=true;}
-  const value={...this.state,...(this.ledger?{coordinationRevision:this.ledger.revision()}:{}),jobs,...(this.executionStatus?{execution:this.executionStatus()}:{}),...(this.family.config||this.family.error||this.family.saved?{family:this.family.status()}:{}),omittedFields:unloaded?['retainedJobs']:[],limitations};
+  const value={...this.state,...(this.watchIssue?{reason:this.state.reason+'; '+this.watchIssue}:{}),...(this.ledger?{coordinationRevision:this.ledger.revision()}:{}),jobs,...(this.executionStatus?{execution:this.executionStatus()}:{}),...(this.family.config||this.family.error||this.family.saved?{family:this.family.status()}:{}),omittedFields:unloaded?['retainedJobs']:[],limitations};
   if(handleIds){if(!Array.isArray(handleIds)||handleIds.length<1||handleIds.length>64||new Set(handleIds).size!==handleIds.length)fail('INVALID_ARGUMENT','Observe1–64 distinct exact handle IDs');value.handles=this.ledger?this.ledger.observeHandles(handleIds):handleIds.map(id=>({id,state:unloaded?'unavailable':'absent'}));}
   if(job){
    if(!this.ledger)fail(unloaded?'CAPABILITY_UNAVAILABLE':'NOT_FOUND',unloaded?'Retained preparation is not loaded; inspect the reported configuration/custody fault':'No preparation is retained');
@@ -201,9 +207,9 @@ export class HousekeepingRuntime{
   const requiredBytes=Buffer.byteLength(canonical(value));if(requiredBytes>maximumBytes)failReadBudget('Preparation status metadata exceeds its budget',{operation:'housekeeping.status',maximumBytes,requiredBytes,maximumAllowedBytes:65536,recovery:{...(job?{job}:{}),maximumBytes:65536}});
   validateSurface('HousekeepingPreparationStatus',value);return value;
  }
- async idle(){while(this.scheduled||this.running){if(this.scheduled)await new Promise(resolve=>setImmediate(resolve));if(this.running)await this.running;}}
+ async idle(){this.signals.poll(true);while(this.scheduled||this.running){if(this.scheduled)await new Promise(resolve=>setImmediate(resolve));if(this.running)await this.running;}}
  close(){
-  if(this.closing)return this.closing;this.closed=true;clearImmediate(this.scheduled);this.scheduled=undefined;this.configWatcher?.close();for(const w of this.watchers)w.close();
+  if(this.closing)return this.closing;this.closed=true;this.signals.close();clearImmediate(this.scheduled);this.scheduled=undefined;this.configWatcher?.close();for(const w of this.watchers)w.close();
   return this.closing=(async()=>{if(this.running)await this.running;if(this.foreground?.size)await Promise.allSettled([...this.foreground]);this.ledger?.close();})();
  }
 }

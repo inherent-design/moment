@@ -29,6 +29,7 @@ function reportFault(result,json) {
 /** Returns false only for legacy operator commands owned by cli.mjs. */
 export async function runManagedCommand(args) {
   const [command,...rest]=args;
+  if(command==='managed')return (await import('./managed-work-commands.mjs')).runManagedWorkCommand(rest);
   if(command==='memory') return (await import('./memory-commands.mjs')).runMemoryCommand(rest);
   if(command==='captures') return (await import('./capture-commands.mjs')).runCaptureCommand(rest);
   if(command==='housekeeping') return (await import('./housekeeping-commands.mjs')).runHousekeepingCommand(rest);

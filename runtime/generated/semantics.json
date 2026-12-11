@@ -8,11 +8,11 @@
   "sources": [
     {
       "path": "core/LAWS.bend",
-      "digest": "sha256:8c4aa207b8d514eb4ada354fe4bf3c7413491863a39ec904750376dec76b0136"
+      "digest": "sha256:54597aea4d376c486d0c9aceb51cebb75e64acf0624ac7c1d5f4fa24b8d3f0f2"
     },
     {
       "path": "core/PROOF.bend",
-      "digest": "sha256:54c686d00a7e10283ca574cbe0d747237935813c3b926be49cd2907c2a179ae7"
+      "digest": "sha256:18b548da087a51352e41ffe9136027fb9547f05238b7b74590ef0ba2409db93c"
     },
     {
       "path": "core/accounting.bend",
@@ -35,8 +35,12 @@
       "digest": "sha256:daedfe50a679fbf49beaa42cda58a397cdf1952dfb77e37520711538be163933"
     },
     {
+      "path": "core/composition.bend",
+      "digest": "sha256:d3462f724f4409a4f419d46833123b42cded8b1013c1ed9ff815f29b3bd217ce"
+    },
+    {
       "path": "core/control.bend",
-      "digest": "sha256:2a30cae4c35ec0f0289d10ce602355286c6f567264025ec043231452e4550b52"
+      "digest": "sha256:20cd7affd2ba106ec22df7cde53c8e26c7112cc93d13948cf9f1d4353254e22a"
     },
     {
       "path": "core/execution.bend",
@@ -49,6 +53,10 @@
     {
       "path": "core/housekeeping.bend",
       "digest": "sha256:eb27a4434e656b9e41a2962b9497e59f16b524e2a620050757dc22bfc4c09934"
+    },
+    {
+      "path": "core/managed-work.bend",
+      "digest": "sha256:b689b37a55f894cfca320c71fa22f842611c4f24d3be19db491fac3afed14c81"
     },
     {
       "path": "core/memory-adapters.bend",
@@ -72,7 +80,7 @@
     },
     {
       "path": "core/semantics.bend",
-      "digest": "sha256:4c2050817c50f31e0ac5c4acb9d06fcb49df236abd72fee8800827e6fb991fe5"
+      "digest": "sha256:0578c1ff03823291d9553ffa4dc5132638d32a7ab07a5f6989770e018e0c6997"
     },
     {
       "path": "core/storage.bend",
@@ -83,8 +91,16 @@
       "digest": "sha256:3cfbbc2c3abebbb986f76ed290995cd2e9e38f017b6192f49974488524c0103f"
     },
     {
+      "path": "proof/Composition.lean",
+      "digest": "sha256:d47c7f503195a1b2dfb9dc549f54d05b4d2fb3812fdf83f9428bc244c41b3340"
+    },
+    {
+      "path": "proof/ManagedWork.lean",
+      "digest": "sha256:84872cc184e83648f5f7733d7232fe88578a653041685819327be5072c250d3f"
+    },
+    {
       "path": "proof/Moment.lean",
-      "digest": "sha256:93e80f3e2c772e94b1ec47b2632e636d511a454b9c6dbc669305ef42587ad780"
+      "digest": "sha256:c722fb126c8e81b975cda82d61aee2f5e51996dd36583f5f49b1ef3bee8ce2f0"
     },
     {
       "path": "runtime/json.mjs",
@@ -96,7 +112,7 @@
     },
     {
       "path": "runtime/semantic-core.mjs",
-      "digest": "sha256:f8ab9c73e0dcd79303a4440aeeb658b863560b437bfac16a15006d3c8a0b681f"
+      "digest": "sha256:0e5b276f9a3687cb8bb515ccba21eb3224449461cb58f061ac339d50e4789ede"
     },
     {
       "path": "runtime/semantic-manifest.mjs",
@@ -108,15 +124,15 @@
     },
     {
       "path": "scripts/build-core.mjs",
-      "digest": "sha256:a0fa78d0b3a2723a0d287b343da67b0e3547d9994b59aa607ef63206193d605f"
+      "digest": "sha256:13466b304c2017a73e4c402b3c8e2fc642e1c884db48008d9ded52a307158b7d"
     },
     {
       "path": "scripts/core-correspondence.mjs",
-      "digest": "sha256:f038579c2017ff07357f2e76a8262bb26ddd5caca6fabe175d07947eedbea858"
+      "digest": "sha256:fcb5a16ca7133e3b83af541ac47e98e1ed5d0792910719196a75f448fe22b7ba"
     },
     {
       "path": "scripts/core-tools.mjs",
-      "digest": "sha256:b20b953a6d0b4fa0ce18f6897ceeb077e5ebd2d93b5bafdee9516be129aa8ca9"
+      "digest": "sha256:db0e00fb08ca20a6c60ce47b58a043e005605c33fc9cf5183aec58409a8390a5"
     },
     {
       "path": "scripts/formal-install.mjs",
@@ -133,7 +149,7 @@
   ],
   "output": {
     "path": "runtime/generated/semantics.mjs",
-    "digest": "sha256:ae2adb0ab1f264b917ffc87dfdd9a7ef737353fafeda9f40374263b7cb6ff8a5"
+    "digest": "sha256:95ae60ab61ad92672bebde22ef6607b7e9c82c4af4964a5323783b84cdb17973"
   },
   "claim": "Compiled executable core; proof verdict and native correspondence are separately qualified evidence"
 }

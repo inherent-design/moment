@@ -9,14 +9,17 @@ import { canonical,fail } from './json.mjs';
 import {observeCodexVersion,validateCodexResponse,validateCodexNotification,assertCodexThread,codexApiError,codexApiContractDigest} from './codex-api.mjs';
 
 /** Opt-in native connection, not an automatically dispatched model provider. */
-export async function isolatedCodex({ credentials,tools=[],onTool=async()=>{ throw Error('No tool handler'); } }={}) {
+export async function isolatedCodex({ credentials,hooksDefinition,tools=[],onTool=async()=>{ throw Error('No tool handler'); } }={}) {
+  if(hooksDefinition&&(credentials||Buffer.byteLength(canonical(hooksDefinition))>65536))fail('INVALID_ARGUMENT','Native hook qualification uses a bounded owned definition and no inference credentials');
+
   const executable=(process.env.PATH ?? '').split(delimiter).map(path=>join(path,'codex')).find(path=>{ try { accessSync(path,constants.X_OK);return true; } catch { return false; } });
   if (!executable) fail('CAPABILITY_UNAVAILABLE','Installed Codex executable is unavailable');
   const binary=realpathSync(executable),root=realpathSync(mkdtempSync(join(tmpdir(),'moment-native-'))),workspace=join(root,'workspace'),state=join(root,'codex');
-  const env={PATH:process.env.PATH??'',HOME:join(root,'home'),CODEX_HOME:state,TMPDIR:join(root,'tmp')};
+  const env={PATH:process.env.PATH??'',HOME:join(root,'home'),CODEX_HOME:state,TMPDIR:join(root,'tmp'),MOMENT_SESSION_KIND:'test'};
   mkdirSync(state,{ mode:0o700 });mkdirSync(workspace,{ mode:0o700 });mkdirSync(env.HOME,{ mode:0o700 });mkdirSync(env.TMPDIR,{ mode:0o700 });
   for (const [key,suffix] of [['XDG_CONFIG_HOME','config'],['XDG_DATA_HOME','data'],['XDG_CACHE_HOME','cache'],['XDG_RUNTIME_DIR','run']]) { env[key]=join(root,suffix);mkdirSync(env[key],{ mode:0o700 }); }
-  writeFileSync(join(state,'config.toml'),'cli_auth_credentials_store = "ephemeral"\nweb_search = "disabled"\n[features]\nshell_tool = false\napps = false\nhooks = false\n[agents]\nenabled = false\n',{ mode:0o600 });
+  if(hooksDefinition)writeFileSync(join(state,'hooks.json'),canonical(hooksDefinition)+'\n',{mode:0o600});
+  writeFileSync(join(state,'config.toml'),'cli_auth_credentials_store = "ephemeral"\nweb_search = "disabled"\n[features]\nshell_tool = false\napps = false\nhooks = '+(hooksDefinition?'true':'false')+'\n[agents]\nenabled = false\n',{ mode:0o600 });
   let child,lines,closed=false,threadId,activeTurn,toolCount=0,version='unknown';const pending=new Map(),turns=new Map(),completedItems=new Map();let nextId=0;
   const rejectAll=error=>{const reason=error?.codexDiagnostic?error:Error('Isolated Codex disconnected; reconcile submitted work');for (const waiter of pending.values()) { clearTimeout(waiter.timer);waiter.reject(reason); }pending.clear();for (const waiter of turns.values()) waiter.reject(reason);turns.clear(); };
   const close=async()=>{
@@ -70,6 +73,7 @@ export async function isolatedCodex({ credentials,tools=[],onTool=async()=>{ thr
     }
     return {
       version,apiContractDigest:codexApiContractDigest,root,workspace,
+      async hooks(){if(!hooksDefinition)fail('FORBIDDEN','No owned hook qualification was selected');return call('hooks/list',{cwds:[workspace]});},
       async account() { const value=await call('account/read',{ refreshToken:false });return { authenticated:value.account!==null,accountKind:value.account?.type ?? null,persistedAuth:existsSync(join(state,'auth.json')) }; },
       async invoke({ instruction,outputSchema,timeoutMillis=120000 }) {
         if (activeTurn || !credentials) fail('FORBIDDEN','One authenticated explicit turn is required');

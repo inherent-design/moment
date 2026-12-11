@@ -12,12 +12,17 @@
     "contracts/evolution.examples.ts",
     // Separate proposed API owner, intentionally outside installed dispatch.
     "contracts/evolution.ts",
+    // Managed-work contract owner and its independent typed consumer.
+    "contracts/managed-work.ts",
+    "contracts/managed-work.examples.ts",
     // Explicit targets of the shared verification runner and its --script mode.
     "verification/integration.test.mjs",
     "verification/housekeeping-growth.mjs",
     "verification/cohort-service.mjs",
     "verification/housekeeping-pressure.mjs",
+    "verification/managed-package-smoke.mjs",
     "scripts/codex-isolated-probe.mjs",
+    "scripts/codex-managed-hooks-probe.mjs",
     "scripts/codex-native-check.mjs",
     "scripts/codex-mcp-native-check.mjs",
     // Opt-in owned-native/empirical consumers, invoked explicitly with private inputs.

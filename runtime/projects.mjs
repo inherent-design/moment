@@ -1,5 +1,5 @@
-import { realpathSync } from 'node:fs';
-import { resolve, isAbsolute, join, sep } from 'node:path';
+import { realpathSync,lstatSync,openSync,fstatSync,readSync,closeSync,constants } from 'node:fs';
+import { resolve, isAbsolute, join, sep,dirname,relative } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {readVersioned} from './home.mjs';
 import {fail} from './json.mjs';
@@ -28,6 +28,49 @@ export function normalizeOrigin(value) {
 function git(cwd, args) {
   try { return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).trim(); }
   catch { return undefined; }
+}
+
+/** Bounded metadata-only observation. Qualify .git/commondir destinations before
+ * letting Git follow them; a registered read root is not a global FS grant. */
+export function observeCheckoutLocation(location,readRoots,{aliases=readRoots}={}){
+ const roots=readRoots.map(path=>resolve(path));
+ const fits=path=>roots.some(root=>{const part=relative(root,path);return !isAbsolute(part)&&part!=='..'&&!part.startsWith('..'+sep);});
+ const logical=aliases.some(root=>{const part=relative(resolve(root),resolve(location));return !isAbsolute(part)&&part!=='..'&&!part.startsWith('..'+sep);});
+ if(!isAbsolute(location)||!fits(resolve(location))&&!logical)fail('FORBIDDEN','Checkout location is outside admitted roots');
+ const selected=realpathSync(location);if(!fits(selected))fail('FORBIDDEN','Checkout alias resolves outside admitted roots');
+ const identity=path=>{const s=lstatSync(path,{bigint:true});if(!s.isDirectory()||s.isSymbolicLink())fail('IDENTITY_CONFLICT','Checkout metadata directory is not a real directory');return {device:String(s.dev),inode:String(s.ino)};};
+ const text=path=>{
+  if(!fits(path))fail('FORBIDDEN','Git metadata points outside admitted roots');
+  const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW);
+  try{const s=fstatSync(fd,{bigint:true});if(!s.isFile()||s.size>4096n)fail('UNSUPPORTED_VERSION','Git location metadata is unsupported');const b=Buffer.alloc(4097);const n=readSync(fd,b,0,b.length,0);if(n>4096)fail('LIMIT_EXCEEDED','Git metadata exceeded its bound');const after=fstatSync(fd,{bigint:true});if(s.dev!==after.dev||s.ino!==after.ino||s.size!==after.size||s.mtimeNs!==after.mtimeNs||s.ctimeNs!==after.ctimeNs)fail('REVISION_CONFLICT','Git metadata changed while observed','refresh');return new TextDecoder('utf8',{fatal:true}).decode(b.subarray(0,n)).trim();}finally{closeSync(fd);}
+ };
+ let root=selected,gitDir,searchComplete=false;
+ for(let count=0;count<64;count++){
+  const marker=join(root,'.git');let st;try{st=lstatSync(marker);}catch(error){if(error.code!=='ENOENT')throw error;}
+  if(st){
+   if(st.isSymbolicLink())fail('IDENTITY_CONFLICT','Git metadata marker is a symlink');
+   if(st.isDirectory())gitDir=marker;
+   else if(st.isFile()){const value=text(marker);if(!value.startsWith('gitdir: '))fail('UNSUPPORTED_VERSION','Git worktree marker is unsupported');gitDir=resolve(root,value.slice(8));}
+   else fail('UNSUPPORTED_VERSION','Git metadata marker has an unsupported type');break;
+  }
+  const parent=dirname(root);if(parent===root||!fits(parent)){searchComplete=true;break;}root=parent;
+ }
+ if(!gitDir&&!searchComplete)fail('LIMIT_EXCEEDED','Checkout ancestor search reached its 64-directory bound; select a shallower admitted root');
+ if(!gitDir)return {path:selected,kind:'directory',rootIdentity:identity(selected),origins:[]};
+ if(!fits(gitDir))fail('FORBIDDEN','Git directory lies outside admitted read roots');
+ identity(gitDir);if(realpathSync(gitDir)!==gitDir)fail('IDENTITY_CONFLICT','Git directory resolves through an unexpected alias');
+ let commonDir=gitDir;
+ try{const common=text(join(gitDir,'commondir'));commonDir=resolve(gitDir,common);}catch(error){if(error.code!=='ENOENT')throw error;}
+ if(!fits(commonDir))fail('FORBIDDEN','Git common directory lies outside admitted read roots');
+ const rootIdentity=identity(root),commonDirIdentity=identity(commonDir),gitDirIdentity=identity(gitDir);
+ if(realpathSync(commonDir)!==commonDir)fail('IDENTITY_CONFLICT','Common Git directory resolves differently');
+ const top=git(root,['rev-parse','--show-toplevel']),common=git(root,['rev-parse','--git-common-dir']);
+ if(!top||!common)fail('CAPABILITY_UNAVAILABLE','Git could not qualify this checkout metadata');
+ if(realpathSync(top)!==root||realpathSync(isAbsolute(common)?common:resolve(root,common))!==commonDir)fail('IDENTITY_CONFLICT','Git observations disagree with admitted metadata');
+ const head=git(root,['rev-parse','--verify','HEAD']);
+ if(head!==undefined&&!/^[a-f0-9]{40,64}$/.test(head))fail('UNSUPPORTED_VERSION','Git HEAD representation is unsupported');
+ if(head!==git(root,['rev-parse','--verify','HEAD'])||JSON.stringify(rootIdentity)!==JSON.stringify(identity(root))||JSON.stringify(commonDirIdentity)!==JSON.stringify(identity(commonDir))||JSON.stringify(gitDirIdentity)!==JSON.stringify(identity(gitDir)))fail('REVISION_CONFLICT','Checkout changed during observation','refresh');
+ return {path:root,kind:'git-worktree',rootIdentity,commonDir,commonDirIdentity,gitDir,gitDirIdentity,...(head?{head}:{}),origins:[]};
 }
 function inspectProject(location) {
   const path = canonicalPath(location);

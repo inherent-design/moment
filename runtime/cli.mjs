@@ -29,6 +29,9 @@ Saving configuration does not reload a client or replace a running service.
 Agents/status/help do not start the service; the first MCP domain call can.
 
 Read, enroll, or maintain session memory:
+  moment managed setup --file PATH [--apply] [--json]
+  moment managed hooks --moment-home PATH
+  moment managed status --context ID [--json]
   moment memory on|off [--runtime ID] [--session ID] [--json]
   moment memory read|status [--runtime ID] [--session ID] [--maximum-bytes N] [--sources JSON] [--working-set ID] [--sets] [--json]
   moment memory assessments [--runtime ID] [--session ID] [--maximum-bytes N] [--json]

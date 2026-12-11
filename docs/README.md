@@ -11,6 +11,8 @@ Moment's implementation target is a local kernel whose reactions can be explaine
 | Atoms, incidents, relationships, contexts, perspectives, and time | [Model](reference/model.md) |
 | Authority, delegation, generated policy, and verification | [Authority](reference/authority.md) |
 | Executable definitions, representations and scoped proofs | [Semantics](reference/semantics.md) |
+| Managed work identity, automatic feature use and artifact-lifecycle specification | [Managed work specification](development/managed-work-spec.md) |
+| Managed work rules, composition and executable proof boundaries | [Managed work rules](reference/managed-work-rules.md) |
 | Reactions, scheduling, resources, and execution recovery | [Reactions](reference/reactions.md) |
 | Callable API, errors, transport, and concurrency | [Protocol](reference/protocol.md) |
 | Hosts, agents, prompts, messaging, and other systems | [Integration](reference/integration.md) |
