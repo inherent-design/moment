@@ -7,7 +7,7 @@ import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {once} from 'node:events';
 import {stop} from './daemon-fixture.mjs';
-import {startNative} from '../verification/native-session.mjs';
+import {startNative,configureNative} from '../verification/native-session.mjs';
 import {openCodexTransport} from '../runtime/codex-transport.mjs';
 
 test('verification script mode owns its home and alias without inheriting credentials',t=>{
@@ -22,6 +22,15 @@ test('verification script mode owns its home and alias without inheriting creden
 test('owned daemon cleanup returns after an already observed exit',{timeout:5000},async()=>{
  const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});
  try{await stop(child);assert.ok(child.exitCode!==null||child.signalCode!==null);await stop(child);}finally{if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');}
+});
+
+test('native verification disables unrelated plugin startup only in its owned configuration',t=>{
+ const root=mkdtempSync(join(tmpdir(),'moment-native-config-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const parent=join(root,'parent'),owned=join(root,'owned');mkdirSync(parent);mkdirSync(owned);
+ const original='[features]\nplugins = true\n';writeFileSync(join(parent,'config.toml'),original);
+ configureNative({CODEX_HOME:owned});
+ const selected=readFileSync(join(owned,'config.toml'),'utf8');assert.match(selected,/\[features\][\s\S]*\nplugins = false\n/);assert.match(selected,/apps = false/);assert.match(selected,/shell_tool = false/);
+ assert.equal(readFileSync(join(parent,'config.toml'),'utf8'),original);
 });
 
 for(const [label,start] of [['qualification',startNative],['runtime',openCodexTransport]])test(label+' retirement waits for inherited channel custody after the parent exits',{timeout:5000},async t=>{

@@ -79,6 +79,8 @@ Memory tests separate enrollment, observation, coverage, focus, active retention
 
 Earlier isolated low-effort Luna evaluations exercised selected actual conversations and controlled purpose changes. A 16-case corpus retained exact reconstruction and omitted originals; one flat-cache comparison lost a conditional redirect preserved in a parked working set. A later three-request compact-renderer comparison retained selected IDs with lower reported input tokens, while some notes lost numeric or conditional detail. These are single recorded comparisons, not general quality, cost or causal speed guarantees. Recoverable originals remain the source of meaning.
 
+Protocol fixtures disable plugin startup in their owned Codex configuration, following [the upstream SDK isolation fix](https://github.com/openai/codex/commit/95845cf6ceb85a5793aeb227b5a03056cb508756). External marketplace synchronization is outside the Moment-only probe. Actual child retirement and owned-state cleanup remain required; a leftover process or directory still fails qualification.
+
 Actual owned TUI checks separately exercised normal hook trust, native maps, resumption and compaction. Loaded snapshots, file contents, subscription and MCP inventory are distinct observations. Configuration refresh can update definitions without trusting a changed hash. Selected ordinary canaries demonstrated intake and assessment, not universal capture. Keep actual version evidence with the run rather than imposing an exact historical CLI release gate.
 
 ## Read-packing candidate evidence

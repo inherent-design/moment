@@ -14,7 +14,7 @@ const binary=realpathSync(executable);
 const directory=realpathSync(mkdtempSync(join(tmpdir(),'moment-codex-')));
 const state=join(directory,'codex-state'), workspace=join(directory,'workspace');
 mkdirSync(state,{ mode:0o700 });mkdirSync(workspace,{ mode:0o700 });
-writeFileSync(join(state,'config.toml'),'cli_auth_credentials_store = "ephemeral"\nweb_search = "disabled"\n[features]\nhooks = false\napps = false\nshell_tool = false\n[agents]\nenabled = false\n',{ mode:0o600 });
+writeFileSync(join(state,'config.toml'),'cli_auth_credentials_store = "ephemeral"\nweb_search = "disabled"\n[features]\nhooks = false\napps = false\nplugins = false\nshell_tool = false\n[agents]\nenabled = false\n',{ mode:0o600 });
 const env={PATH:process.env.PATH??'',HOME:join(directory,'home'),TMPDIR:join(directory,'tmp')};
 mkdirSync(env.HOME,{mode:0o700});mkdirSync(env.TMPDIR,{mode:0o700});
 // This override belongs only to the test child and uses Codex's supported state-root setting.

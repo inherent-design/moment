@@ -66,7 +66,11 @@ test('disabling during observation yields only its no-effect claim and suppresse
 });
 
 test('actual metadata replacement wakes preparation and a disabled configuration leaves ordinary context reads available',async t=>{
- const f=await fixture(t,{watchFiles:true});assert.equal(f.worker.status({job:'experiments'}).jobs[0].phase,'held');
+ const f=await fixture(t,{watchFiles:true});
+ // Native watch delivery may queue a startup observation after fixture idle.
+ // Establish the actual held baseline before changing producer custody.
+ for(let i=0;i<50&&f.worker.status({job:'experiments'}).jobs[0].phase!=='held';i++)await new Promise(resolve=>setTimeout(resolve,20));
+ assert.equal(f.worker.status({job:'experiments'}).jobs[0].phase,'held');
  f.custody.confirmed=true;f.custody.consumers.complete=true;f.save();
  for(let i=0;i<50&&f.worker.status({job:'experiments'}).jobs[0].phase!=='prepared';i++)await new Promise(resolve=>setTimeout(resolve,20));
  await f.worker.idle();assert.equal(f.worker.status({job:'experiments'}).jobs[0].phase,'prepared');

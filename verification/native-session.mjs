@@ -38,7 +38,9 @@ export function qualifyNative(root,env,workspace) {
 export function configureNative(env) {
   writeFileSync(join(env.CODEX_HOME,'config.toml'),[
     'cli_auth_credentials_store = "ephemeral"','web_search = "disabled"',
-    '[features]','shell_tool = false','apps = false',
+    // Marketplace startup is outside these Moment-only protocol fixtures.
+    // Keep plugin clone processes from racing owned-state retirement.
+    '[features]','shell_tool = false','apps = false','plugins = false',
     '[agents]','enabled = true','max_concurrent_threads_per_session = 1','',
   ].join('\n'),{mode:0o600});
 }
