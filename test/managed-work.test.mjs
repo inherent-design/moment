@@ -308,7 +308,22 @@ test('native intake refuses full and uncertain-writer queues while retaining eve
  for(let i=1;i<64;i++)await enqueueManagedHook(f.directory,make());
  assert.equal(pendingManagedHooks(f.directory).length,64);await assert.rejects(enqueueManagedHook(f.directory,make()),{code:'LIMIT_EXCEEDED'});assert.equal(await enqueueManagedHook(f.directory,original),path);
  const lock=join(f.directory,'runtime/managed-hook-intake/.writer');mkdirSync(lock,{mode:0o700});await assert.rejects(enqueueManagedHook(f.directory,make()),{code:'REVISION_CONFLICT'});
- assert.equal(pendingManagedHooks(f.directory).length,64);acknowledgeManagedHook(path,original);assert.equal(pendingManagedHooks(f.directory).length,63);
+ assert.equal(pendingManagedHooks(f.directory).length,64);assert.equal(acknowledgeManagedHook(path,original),false);assert.equal(pendingManagedHooks(f.directory).length,64);
+ rmdirSync(lock);assert.equal(acknowledgeManagedHook(path,original),true);assert.equal(pendingManagedHooks(f.directory).length,63);
+});
+
+test('recovery defers acknowledgment behind a publisher and resumes without duplicating admitted input',async t=>{
+ const f=fixture(t);mkdirSync(join(f.directory,'runtime'));const config={formatVersion:1,hostId:randomUUID(),contextId:f.contextId,runtimeId:'codex',contractDigest:digest('hook'),codexHome:join(f.directory,'owned-codex'),enabled:true,policyDigest:digest(f.policy)};
+ publishPrivate(join(f.directory,'runtime/managed-host.json'),JSON.stringify(config));
+ const first={id:randomUUID(),configurationDigest:digest(config),event:{hook_event_name:'SessionStart',session_id:f.session.sessionId,cwd:f.directory}},prompt={id:randomUUID(),configurationDigest:digest(config),event:{hook_event_name:'UserPromptSubmit',session_id:f.session.sessionId,prompt:'Retain this one admitted input across deferred acknowledgment.'}};
+ await enqueueManagedHook(f.directory,first);await enqueueManagedHook(f.directory,prompt);
+ const lock=join(f.directory,'runtime/managed-hook-intake/.writer');mkdirSync(lock,{mode:0o700});const held=readPrivateJson(join(f.directory,'runtime/managed-hook-intake/.sequence.json'));
+ const memory=new SessionMemory(join(f.directory,'memory.sqlite'),f.systemId),host=new ManagedHost(f.directory,{kernel:f.kernel,memory,memoryWorker:{wake:()=>{}},principalId:f.ownerId});t.after(async()=>{await host.close();memory.close();});
+ const until=Date.now()+3000;while(!memory.focusState(f.session).exists&&Date.now()<until)await new Promise(r=>setTimeout(r,10));
+ while(memory.read({session:f.session}).observedThrough<1&&Date.now()<until)await new Promise(r=>setTimeout(r,10));
+ assert.equal(memory.read({session:f.session}).observedThrough,1);assert.equal(pendingManagedHooks(f.directory).length,2);assert.equal(host.status().heldEvents,0);
+ rmdirSync(lock);const drained=Date.now()+3000;while(pendingManagedHooks(f.directory).length&&Date.now()<drained)await new Promise(r=>setTimeout(r,10));
+ assert.equal(pendingManagedHooks(f.directory).length,0,JSON.stringify(host.status()));assert.equal(memory.read({session:f.session}).observedThrough,1);assert.deepEqual(readPrivateJson(join(f.directory,'runtime/managed-hook-intake/.sequence.json')),held);
 });
 
 

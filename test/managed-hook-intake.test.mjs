@@ -3,13 +3,15 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {mkdtempSync,mkdirSync,rmSync,rmdirSync,readFileSync,lstatSync,symlinkSync,existsSync,writeFileSync,renameSync,chmodSync} from 'node:fs';
 import net from 'node:net';
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
 import {once} from 'node:events';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {digest} from '../runtime/json.mjs';
-import {enqueueManagedHook,pendingManagedHooks,readManagedHook} from '../runtime/managed-hook-intake.mjs';
+import {enqueueManagedHook,pendingManagedHooks,readManagedHook,acknowledgeManagedHook} from '../runtime/managed-hook-intake.mjs';
 import {managedHookContractDigest} from '../runtime/managed-hooks.mjs';
 import {publishPrivate} from '../runtime/private-files.mjs';
 import {createService} from '../runtime/service.mjs';
@@ -22,6 +24,33 @@ function fixture(t){
  return {root,directory,lock:join(directory,'.writer')};
 }
 const input=()=>({id:randomUUID(),configurationDigest:digest('owned-hook-config'),event:{hook_event_name:'PostToolUse',session_id:'owned-native-session'}});
+
+test('a consumer cannot remove an enumerated event while a publisher holds the admission fence',async t=>{
+ const f=fixture(t),first=input(),second=input(),path=await enqueueManagedHook(f.root,first),original=fs.lstatSync;
+ let attempted=false,acknowledged;
+ fs.lstatSync=(selected,...args)=>{if(selected===path&&!attempted){attempted=true;acknowledged=acknowledgeManagedHook(path,first);}return original(selected,...args);};syncBuiltinESMExports();
+ try{await assert.doesNotReject(enqueueManagedHook(f.root,second));}
+ finally{fs.lstatSync=original;syncBuiltinESMExports();}
+ assert.equal(attempted,true);assert.equal(acknowledged,false,'Busy publication retains the original for later acknowledgment');
+ assert.equal(pendingManagedHooks(f.root).length,2);assert.equal(acknowledgeManagedHook(path,first),true);
+ assert.deepEqual(pendingManagedHooks(f.root).map(row=>readManagedHook(row.path)),[second]);
+});
+
+test('an observational scan skips a concurrently acknowledged name and still returns its surviving events',async t=>{
+ const f=fixture(t),first=input(),second=input(),path=await enqueueManagedHook(f.root,first);await enqueueManagedHook(f.root,second);
+ const original=fs.lstatSync;let removed=false;
+ fs.lstatSync=(selected,...args)=>{if(selected===path&&!removed){removed=true;acknowledgeManagedHook(path,first);}return original(selected,...args);};syncBuiltinESMExports();
+ let rows;try{rows=pendingManagedHooks(f.root);}finally{fs.lstatSync=original;syncBuiltinESMExports();}
+ assert.equal(removed,true);assert.deepEqual(rows.map(row=>readManagedHook(row.path)),[second]);
+});
+
+test('acknowledgment preserves a busy or substituted writer and never treats deferral as deletion',async t=>{
+ const f=fixture(t),event=input(),path=await enqueueManagedHook(f.root,event);mkdirSync(f.lock,{mode:0o700});const held=lstatSync(f.lock);
+ assert.equal(acknowledgeManagedHook(path,event),false);assert.equal(lstatSync(f.lock).ino,held.ino);assert.deepEqual(readManagedHook(path),event);
+ rmdirSync(f.lock);const outside=join(f.root,'foreign');mkdirSync(outside,{mode:0o700});symlinkSync(outside,f.lock,'dir');
+ assert.throws(()=>acknowledgeManagedHook(path,event),{code:'IDENTITY_CONFLICT'});assert.deepEqual(readManagedHook(path),event);
+ fs.unlinkSync(f.lock);assert.equal(acknowledgeManagedHook(path,event),true);assert.deepEqual(pendingManagedHooks(f.root),[]);
+});
 
 function configureHook(f){
  if(!existsSync(join(f.root,'registry.json')))publishPrivate(join(f.root,'registry.json'),JSON.stringify({formatVersion:1,systemId:randomUUID(),projects:[]}));

@@ -1,5 +1,5 @@
 import {mkdirSync,lstatSync,opendirSync,rmdirSync,unlinkSync} from 'node:fs';
-import {join,basename} from 'node:path';
+import {join,basename,dirname} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {canonical,digest,fail} from './json.mjs';
 import {readPrivateJson,publishPrivate,replacePrivate} from './private-files.mjs';
@@ -15,7 +15,10 @@ function entries(path){
  try{let entry;while((entry=dir.readSync())){
   if(entry.name==='.writer'||entry.name==='.sequence.json')continue;
   if(rows.length>=managedHookIntakeLimits.entries||!/^event-[0-9]{16}-[a-f0-9]{64}\.json$/.test(entry.name)||!entry.isFile())fail('LIMIT_EXCEEDED','Native hook intake contains full or unsupported retained state; reconcile it before accepting more');
-  const filename=join(path,entry.name),s=lstatSync(filename);
+  const filename=join(path,entry.name);let s;
+  // This is an observational directory scan. A cooperating consumer can
+  // acknowledge a name after readdir; keep scanning the surviving entries.
+  try{s=lstatSync(filename);}catch(error){if(error.code==='ENOENT')continue;throw error;}
   if(!s.isFile()||s.isSymbolicLink()||s.uid!==process.getuid()||s.mode&0o077||s.nlink!==1||s.size>managedHookIntakeLimits.recordBytes)fail('IDENTITY_CONFLICT','Native hook intake has an unsupported retained entry');
   bytes+=s.size;if(bytes>managedHookIntakeLimits.totalBytes)fail('LIMIT_EXCEEDED','Native hook intake byte capacity is full');rows.push({path:filename,size:s.size,ordinal:Number(entry.name.slice(6,22))});
  }}finally{dir.closeSync();}return {rows,bytes};
@@ -62,5 +65,19 @@ export function acknowledgeManagedHook(path,input){
  // Only the same original, private event can be acknowledged. This does not
  // retire native jobs, memory dispatches or any producer artifact.
  const {intakeOrdinal,...original}=input;void intakeOrdinal;
- try{if(canonical(readManagedHook(path))!==canonical(original))fail('IDENTITY_CONFLICT','Native hook event changed before acknowledgement');unlinkSync(path);}catch(error){if(error.code!=='ENOENT')throw error;}
+ // A publisher relies on the membership it just enumerated. Share its fence
+ // so recovery or a live callback cannot remove that member underneath it.
+ // A busy fence defers acknowledgment; the original remains recoverable.
+ const lock=join(dirname(path),'.writer');
+ try{mkdirSync(lock,{mode:0o700});}catch(error){
+  if(error.code!=='EEXIST')throw error;
+  let s;try{s=lstatSync(lock);}catch(error){if(error.code==='ENOENT')return false;throw error;}
+  if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||s.mode&0o077)fail('IDENTITY_CONFLICT','Native hook intake writer is not a private owned directory');
+  return false;
+ }
+ const held=lstatSync(lock);
+ try{
+  try{if(canonical(readManagedHook(path))!==canonical(original))fail('IDENTITY_CONFLICT','Native hook event changed before acknowledgement');unlinkSync(path);return true;}
+  catch(error){if(error.code!=='ENOENT')throw error;return false;}
+ }finally{const current=lstatSync(lock);if(current.dev!==held.dev||current.ino!==held.ino)fail('IDENTITY_CONFLICT','Native hook intake writer identity changed');rmdirSync(lock);}
 }
