@@ -31,7 +31,14 @@ async function run(){
  // callbacks promise journal durability, not synchronous service work.
  if(!['SessionStart','UserPromptSubmit'].includes(event.hook_event_name))return {};
  const [{createService},{createClient},{readCredential}]=await Promise.all([import('./service.mjs'),import('./client.mjs'),import('./credentials.mjs')]);
- const service=createService({root:home.root,startupMillis:1000}),ready=await service.ensure();if(!ready.ok)throw Object.assign(Error(ready.error.message),ready.error);
+ const service=createService({root:home.root,startupMillis:1000}),ready=await service.ensure();
+ if(!ready.ok){
+  // A proved readiness deadline is an optional-context deferral, like a late
+  // host.observe reply. Keep the one durable event for the existing worker.
+  // Malformed, credential, ownership and admission failures remain visible.
+  if(ready.error.code==='CAPABILITY_UNAVAILABLE'&&['readiness-timeout','readiness-deadline'].includes(ready.error.details?.reasonCode))return {};
+  throw Object.assign(Error(ready.error.message),ready.error);
+ }
  const credential=readCredential(join(home.root,'runtime/owner.json')),client=createClient(home.root,{token:credential.token,timeoutMillis:1000});
  const result=await client.call('host.observe',managedHookDelivery(path,input));
  // A late context reply does not erase the already-published event or justify
@@ -43,6 +50,7 @@ async function run(){
 try{console.log(JSON.stringify(await run()));}
 catch(error){
  const code=error.code??'INPUT_ERROR';
- const systemMessage=stage==='intake'&&code==='REVISION_CONFLICT'?'Moment could not save this hook event: its intake writer stayed busy for one second (REVISION_CONFLICT). Continue the conversation; inspect the intake writer before retrying continuity. Do not repeat the user operation.':stage==='input'&&code==='LIMIT_EXCEEDED'&&error.message==='JSON input exceeds the 8 MiB byte limit'?'Moment native hook input exceeded its 8 MiB envelope; this event was not saved (LIMIT_EXCEEDED). Continue the conversation; do not repeat the user operation.':stage==='delivery'?'Moment saved this hook event, but live context delivery is unavailable ('+code+'). Continue the conversation; inspect managed status without repeating the user operation.':'Moment automatic continuity is unavailable during '+stage+' ('+code+'); continue the conversation and inspect managed status.';
+ const reason=String(error.message??'No diagnostic reason was supplied').replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,256);
+ const systemMessage=stage==='intake'&&code==='REVISION_CONFLICT'?'Moment could not save this hook event: its intake writer stayed busy for one second (REVISION_CONFLICT). Continue the conversation; inspect the intake writer before retrying continuity. Do not repeat the user operation.':stage==='input'&&code==='LIMIT_EXCEEDED'&&error.message==='JSON input exceeds the 8 MiB byte limit'?'Moment native hook input exceeded its 8 MiB envelope; this event was not saved (LIMIT_EXCEEDED). Continue the conversation; do not repeat the user operation.':stage==='delivery'?'Moment saved this hook event, but live context delivery is unavailable ('+code+'). Reason: '+reason+'. Continue the conversation; inspect managed status without repeating the user operation.':'Moment automatic continuity is unavailable during '+stage+' ('+code+'); continue the conversation and inspect managed status.';
  console.log(JSON.stringify({systemMessage}));
 }

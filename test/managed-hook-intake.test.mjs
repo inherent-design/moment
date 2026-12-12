@@ -64,7 +64,7 @@ test('native raw input above its finite envelope reports the stage and admits no
 });
 
 test('context callbacks leave a durable original when readiness or context delivery does not answer',async t=>{
- for(const blocked of ['readiness','delivery']){
+ for(const blocked of ['readiness','delivery','malformed']){
  const f=fixture(t),children=[],service=createService({root:f.root,onSpawn:child=>children.push(child)}),connections=new Set();let proxy;
  const socket=join(f.root,'runtime','moment.sock'),backend=join(f.root,'runtime','held.sock');let moved=false;
  try{
@@ -75,6 +75,7 @@ test('context callbacks leave a durable original when readiness or context deliv
    front.on('data',part=>{
     if(selected)return;buffered=Buffer.concat([buffered,part]);const lines=buffered.toString().split('\n');if(lines.length<3)return;selected=true;
     const request=JSON.parse(lines[1]);
+    if(blocked==='malformed'){front.end(JSON.stringify({jsonrpc:'2.0',id:'not-the-original-request',result:{ok:true,value:{}}})+'\n');return;}
     if(blocked==='readiness'||request.method==='host.observe')return;
     const back=net.createConnection(backend);connections.add(back);back.on('error',()=>front.destroy());back.on('close',()=>connections.delete(back));
     front.removeAllListeners('data');back.once('connect',()=>{back.write(buffered);front.pipe(back);});back.pipe(front);front.once('close',()=>back.destroy());
@@ -83,7 +84,8 @@ test('context callbacks leave a durable original when readiness or context deliv
   await new Promise((resolve,reject)=>{proxy.once('error',reject);proxy.listen(socket,resolve);});chmodSync(socket,0o600);
   const result=await runHook(f,{hook_event_name:'SessionStart',session_id:'owned-slow-context',hook_event_id:'original-slow-context'});
   assert.equal(result.code,0,JSON.stringify(result));assert.ok(result.elapsedMillis<4500,JSON.stringify(result));
-  if(blocked==='delivery')assert.deepEqual(JSON.parse(result.stdout),{},JSON.stringify(result));
+  if(blocked==='malformed')assert.match(JSON.parse(result.stdout).systemMessage,/CAPABILITY_UNAVAILABLE.*Reason:.*readiness response/,JSON.stringify(result));
+  else assert.deepEqual(JSON.parse(result.stdout),{},JSON.stringify(result));
   t.diagnostic(JSON.stringify({blocked,elapsedMillis:result.elapsedMillis,originalRetained:true}));
   const rows=pendingManagedHooks(f.root);assert.equal(rows.length,1);assert.equal(readManagedHook(rows[0].path).event.hook_event_id,'original-slow-context');
  }finally{

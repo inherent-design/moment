@@ -50,6 +50,8 @@ export function createService({ root, credentialFile=process.env.MOMENT_CREDENTI
   if (!Number.isInteger(startupMillis) || startupMillis<100 || startupMillis>120000) throw new Error('Startup deadline must be 100–120000 ms');
   const homeOptions=root===undefined?{}:{override:root};
   const pendingReadiness=new Map();
+  // Keep transport provenance private; the public health shape is unchanged.
+  const readinessTimeouts=new WeakSet();
   async function inspectWithin(timeoutMillis,selection=homeOptions) {
     let home;
     try { home=inspectHome(selection); }
@@ -79,7 +81,9 @@ export function createService({ root, credentialFile=process.env.MOMENT_CREDENTI
             // Only an observed pre-connect absence/refusal is a startup hint;
             // authenticated/malformed/late replies retain their actual refusal.
             if(error.transport?.connected===false&&['ENOENT','ECONNREFUSED'].includes(error.transport.code))return health('starting','A live owner has not opened its socket yet; wait for authenticated readiness without replacing custody');
-            return health('unavailable','A live owner did not answer authenticated readiness within the read deadline; preserve its custody and inspect service status');
+            const timedOut=error.transport?.code==='ETIMEDOUT';
+            const unavailable=health('unavailable',timedOut?'A live owner did not answer authenticated readiness within the read deadline; preserve its custody and inspect service status':'A live owner did not supply a complete authenticated readiness response; preserve its custody and inspect service status');
+            if(timedOut)readinessTimeouts.add(unavailable);return unavailable;
           }
           // A refused stale socket is safe for serve() to recheck. A live socket
           // without a claim cannot be adopted based on failed authentication.
@@ -149,7 +153,9 @@ export function createService({ root, credentialFile=process.env.MOMENT_CREDENTI
       if(['incompatible','unavailable','uncertain'].includes(state.state)) break;
       await delay(Math.min(50,Math.max(1,until-performance.now())));
     } while(performance.now()<until);
-    return {ok:false,error:{code:state.state==='incompatible'?'UNSUPPORTED_VERSION':'CAPABILITY_UNAVAILABLE',message:state.reason+(state.state==='starting'||state.state==='stopped'?'; readiness deadline expired without proof of retirement':''),retry:'reconcile',details:state}};
+    const deadline=performance.now()>=until&&['starting','stopped'].includes(state.state);
+    const reasonCode=readinessTimeouts.has(state)?'readiness-timeout':deadline?'readiness-deadline':undefined;
+    return {ok:false,error:{code:state.state==='incompatible'?'UNSUPPORTED_VERSION':'CAPABILITY_UNAVAILABLE',message:state.reason+(state.state==='starting'||state.state==='stopped'?'; readiness deadline expired without proof of retirement':''),retry:'reconcile',details:{...state,...(reasonCode?{reasonCode}:{})}}};
   }
   async function ensure() {
     // Share only a pending operation with the same selected home and credential.

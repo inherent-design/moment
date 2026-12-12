@@ -40,6 +40,14 @@ test('observational status and missing delegate do not initialize an absent home
   assert.equal(existsSync(f.root),false);
 });
 
+test('a finite startup deadline is attributable without replacing or retiring its live candidate',async t=>{
+  const f=fixture(t),service=createService({root:f.root,startupMillis:100,onSpawn:child=>{f.children.push(child);child.kill('SIGSTOP');}});
+  try{
+    const result=await service.ensure();assert.equal(result.ok,false);assert.equal(result.error.code,'CAPABILITY_UNAVAILABLE');assert.equal(result.error.details.reasonCode,'readiness-deadline');
+    assert.equal(f.children.length,1);assert.equal(f.children[0].exitCode,null);assert.equal(f.children[0].signalCode,null);
+  }finally{for(const child of f.children)if(child.exitCode===null&&child.signalCode===null)child.kill('SIGCONT');}
+});
+
 test('simultaneous clients converge on one authenticated instance and exact owner stop drains it',async t=>{
   const f=fixture(t);
   const results=await Promise.all(Array.from({length:5},()=>f.service.ensure()));
