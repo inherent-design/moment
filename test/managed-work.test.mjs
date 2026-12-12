@@ -177,6 +177,45 @@ test('managed native guidance captures the canonical source and refreshes its ch
  const fresh=f.call('guidance.read',{contextId:f.contextId,captureIds:[current.id],representation:'selected',maximumBytes:16384,limit:1});assert.equal(fresh.ok,true,JSON.stringify(fresh));assert.equal(fresh.value.captures[0].text,'Keep useful original failures and current recovery.\n');
 });
 
+test('managed guidance restarts refresh unchanged sources without conflicting with older receipts',async t=>{
+ const f=fixture(t);mkdirSync(join(f.directory,'runtime'));writeFileSync(join(f.directory,'AGENTS.md'),'Owned guidance across restart.\n');f.kernel.guidance.bodies=new GuidanceBodies(join(f.directory,'guidance-bytes'));
+ const memory=new SessionMemory(join(f.directory,'memory.sqlite'),f.systemId);let host;
+ const config={formatVersion:1,hostId:randomUUID(),contextId:f.contextId,runtimeId:'codex',contractDigest:digest('hook'),codexHome:join(f.directory,'owned-codex'),enabled:true,policyDigest:digest(f.policy)};publishPrivate(join(f.directory,'runtime/managed-host.json'),JSON.stringify(config));
+ const start=()=>new ManagedHost(f.directory,{kernel:f.kernel,memory,memoryWorker:{wake:()=>assert.fail('Guidance invokes no model')},principalId:f.ownerId});
+ const event={hook_event_name:'SessionStart',session_id:f.session.sessionId,cwd:f.directory},observe=()=>host.observe({id:randomUUID(),configurationDigest:digest(config),event});
+ t.after(async()=>{await host?.close();memory.close();});host=start();const first=await observe();assert.equal(first.session.features.find(row=>row.feature==='guidance').observed,true);
+ const capture=Object.values(f.store.read(f.contextId).controlState.guidanceSources)[0].value.latest.capture;await host.close();host=start();
+ const after=await observe();assert.equal(after.accepted,true);assert.equal(after.session.features.find(row=>row.feature==='guidance').observed,true);assert.deepEqual(Object.values(f.store.read(f.contextId).controlState.guidanceSources)[0].value.latest.capture,capture);assert.equal(Object.keys(f.store.read(f.contextId).controlState.guidanceCaptures).length,1);
+});
+
+test('uncertain automatic guidance refresh replays its exact original request after restart and charges once',async t=>{
+ const f=fixture(t);mkdirSync(join(f.directory,'runtime'));writeFileSync(join(f.directory,'AGENTS.md'),'Preserve the exact original refresh.\n');f.kernel.guidance.bodies=new GuidanceBodies(join(f.directory,'guidance-bytes'));
+ const memory=new SessionMemory(join(f.directory,'memory.sqlite'),f.systemId);let host;
+ const config={formatVersion:1,hostId:randomUUID(),contextId:f.contextId,runtimeId:'codex',contractDigest:digest('hook'),codexHome:join(f.directory,'owned-codex'),enabled:true,policyDigest:digest(f.policy)};publishPrivate(join(f.directory,'runtime/managed-host.json'),JSON.stringify(config));
+ const start=()=>new ManagedHost(f.directory,{kernel:f.kernel,memory,memoryWorker:{wake:()=>assert.fail('No inference')},principalId:f.ownerId}),event={hook_event_name:'SessionStart',session_id:f.session.sessionId,cwd:f.directory},seen=[];
+ t.after(async()=>{await host?.close();memory.close();});host=start();const domain=host.domain.bind(host);let lost=true;
+ host.domain=(method,input)=>{if(method==='guidance.refresh')seen.push(structuredClone(input));const value=domain(method,input);if(method==='guidance.refresh'&&lost){lost=false;throw new DomainError('OUTCOME_UNKNOWN','Owned lost acknowledgment after refresh commit','reconcile');}return value;};
+ await assert.rejects(host.observe({id:randomUUID(),configurationDigest:digest(config),event}),{code:'OUTCOME_UNKNOWN'});const charged=readPrivateJson(join(f.directory,'runtime/managed-guidance-budget.json'));assert.equal(charged.count,1);await host.close();host=start();const recoveredDomain=host.domain.bind(host);host.domain=(method,input)=>{if(method==='guidance.refresh')seen.push(structuredClone(input));return recoveredDomain(method,input);};
+ const result=await host.observe({id:randomUUID(),configurationDigest:digest(config),event});assert.equal(result.accepted,true);assert.deepEqual(seen[1],seen[0]);assert.equal(readPrivateJson(join(f.directory,'runtime/managed-guidance-budget.json')).count,charged.count);assert.equal(Object.keys(f.store.read(f.contextId).controlState.guidanceCaptures).length,1);
+});
+
+test('a committed guidance registration with a lost reply is reconciled before refresh',async t=>{
+ const f=fixture(t);mkdirSync(join(f.directory,'runtime'));writeFileSync(join(f.directory,'AGENTS.md'),'Owned registration recovery.\n');f.kernel.guidance.bodies=new GuidanceBodies(join(f.directory,'guidance-bytes'));const memory=new SessionMemory(join(f.directory,'memory.sqlite'),f.systemId);let host;
+ const config={formatVersion:1,hostId:randomUUID(),contextId:f.contextId,runtimeId:'codex',contractDigest:digest('hook'),codexHome:join(f.directory,'owned-codex'),enabled:true,policyDigest:digest(f.policy)};publishPrivate(join(f.directory,'runtime/managed-host.json'),JSON.stringify(config));
+ const start=()=>new ManagedHost(f.directory,{kernel:f.kernel,memory,memoryWorker:{wake:()=>{}},principalId:f.ownerId}),event={hook_event_name:'SessionStart',session_id:f.session.sessionId,cwd:f.directory},seen=[];t.after(async()=>{await host?.close();memory.close();});host=start();const domain=host.domain.bind(host);
+ host.domain=(method,input)=>{const value=domain(method,input);if(method==='guidance.register'){seen.push(structuredClone(input));throw new DomainError('OUTCOME_UNKNOWN','Owned lost registration reply','reconcile');}return value;};
+ await assert.rejects(host.observe({id:randomUUID(),configurationDigest:digest(config),event}),{code:'OUTCOME_UNKNOWN'});await host.close();host=start();const recovered=host.domain.bind(host);host.domain=(method,input)=>{if(method==='guidance.register')seen.push(structuredClone(input));return recovered(method,input);};
+ const result=await host.observe({id:randomUUID(),configurationDigest:digest(config),event});assert.equal(result.accepted,true);assert.deepEqual(seen[1],seen[0]);assert.equal(Object.keys(f.store.read(f.contextId).controlState.guidanceSources).length,1);assert.equal(result.session.features.find(row=>row.feature==='guidance').observed,true);
+});
+
+test('an exhausted existing guidance budget does not block new memory intake or reset its charges',async t=>{
+ const f=fixture(t);mkdirSync(join(f.directory,'runtime'));writeFileSync(join(f.directory,'AGENTS.md'),'Bounded guidance does not stop conversation.\n');f.kernel.guidance.bodies=new GuidanceBodies(join(f.directory,'guidance-bytes'));const memory=new SessionMemory(join(f.directory,'memory.sqlite'),f.systemId);let wakes=0;
+ const config={formatVersion:1,hostId:randomUUID(),contextId:f.contextId,runtimeId:'codex',contractDigest:digest('hook'),codexHome:join(f.directory,'owned-codex'),enabled:true,policyDigest:digest(f.policy)};publishPrivate(join(f.directory,'runtime/managed-host.json'),JSON.stringify(config));
+ const budget={formatVersion:1,windowStart:Date.now(),count:f.policy.resources.maximumPreparationsPerHour,sourceBytes:1234};publishPrivate(join(f.directory,'runtime/managed-guidance-budget.json'),JSON.stringify(budget));
+ const host=new ManagedHost(f.directory,{kernel:f.kernel,memory,memoryWorker:{wake:()=>wakes++},principalId:f.ownerId});t.after(async()=>{await host.close();memory.close();});
+ const result=await host.observe({id:randomUUID(),configurationDigest:digest(config),event:{hook_event_name:'UserPromptSubmit',session_id:f.session.sessionId,cwd:f.directory,prompt:'Continue this new input while guidance is held.'}});assert.equal(result.accepted,true);assert.equal(wakes,1);assert.equal(memory.read({session:f.session}).observedThrough,1);assert.deepEqual(readPrivateJson(join(f.directory,'runtime/managed-guidance-budget.json')),budget);assert.equal(Object.keys(f.store.read(f.contextId).controlState.guidanceCaptures??{}).length,0);
+});
+
 
 test('project association validates registry CAS before native publication and preserves a partial original retry',async t=>{
  const f=fixture(t),registryPath=join(f.directory,'registry.json'),registry={formatVersion:1,systemId:f.systemId,projects:[]};mkdirSync(join(f.directory,'runtime'));

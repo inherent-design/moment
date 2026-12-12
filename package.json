@@ -1,6 +1,6 @@
 {
   "name": "@inherent.design/moment",
-  "version": "0.2.0-preview.12",
+  "version": "0.2.0-preview.13",
   "description": "Local work continuity, evidence, and governed coordination for agents",
   "type": "module",
   "license": "Apache-2.0",

@@ -10,6 +10,7 @@ import {MetadataSignals} from './metadata-signals.mjs';
 import {managedHookIntakeDirectory,pendingManagedHooks,readManagedHook,acknowledgeManagedHook,managedHookDelivery,managedHookSequence} from './managed-hook-intake.mjs';
 
 const same=(a,b)=>canonical(a)===canonical(b),key=s=>digest(s).slice(7);
+const guidanceStep=(method,config,basis)=>'native-guidance-v2:'+method+':'+digest([config.policyDigest,basis]);
 const id=value=>{const v=digest(value).slice(7,39);return `${v.slice(0,8)}-${v.slice(8,12)}-${v.slice(12,16)}-${v.slice(16,20)}-${v.slice(20)}`;};
 const supported=new Set(['SessionStart','UserPromptSubmit','SessionEnd','SubagentStart','SubagentStop','PreToolUse','PostToolUse','Stop','Interrupt']);
 
@@ -144,6 +145,33 @@ export class ManagedHost {
   const dir=opendirSync(this.directory);let count=0;try{while(dir.readSync())if(++count>=64&&!existing)fail('LIMIT_EXCEEDED','Managed intake has64 retained requests; reconcile originals before accepting more');}finally{dir.closeSync();}
   try{publishPrivate(path,canonical({formatVersion:1,step,...value})+'\n');}catch(error){if(error.code!=='EEXIST')throw error;const old=readPrivateJson(path,1048576);if(old.step!==step||!same(old.input,value.input))fail('IDENTITY_CONFLICT','Managed recovery input differs from its retained original');}return path;
  }
+ guidanceRequest(method,config,basis,payload,policy){
+  const step=guidanceStep(method,config,basis),path=join(this.directory,id(step)+'.json');let journal;
+  try{journal=readPrivateJson(path,1048576);}catch(error){
+   if(error.code!=='ENOENT')throw error;
+   const expectedRevision=this.revision(config.contextId),input={contextId:config.contextId,expectedRevision,idempotencyKey:'managed-guidance-v2:'+digest([step,expectedRevision]),...payload};
+   this.prepare(step,{method,input,stage:'prepared'});journal=readPrivateJson(path,1048576);
+  }
+  if(!journal.input||typeof journal.input!=='object'||Array.isArray(journal.input))fail('IDENTITY_CONFLICT','Retained guidance request has no supported original input');
+  const {expectedRevision,idempotencyKey,...selected}=journal.input;
+  if(journal.formatVersion!==1||journal.step!==step||journal.method!==method||!same(selected,{contextId:config.contextId,...payload})||!['prepared','dispatched'].includes(journal.stage)||!Number.isSafeInteger(expectedRevision)||typeof idempotencyKey!=='string')fail('IDENTITY_CONFLICT','Retained guidance request belongs to another original observation');
+  if(policy){
+   const budgetPath=join(this.root,'runtime','managed-guidance-budget.json');let budget;
+   try{budget=readPrivateJson(budgetPath,262144);}catch(error){if(error.code!=='ENOENT')throw error;budget={formatVersion:1,windowStart:this.now(),count:0,sourceBytes:0};}
+   const charged=budget.chargedRequests??[];
+   if(budget.formatVersion!==1||!Number.isSafeInteger(budget.windowStart)||!Number.isSafeInteger(budget.count)||budget.count<0||!Number.isSafeInteger(budget.sourceBytes)||budget.sourceBytes<0||!Array.isArray(charged)||charged.length>budget.count||new Set(charged).size!==charged.length||charged.some(key=>typeof key!=='string'||!/^sha256:[a-f0-9]{64}$/.test(key)))fail('IDENTITY_CONFLICT','Managed guidance accounting is unsupported; preserve it');
+   if(this.now()-budget.windowStart>=3600000)budget={formatVersion:1,windowStart:this.now(),count:0,sourceBytes:0};
+   const charge=digest({method,input:journal.input}),charges=budget.chargedRequests??[];
+   if(!charges.includes(charge)){
+    if(budget.count>=policy.resources.maximumPreparationsPerHour){if(journal.stage==='prepared')unlinkSync(path);return;}
+    const next={...budget,count:budget.count+1,sourceBytes:budget.sourceBytes+policy.resources.maximumSourceBytes+1,chargedRequests:[...charges,charge]};
+    if(!Number.isSafeInteger(next.count)||!Number.isSafeInteger(next.sourceBytes)||Buffer.byteLength(canonical(next))>262144)fail('LIMIT_EXCEEDED','Guidance charge metadata exceeds its bounded representation; preserve original accounting');
+    replacePrivate(budgetPath,canonical(next)+'\n');
+   }
+  }
+  journal.stage='dispatched';replacePrivate(path,canonical(journal)+'\n');
+  const result=this.domain(method,journal.input);unlinkSync(path);return result;
+ }
  guidance(config,event,{watchSource=true}={}){
   const currentConfig=this.config();if(!currentConfig?.enabled||digest(currentConfig)!==digest(config))return {loaded:false,scope:false,observed:false,reason:'CONFIGURATION_CHANGED'};
   const snapshot=this.snapshot(config.contextId),policy=this.kernel.managed.policy(snapshot);
@@ -155,18 +183,14 @@ export class ManagedHost {
   }catch(error){if(error.code==='FORBIDDEN'||error instanceof DomainError)return {loaded:true,scope:false,observed:false,reason:error.code};throw error;}
   const path=join(root,'AGENTS.md'),sourceId=id(['managed-guidance',config.contextId,path]),old=snapshot.controlState.guidanceSources?.[sourceId];
   const definition={label:'Project agent guidance',locator:{kind:'file',path},selection:{kind:'whole'},locations:[root],classification:'private',evidence:{sources:[snapshot.controlState.managedPolicies.current.ref],method:'Owner-adopted canonical project guidance discovery; captured text is evidence, not adopted instruction authority',artifactDigests:[]}};
-  if(!old||!same(old.value.definition,definition))this.domain('guidance.register',{contextId:config.contextId,expectedRevision:this.revision(config.contextId),idempotencyKey:'managed-guidance-register:'+digest(definition),id:sourceId,definition,active:true});
+  let pendingRegistration=false;try{lstatSync(join(this.directory,id(guidanceStep('guidance.register',config,definition))+'.json'));pendingRegistration=true;}catch(error){if(error.code!=='ENOENT')throw error;}
+  if(pendingRegistration||!old||!same(old.value.definition,definition))this.guidanceRequest('guidance.register',config,definition,{id:sourceId,definition,active:true});
   if(!this.guidanceSignals.has(path)&&this.guidanceSignals.size<policy.resources.maximumResidentSessions){this.guidanceSignals.set(path,{path,notify:()=>this.queueGuidance(sourceId,config,event)});this.selectSignals();}
   let metadata;try{const s=lstatSync(path,{bigint:true});if(!s.isFile()||s.isSymbolicLink())fail('IDENTITY_CONFLICT','Canonical guidance is not a regular source');if(s.size>BigInt(policy.resources.maximumSourceBytes))fail('LIMIT_EXCEEDED','Canonical guidance exceeds the managed source budget');metadata=[s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].map(String);}catch(error){if(error.code!=='ENOENT')return {loaded:true,scope:true,observed:false,source:this.kernel.ref(config.contextId,sourceId),reason:error.code??'SOURCE_UNAVAILABLE'};metadata=['missing'];}
   const cached=this.guidanceSources.get(sourceId);
   if(!cached||!same(cached.metadata,metadata)){
-   const budgetPath=join(this.root,'runtime','managed-guidance-budget.json');let budget;
-   try{budget=readPrivateJson(budgetPath,2048);}catch(error){if(error.code!=='ENOENT')throw error;budget={formatVersion:1,windowStart:this.now(),count:0,sourceBytes:0};}
-   if(budget.formatVersion!==1||!Number.isSafeInteger(budget.windowStart)||!Number.isSafeInteger(budget.count)||budget.count<0||!Number.isSafeInteger(budget.sourceBytes)||budget.sourceBytes<0)fail('IDENTITY_CONFLICT','Managed guidance accounting is unsupported; preserve it');
-   if(this.now()-budget.windowStart>=3600000)budget={formatVersion:1,windowStart:this.now(),count:0,sourceBytes:0};
-   if(budget.count>=policy.resources.maximumPreparationsPerHour)return {loaded:true,scope:true,observed:false,source:this.kernel.ref(config.contextId,sourceId),reason:'GUIDANCE_INTERVAL_BUDGET'};
-   budget.count++;budget.sourceBytes+=policy.resources.maximumSourceBytes+1;replacePrivate(budgetPath,canonical(budget)+'\n');
-   const result=this.domain('guidance.refresh',{contextId:config.contextId,expectedRevision:this.revision(config.contextId),idempotencyKey:'managed-guidance-refresh:'+digest([sourceId,metadata,policy.revision]),sourceId});
+   const result=this.guidanceRequest('guidance.refresh',config,[sourceId,metadata,policy.revision],{sourceId},policy);
+   if(!result)return {loaded:true,scope:true,observed:false,source:this.kernel.ref(config.contextId,sourceId),reason:'GUIDANCE_INTERVAL_BUDGET'};
    this.guidanceSources.set(sourceId,{metadata,result});
   }
   const result=this.guidanceSources.get(sourceId)?.result??old;
