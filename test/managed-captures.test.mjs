@@ -95,7 +95,17 @@ test('automatic retirement streams frozen generations through the existing nativ
  const resumed=await f.producer.execute({contextId:f.contextId,id:next.value.id});assert.equal(resumed.operation.state,'succeeded');assert.equal(readFileSync(join(nextOutput,'continued.txt'),'utf8'),'retained next task');
 });
 
-test('a short final native window uses remaining campaign time without resetting its deadline',async t=>{
+test('non-Darwin managed output supports inspection but refuses native effects without publishing or removing files',{skip:process.platform==='darwin'},async t=>{
+ const f=await fixture(t),observed=await f.inspect(),plan=await f.plan(observed);
+ assert.equal(observed.snapshot.coverage,'complete');assert.equal(observed.snapshot.files,1);
+ const before=f.store.read(f.contextId).context.revision;
+ await assert.rejects(applyCaptureCohort(f.root,plan,f.domain),error=>error.code==='CAPABILITY_UNAVAILABLE'&&error.retry==='never');
+ assert.equal(f.store.read(f.contextId).context.revision,before,'Unsupported effects publish no pending disposition');
+ assert.equal(await retainedCapture(f.root,f.target,f.domain),undefined);
+ assert.equal(readFileSync(join(f.output,'old/a.jar'),'utf8'),'obsolete');assert.equal(readFileSync(join(f.output,'keeper.txt'),'utf8'),'retained');
+});
+
+test('a short final native window uses remaining campaign time without resetting its deadline',{skip:process.platform!=='darwin'},async t=>{
  const f=await preparedAutomatic(t),{ManagedRetirement}=await import('../runtime/managed-retirement.mjs'),worker=new ManagedRetirement(f.engine,f.domain);t.after(()=>worker.close());
  const current=worker.current.bind(worker);let originalDeadline;
  worker.current=(...args)=>{const basis=current(...args),state=worker.state(f.contextId,f.run.id);if(state?.state==='planned'&&state.calls===0){originalDeadline=state.deadline;f.engine.now=()=>originalDeadline-55000;assert.ok(55000<basis.frame.limits.maximumMillis);assert.ok(55000>basis.frame.limits.recoveryReserveMillis);}return basis;};
@@ -108,13 +118,13 @@ test('automatic retirement holds a changed frozen member and cannot adopt pre-ex
  const existing=await preparedAutomatic(t,{preexisting:true}),blocked=new ManagedRetirement(existing.engine,existing.domain);t.after(()=>blocked.close());await assert.rejects(blocked.reconcile(),/empty-output observation/);assert.equal(readFileSync(join(existing.output,'legacy.txt'),'utf8'),'Existing bytes are not automatically adopted');assert.equal(await retainedCapture(existing.root,existing.target,existing.domain),undefined);
 });
 
-test('automatic next-generation preparation failure cannot recount the completed prior generation',async t=>{
+test('automatic next-generation preparation failure cannot recount the completed prior generation',{skip:process.platform!=='darwin'},async t=>{
  const f=await preparedAutomatic(t,{files:3}),{ManagedRetirement}=await import('../runtime/managed-retirement.mjs'),worker=new ManagedRetirement(f.engine,f.domain);t.after(()=>worker.close());
  const original=worker.generation.bind(worker);let calls=0,remainingPath;worker.generation=(...args)=>{if(++calls===2){remainingPath=worker.originalSnapshot(args[0]).snapshot;remainingPath=withCohortIndex(remainingPath,db=>db.prepare('SELECT path FROM members WHERE position>=? ORDER BY position LIMIT 1').get(args[1].cursor).path);writeFileSync(remainingPath,'A changed remaining original');}return original(...args);};
  await assert.rejects(worker.reconcile(),/frozen producer member changed/);const state=worker.state(f.contextId,f.run.id);assert.equal(state.state,'held');assert.equal(state.confirmed,2);assert.equal(state.observedConfirmed,2,'The prior native completion must not be added a second time during the next preparation failure');assert.equal(readFileSync(remainingPath,'utf8'),'A changed remaining original');
 });
 
-test('separately recovered original native completion settles managed status without another dispatch',async t=>{
+test('separately recovered original native completion settles managed status without another dispatch',{skip:process.platform!=='darwin'},async t=>{
  const f=await preparedAutomatic(t),{ManagedRetirement}=await import('../runtime/managed-retirement.mjs');let lost=false;
  const domain=async(method,input)=>{const value=await f.domain(method,input);if(!lost&&method==='graph.transact'&&input.idempotencyKey.endsWith(':cohort-effect')){lost=true;throw new DomainError('OUTCOME_UNKNOWN','Owned lost acknowledgment after committed native effect evidence','reconcile');}return value;};
  const worker=new ManagedRetirement(f.engine,domain);t.after(()=>worker.close());await assert.rejects(worker.reconcile(),/Owned lost acknowledgment/);const held=worker.state(f.contextId,f.run.id);assert.equal(held.state,'held');assert.equal(held.observedConfirmed,1);assert.equal(held.confirmed,0);
@@ -127,10 +137,13 @@ test('automatic reader admission hold rests unchanged and reopens only after act
  const f=await preparedAutomatic(t),{ManagedRetirement}=await import('../runtime/managed-retirement.mjs'),worker=new ManagedRetirement(f.engine,f.domain);t.after(()=>worker.close());
  const readerId=randomUUID();f.write('participation.claim',{id:readerId,session:f.session,work:f.target,role:'read',resources:[{kind:'checkout',checkoutId:f.stream.checkoutId,generation:1,components:['generated','old'],recursive:true}],evidence:f.evidence});
  await assert.rejects(worker.reconcile(),/known reader/);const blocked=worker.state(f.contextId,f.run.id);assert.equal(blocked.effect,'none');assert.equal(blocked.operationId,undefined);const revision=f.store.read(f.contextId).context.revision;await worker.reconcile();assert.equal(f.store.read(f.contextId).context.revision,revision,'An unchanged admission hold must not poll or replace itself');
- f.write('participation.release',{id:readerId,session:f.session,operations:[],evidence:f.evidence});await worker.reconcile();assert.equal(worker.state(f.contextId,f.run.id).state,'complete');assert.equal(existsSync(join(f.output,'old/a.jar')),false);assert.equal(readFileSync(join(f.output,'keeper.txt'),'utf8'),'retained');
+ f.write('participation.release',{id:readerId,session:f.session,operations:[],evidence:f.evidence});
+ if(process.platform==='darwin'){await worker.reconcile();assert.equal(worker.state(f.contextId,f.run.id).state,'complete');assert.equal(existsSync(join(f.output,'old/a.jar')),false);}
+ else {await assert.rejects(worker.reconcile(),error=>error.code==='CAPABILITY_UNAVAILABLE');assert.equal(readFileSync(join(f.output,'old/a.jar'),'utf8'),'obsolete');assert.equal(await retainedCapture(f.root,f.target,f.domain),undefined);}
+ assert.equal(readFileSync(join(f.output,'keeper.txt'),'utf8'),'retained');
 });
 
-test('a later accepted root release starts a distinct scope and carries prior native counters',async t=>{
+test('a later accepted root release starts a distinct scope and carries prior native counters',{skip:process.platform!=='darwin'},async t=>{
  const f=await preparedAutomatic(t,{dualRoots:true}),{ManagedRetirement}=await import('../runtime/managed-retirement.mjs'),worker=new ManagedRetirement(f.engine,f.domain);t.after(()=>worker.close());await worker.reconcile();
  const first=worker.state(f.contextId,f.run.id);assert.equal(first.state,'complete');assert.equal(first.confirmed,1);assert.deepEqual(first.coveredRootIds,['old']);assert.equal(readFileSync(join(f.output,'extra/next.jar'),'utf8'),'Later released output');
  const snapshot=f.store.read(f.contextId),head=structuredClone(snapshot.controlState.workHeads[snapshot.controlState.currentWorkHeads[f.target.incidentId].id].value);head.artifactFrontier[0].roots.find(root=>root.id==='extra').disposition='transient';head.artifactFrontier[0].roots.find(root=>root.id==='extra').reason='The later useful review completed; this distinct original root is now released';
@@ -182,7 +195,7 @@ test('managed policy withdrawal and a late cooperative writer cannot be bypassed
 
 test('a same-object locator move preserves history but never retargets an already planned physical operation',async t=>{
  const f=await fixture(t),snapshot=await f.inspect(),plan=await f.plan(snapshot),moved=f.relocate();
- await assert.rejects(applyCaptureCohort(f.root,plan,f.domain),/current artifact locator|Snapshot root|namespace changed/);
+ await assert.rejects(applyCaptureCohort(f.root,plan,f.domain),process.platform==='darwin'?/current artifact locator|Snapshot root|namespace changed/:error=>error.code==='CAPABILITY_UNAVAILABLE');
  assert.equal(readFileSync(join(moved.path,'old/a.jar'),'utf8'),'obsolete');assert.equal(await retainedCapture(f.root,f.target,f.domain),undefined);
 });
 
@@ -245,7 +258,7 @@ test('current evidence head drives bounded preparation and fences stale native e
  const sealTime=Date.parse(snapshot.controlState.streamRuns[run.id].recordedAt);assert.equal(f.write('stream.configure',{stream:{...f.stream,revision:2,retention:{...f.stream.retention,minimumGraceMillis:1000}}}).ok,true);
  engine.now=()=>sealTime+1;await engine.reconcile();assert.equal(f.store.read(f.contextId).controlState.managedEvents['lifecycle:'+run.id].value.state,'grace');assert.equal(engine.nextDelay(),999);engine.now=()=>sealTime+1001;await engine.reconcile();assert.equal(f.store.read(f.contextId).controlState.managedEvents['lifecycle:'+run.id].value.state,'prepared');
  const original=f.store.read(f.contextId).controlState.incidents[f.target.incidentId].value;assert.equal(f.write('incident.update',{incidentId:f.target.incidentId,incident:{...original,purpose:'Changed actual consumer purpose'},evidence:f.evidence}).ok,true);await engine.reconcile();prepared=f.store.read(f.contextId).controlState.managedEvents['lifecycle:'+run.id];assert.equal(prepared.value.state,'held');assert.match(prepared.value.holds.join(' '),/current evidence head/);
- const stale=f.call('artifact.resolve',{contextId:f.contextId,id:f.binding.ref.id,effect:'retire',review:permit});assert.equal(stale.ok,true);assert.equal(stale.value.admitted,false);assert.match(stale.value.reasons.join(' '),/Prepared lifecycle meaning changed/);await assert.rejects(applyCaptureCohort(f.root,guardedPlan,f.domain),/Prepared lifecycle meaning changed/);
+ const stale=f.call('artifact.resolve',{contextId:f.contextId,id:f.binding.ref.id,effect:'retire',review:permit});assert.equal(stale.ok,true);assert.equal(stale.value.admitted,false);assert.match(stale.value.reasons.join(' '),/Prepared lifecycle meaning changed/);await assert.rejects(applyCaptureCohort(f.root,guardedPlan,f.domain),process.platform==='darwin'?/Prepared lifecycle meaning changed/:error=>error.code==='CAPABILITY_UNAVAILABLE');
  // A policy refresh or daemon restart cannot reset the already spent hourly
  // preparation budget. Disabling clears a due grace/rate timer as well.
  engine.now=()=>Date.now();assert.equal(f.write('managed.configure',{policy:{...f.hostPolicy,revision:2,resources:{...f.hostPolicy.resources,maximumPreparationsPerHour:1}}}).ok,true);config.policyDigest=f.store.read(f.contextId).controlState.managedPolicies.current.digest;
