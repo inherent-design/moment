@@ -16,6 +16,7 @@ import {managedHookContractDigest} from '../runtime/managed-hooks.mjs';
 import {publishPrivate} from '../runtime/private-files.mjs';
 import {createService} from '../runtime/service.mjs';
 import {readJsonInput} from '../runtime/input.mjs';
+import {ManagedHost} from '../runtime/managed-host.mjs';
 
 function fixture(t){
  const root=mkdtempSync(join(tmpdir(),'moment-hook-intake-'));
@@ -24,6 +25,44 @@ function fixture(t){
  return {root,directory,lock:join(directory,'.writer')};
 }
 const input=()=>({id:randomUUID(),configurationDigest:digest('owned-hook-config'),event:{hook_event_name:'PostToolUse',session_id:'owned-native-session'}});
+const protocolHost=(root,observeCurrent=async()=>({accepted:true,hookOutput:{}}))=>Object.assign(Object.create(ManagedHost.prototype),{root,intakeProblems:new Map(),closed:false,observeCurrent});
+
+test('a live callback acknowledging a listed event does not leave a phantom recovery hold',async t=>{
+ const f=fixture(t),first=input(),second=input(),observed=[];const firstPath=await enqueueManagedHook(f.root,first),secondPath=await enqueueManagedHook(f.root,second);void firstPath;
+ let enterFirst,enterSecond,releaseFirst,releaseSecond;const enteredFirst=new Promise(r=>enterFirst=r),enteredSecond=new Promise(r=>enterSecond=r),firstGate=new Promise(r=>releaseFirst=r),secondGate=new Promise(r=>releaseSecond=r);
+ const host=protocolHost(f.root,async value=>{observed.push(value.id);if(value.id===first.id){enterFirst();await firstGate;}else{enterSecond();await secondGate;}return {accepted:true,hookOutput:{}};});
+ try{
+  const live=host.observe(second).then(()=>acknowledgeManagedHook(secondPath,second));await enteredSecond;
+  const recovering=host.recoverIntake();releaseSecond();await enteredFirst;assert.equal(await live,true);releaseFirst();await recovering;
+  assert.deepEqual(observed,[second.id,first.id]);assert.equal(host.status().pendingEvents,0);assert.equal(host.status().heldEvents,0);assert.deepEqual(host.status().diagnostics,[]);
+  await host.recoverIntake();assert.equal(host.status().heldEvents,0);
+ }finally{releaseFirst();releaseSecond();}
+});
+
+test('an ENOENT raised by domain observation remains held with its original event',async t=>{
+ const f=fixture(t),event=input(),path=await enqueueManagedHook(f.root,event),host=protocolHost(f.root,async()=>{throw Object.assign(Error('Owned domain input is missing'),{code:'ENOENT'});});
+ await host.recoverIntake();assert.equal(host.status().pendingEvents,1);assert.equal(host.status().heldEvents,1);assert.equal(host.status().diagnostics[0].code,'ENOENT');assert.deepEqual(readManagedHook(path),event);
+});
+
+test('actual exclusive publication is busy observation, not a full queue or a persistent recovery fault',async t=>{
+ const f=fixture(t),event=input(),host=protocolHost(f.root,async()=>assert.fail('No partial publication may be observed')),original=fs.linkSync;let during,persisted,seen=false;
+ fs.linkSync=(from,to,...args)=>{const result=original(from,to,...args);if(to.includes('/event-')){seen=true;during=host.status();host.recoverIntake();persisted=host.intakeProblem;}return result;};syncBuiltinESMExports();
+ try{await enqueueManagedHook(f.root,event);}finally{fs.linkSync=original;syncBuiltinESMExports();}
+ assert.equal(seen,true);assert.equal(during.diagnostics[0].code,'REVISION_CONFLICT');assert.match(during.diagnostics[0].message,/publication/);assert.equal(persisted,undefined);
+ assert.equal(host.status().pendingEvents,1);assert.deepEqual(host.status().diagnostics,[]);
+});
+
+test('orphan publication state and unexpected intake entries remain explicit refusals',async t=>{
+ const f=fixture(t),host=protocolHost(f.root),name='event-0000000000000001-'+'0'.repeat(64)+'.json.'+randomUUID()+'.publishing';
+ writeFileSync(join(f.directory,name),'{}',{mode:0o600});assert.equal(host.status().diagnostics[0].code,'LIMIT_EXCEEDED');assert.equal(existsSync(join(f.directory,name)),true);
+ fs.unlinkSync(join(f.directory,name));writeFileSync(join(f.directory,'unknown-input'),'{}',{mode:0o600});mkdirSync(f.lock,{mode:0o700});assert.equal(host.status().diagnostics[0].code,'LIMIT_EXCEEDED');assert.equal(existsSync(join(f.directory,'unknown-input')),true);
+});
+
+test('an actual hook reports uncertain publication without calling it a one-second writer wait',async t=>{
+ const f=fixture(t);configureHook(f);const staged=join(f.directory,'event-0000000000000001-'+'0'.repeat(64)+'.json.'+randomUUID()+'.publishing');writeFileSync(staged,'{}',{mode:0o600});
+ const result=await runHook(f,{hook_event_name:'PostToolUse',session_id:'owned-uncertain-publication'});assert.equal(result.code,0,JSON.stringify(result));
+ const message=JSON.parse(result.stdout).systemMessage;assert.match(message,/during intake.*REVISION_CONFLICT.*Reason:.*publication/);assert.doesNotMatch(message,/stayed busy for one second/);assert.equal(existsSync(staged),true);assert.equal(existsSync(join(f.directory,'.sequence.json')),false);
+});
 
 test('a consumer cannot remove an enumerated event while a publisher holds the admission fence',async t=>{
  const f=fixture(t),first=input(),second=input(),path=await enqueueManagedHook(f.root,first),original=fs.lstatSync;

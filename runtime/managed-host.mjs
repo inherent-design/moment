@@ -42,13 +42,16 @@ export class ManagedHost {
  async recoverIntake(){
    try{const rows=pendingManagedHooks(this.root);this.intakeProblem=undefined;for(const row of rows){
     if(this.closed)break;if(this.intakeProblems.has(row.path))continue;
-    try{const input=readManagedHook(row.path);await this.observe(managedHookDelivery(row.path,input));acknowledgeManagedHook(row.path,input);}
+    try{
+     let input;try{input=readManagedHook(row.path);}catch(error){if(error.code==='ENOENT')continue;throw error;}
+     await this.observe(managedHookDelivery(row.path,input));acknowledgeManagedHook(row.path,input);
+    }
     catch(error){this.intakeProblems.set(row.path,{code:error.code??'IO_ERROR',message:error.message});}
-   }}catch(error){this.intakeProblem={code:error.code??'IO_ERROR',message:error.message};}
+   }}catch(error){if(error.code==='REVISION_CONFLICT'&&error.details?.reasonCode==='native-hook-publication')return;this.intakeProblem={code:error.code??'IO_ERROR',message:error.message};}
  }
  status(){
-  let pendingEvents=0,problem;try{pendingEvents=pendingManagedHooks(this.root).length;}catch(error){problem={code:error.code??'IO_ERROR',message:error.message};}
-  const diagnostics=[...(problem?[problem]:[]),...(this.intakeProblem?[this.intakeProblem]:[]),...(this.configurationProblem?[this.configurationProblem]:[]),...this.intakeProblems.values()].slice(0,8).map(value=>({code:String(value.code).slice(0,128),message:String(value.message).slice(0,256),recovery:'Preserve the retained native event and reconcile its original identity; do not repeat the user operation'}));
+  let pendingEvents=0,problem;try{pendingEvents=pendingManagedHooks(this.root).length;}catch(error){problem={code:error.code??'IO_ERROR',message:error.message,publication:error.details?.reasonCode==='native-hook-publication'};}
+  const diagnostics=[...(problem?[problem]:[]),...(this.intakeProblem?[this.intakeProblem]:[]),...(this.configurationProblem?[this.configurationProblem]:[]),...this.intakeProblems.values()].slice(0,8).map(value=>({code:String(value.code).slice(0,128),message:String(value.message).slice(0,256),recovery:value.publication?'Read status after the intake writer settles; preserve uncertain publication state and do not repeat the user operation':'Preserve the retained native event and reconcile its original identity; do not repeat the user operation'}));
   return {pendingEvents,heldEvents:this.intakeProblems.size,maximumPendingEvents:64,diagnostics,...(this.engine?{lifecycle:this.engine.status()}:{} )};
  }
  reconcileConfiguration(){

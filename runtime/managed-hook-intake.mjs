@@ -1,11 +1,17 @@
 import {mkdirSync,lstatSync,opendirSync,rmdirSync,unlinkSync} from 'node:fs';
 import {join,basename,dirname} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {canonical,digest,fail} from './json.mjs';
+import {canonical,digest,fail,DomainError} from './json.mjs';
 import {readPrivateJson,publishPrivate,replacePrivate} from './private-files.mjs';
 
 const managedHookIntakeLimits=Object.freeze({entries:64,recordBytes:131072,totalBytes:8388608});
 export const managedHookIntakeDirectory=root=>join(root,'runtime','managed-hook-intake');
+const stagedName=/^(?:\.sequence\.json|event-[0-9]{16}-[a-f0-9]{64}\.json)\.[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.publishing$/;
+function publicationInProgress(path){
+ let s;try{s=lstatSync(join(path,'.writer'));}catch(error){if(error.code==='ENOENT')return false;throw error;}
+ if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||s.mode&0o077)fail('IDENTITY_CONFLICT','Native hook intake writer is not a private owned directory');
+ const error=new DomainError('REVISION_CONFLICT','Native hook publication is in progress or uncertain; retain its original private state','refresh');error.details={reasonCode:'native-hook-publication'};throw error;
+}
 function directory(root){
  const path=managedHookIntakeDirectory(root);mkdirSync(path,{recursive:true,mode:0o700});
  const s=lstatSync(path);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||s.mode&0o077)fail('IDENTITY_CONFLICT','Native hook intake requires its private owned directory');return path;
@@ -14,11 +20,25 @@ function entries(path){
  const rows=[],dir=opendirSync(path);let bytes=0;
  try{let entry;while((entry=dir.readSync())){
   if(entry.name==='.writer'||entry.name==='.sequence.json')continue;
+  if(stagedName.test(entry.name)){
+   const staged=join(path,entry.name);let s;try{s=lstatSync(staged);}catch(error){if(error.code==='ENOENT')continue;throw error;}
+   if(!s.isFile()||s.isSymbolicLink()||s.uid!==process.getuid()||s.mode&0o077||![1,2].includes(s.nlink)||s.size>managedHookIntakeLimits.recordBytes)fail('IDENTITY_CONFLICT','Native hook publication has unsupported private state');
+   publicationInProgress(path);
+   // The publisher may have removed its alias and released the fence after
+   // our stat. An alias still present without that fence is an explicit hold.
+   try{lstatSync(staged);}catch(error){if(error.code==='ENOENT')continue;throw error;}
+   fail('LIMIT_EXCEEDED','Native hook intake contains unsupported retained publication state; reconcile it before accepting more');
+  }
   if(rows.length>=managedHookIntakeLimits.entries||!/^event-[0-9]{16}-[a-f0-9]{64}\.json$/.test(entry.name)||!entry.isFile())fail('LIMIT_EXCEEDED','Native hook intake contains full or unsupported retained state; reconcile it before accepting more');
   const filename=join(path,entry.name);let s;
   // This is an observational directory scan. A cooperating consumer can
   // acknowledge a name after readdir; keep scanning the surviving entries.
   try{s=lstatSync(filename);}catch(error){if(error.code==='ENOENT')continue;throw error;}
+  if(!s.isFile()||s.isSymbolicLink()||s.uid!==process.getuid()||s.mode&0o077||s.size>managedHookIntakeLimits.recordBytes)fail('IDENTITY_CONFLICT','Native hook intake has an unsupported retained entry');
+  if(s.nlink===2){
+   publicationInProgress(path);let current;try{current=lstatSync(filename);}catch(error){if(error.code==='ENOENT')continue;throw error;}
+   if(current.dev!==s.dev||current.ino!==s.ino)fail('IDENTITY_CONFLICT','Native hook identity changed after publication');s=current;
+  }
   if(!s.isFile()||s.isSymbolicLink()||s.uid!==process.getuid()||s.mode&0o077||s.nlink!==1||s.size>managedHookIntakeLimits.recordBytes)fail('IDENTITY_CONFLICT','Native hook intake has an unsupported retained entry');
   bytes+=s.size;if(bytes>managedHookIntakeLimits.totalBytes)fail('LIMIT_EXCEEDED','Native hook intake byte capacity is full');rows.push({path:filename,size:s.size,ordinal:Number(entry.name.slice(6,22))});
  }}finally{dir.closeSync();}return {rows,bytes};
