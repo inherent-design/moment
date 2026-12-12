@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdtempSync,mkdirSync,rmSync,rmdirSync,readFileSync,lstatSync,symlinkSync,existsSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
+import {digest} from '../runtime/json.mjs';
+import {enqueueManagedHook,pendingManagedHooks,readManagedHook} from '../runtime/managed-hook-intake.mjs';
+import {managedHookContractDigest} from '../runtime/managed-hooks.mjs';
+import {publishPrivate} from '../runtime/private-files.mjs';
+
+function fixture(t){
+ const root=mkdtempSync(join(tmpdir(),'moment-hook-intake-'));
+ const directory=join(root,'runtime','managed-hook-intake');mkdirSync(directory,{recursive:true,mode:0o700});
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ return {root,directory,lock:join(directory,'.writer')};
+}
+const input=()=>({id:randomUUID(),configurationDigest:digest('owned-hook-config'),event:{hook_event_name:'PostToolUse',session_id:'owned-native-session'}});
+
+test('concurrent native hook processes wait for intake and retain unique events exactly once',async t=>{
+ const f=fixture(t),events=Array.from({length:4},input);mkdirSync(f.lock,{mode:0o700});
+ const module=new URL('../runtime/managed-hook-intake.mjs',import.meta.url).href;
+ const script=`import {enqueueManagedHook} from ${JSON.stringify(module)};
+ process.send({ready:true});
+ process.once('message',async()=>{
+  process.send({attempt:true});
+  try{const path=await enqueueManagedHook(process.argv[1],JSON.parse(process.argv[2]));process.send({ok:true,path});}
+  catch(error){process.send({ok:false,code:error.code,message:error.message});}
+  finally{process.disconnect();}
+ });`;
+ const children=[...events,events[0],events[1]].map(event=>{
+  const child=spawn(process.execPath,['--input-type=module','-e',script,f.root,JSON.stringify(event)],{stdio:['ignore','ignore','pipe','ipc']});
+  let stderr='';child.stderr.on('data',part=>stderr+=part);
+  const ready=new Promise(resolve=>child.on('message',value=>{if(value.ready)resolve();}));
+  const attempt=new Promise(resolve=>child.on('message',value=>{if(value.attempt)resolve();}));
+  let result;child.on('message',value=>{if('ok' in value)result=value;});
+  const terminal=new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',code=>resolve({code,result,stderr}));});
+  return {child,ready,attempt,terminal};
+ });
+ const timeout=setTimeout(()=>{for(const {child} of children)child.kill('SIGKILL');},10000);
+ try{
+  await Promise.all(children.map(row=>row.ready));for(const {child} of children)child.send({start:true});
+  await Promise.all(children.map(row=>row.attempt));await delay(100);rmdirSync(f.lock);
+  const results=await Promise.all(children.map(row=>row.terminal));
+  assert.ok(results.every(row=>row.code===0&&row.result?.ok),JSON.stringify(results));
+  const rows=pendingManagedHooks(f.root);assert.equal(rows.length,4);
+  assert.deepEqual(rows.map(row=>row.ordinal),[1,2,3,4]);
+  assert.deepEqual(rows.map(row=>readManagedHook(row.path).id).sort(),events.map(event=>event.id).sort());
+  assert.equal(JSON.parse(readFileSync(join(f.directory,'.sequence.json'),'utf8')).sequence,4);
+ }finally{clearTimeout(timeout);for(const {child} of children)if(child.exitCode===null)child.kill('SIGKILL');await Promise.allSettled(children.map(row=>row.terminal));}
+});
+
+test('a retained intake writer times out without stealing its lock or admitting an event',async t=>{
+ const f=fixture(t);mkdirSync(f.lock,{mode:0o700});const before=lstatSync(f.lock);
+ const started=performance.now();
+ await assert.rejects(async()=>enqueueManagedHook(f.root,input()),{code:'REVISION_CONFLICT'});
+ assert.ok(performance.now()-started>=900,'Contention must receive the bounded wait before refusal');
+ assert.equal(lstatSync(f.lock).ino,before.ino);assert.deepEqual(pendingManagedHooks(f.root),[]);
+ assert.throws(()=>readFileSync(join(f.directory,'.sequence.json')),{code:'ENOENT'});
+});
+
+test('intake refuses a substituted writer instead of following or removing it',async t=>{
+ const f=fixture(t),other=join(f.root,'other');mkdirSync(other);symlinkSync(other,f.lock);
+ await assert.rejects(enqueueManagedHook(f.root,input()),{code:'IDENTITY_CONFLICT'});
+ assert.equal(lstatSync(f.lock).isSymbolicLink(),true);assert.deepEqual(pendingManagedHooks(f.root),[]);
+});
+
+test('actual hook distinguishes unadmitted contention and retains an available terminal event without a service',async t=>{
+ const f=fixture(t);publishPrivate(join(f.root,'registry.json'),JSON.stringify({formatVersion:1,systemId:randomUUID(),projects:[]}));
+ const config={formatVersion:1,hostId:randomUUID(),contextId:randomUUID(),runtimeId:'codex',contractDigest:managedHookContractDigest,codexHome:join(f.root,'codex'),enabled:true,policyDigest:digest('owned-policy')};
+ publishPrivate(join(f.root,'runtime','managed-host.json'),JSON.stringify(config));mkdirSync(f.lock,{mode:0o700});
+ const run=()=>new Promise((resolve,reject)=>{
+  const child=spawn(process.execPath,[new URL('../runtime/managed-hook.mjs',import.meta.url).pathname],{env:{...process.env,MOMENT_HOME:f.root,MOMENT_SESSION_KIND:'work'},stdio:['pipe','pipe','pipe']});
+  let stdout='',stderr='';child.stdout.on('data',part=>stdout+=part);child.stderr.on('data',part=>stderr+=part);
+  const timeout=setTimeout(()=>child.kill('SIGKILL'),5000);
+  child.once('error',reject);child.once('close',code=>{clearTimeout(timeout);resolve({code,stdout,stderr});});
+  child.stdin.end(JSON.stringify({session_id:'owned-terminal-session',hook_event_name:'SessionEnd',hook_event_id:'original-native-end'}));
+ });
+ const refused=await run();assert.equal(refused.code,0,refused.stderr);
+ assert.match(JSON.parse(refused.stdout).systemMessage,/could not save this hook event.*writer stayed busy.*REVISION_CONFLICT/);
+ assert.deepEqual(pendingManagedHooks(f.root),[]);rmdirSync(f.lock);
+ const admitted=await run();assert.equal(admitted.code,0,admitted.stderr);assert.deepEqual(JSON.parse(admitted.stdout),{});
+ assert.equal(pendingManagedHooks(f.root).length,1);assert.equal(readManagedHook(pendingManagedHooks(f.root)[0].path).event.hook_event_id,'original-native-end');
+ assert.equal(existsSync(join(f.root,'runtime','store.sqlite')),false);assert.equal(existsSync(join(f.root,'runtime','service.log')),false);
+});

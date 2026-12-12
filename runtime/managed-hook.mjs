@@ -7,6 +7,7 @@ import {managedHookContractDigest} from './managed-hooks.mjs';
 import {readPrivateJson} from './private-files.mjs';
 import {enqueueManagedHook,acknowledgeManagedHook,managedHookDelivery} from './managed-hook-intake.mjs';
 
+let stage='configuration';
 async function run(){
  // Exclusion can only reduce capture. Internal providers also disable hooks in
  // their actual private native configuration; this is additional protection.
@@ -23,7 +24,7 @@ async function run(){
  if(raw.tool_response!==undefined)event.toolResultDigest=digest(raw.tool_response);
  const identity=typeof event.hook_event_id==='string'?digest([config.hostId,event.session_id,event.agent_id??null,event.hook_event_name,event.hook_event_id]).slice(7,39):undefined;
  const input={id:identity?`${identity.slice(0,8)}-${identity.slice(8,12)}-${identity.slice(12,16)}-${identity.slice(16,20)}-${identity.slice(20)}`:randomUUID(),configurationDigest:digest(config),event};
- const path=enqueueManagedHook(home.root,input);
+ stage='intake';const path=await enqueueManagedHook(home.root,input);stage='delivery';
  // These native callbacks have a three-second limit. Durability is the only
  // synchronous promise: never start/wait for a daemon or model at this edge.
  if(['SessionEnd','Interrupt'].includes(event.hook_event_name))return {};
@@ -35,4 +36,4 @@ async function run(){
  acknowledgeManagedHook(path,input);return result.value.hookOutput;
 }
 try{console.log(JSON.stringify(await run()));}
-catch(error){console.log(JSON.stringify({systemMessage:'Moment automatic continuity is unavailable ('+(error.code??'INPUT_ERROR')+'); continue the conversation and inspect managed status.'}));}
+catch(error){console.log(JSON.stringify({systemMessage:stage==='intake'&&error.code==='REVISION_CONFLICT'?'Moment could not save this hook event: its intake writer stayed busy for one second (REVISION_CONFLICT). Continue the conversation; inspect the intake writer before retrying continuity. Do not repeat the user operation.':'Moment automatic continuity is unavailable ('+(error.code??'INPUT_ERROR')+'); continue the conversation and inspect managed status.'}));}

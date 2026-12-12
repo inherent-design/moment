@@ -251,9 +251,9 @@ test('hook recovery keeps original ordering, deduplicates exact delivery and can
  const f=fixture(t);mkdirSync(join(f.directory,'runtime'));const config={formatVersion:1,hostId:randomUUID(),contextId:f.contextId,runtimeId:'codex',contractDigest:digest('hook'),codexHome:join(f.directory,'owned-codex'),enabled:true,policyDigest:digest(f.policy)};
  publishPrivate(join(f.directory,'runtime/managed-host.json'),JSON.stringify(config));
  const first={id:randomUUID(),configurationDigest:digest(config),event:{hook_event_name:'SessionStart',session_id:f.session.sessionId,cwd:f.directory}},prompt={id:randomUUID(),configurationDigest:digest(config),event:{hook_event_name:'UserPromptSubmit',session_id:f.session.sessionId,prompt:'The admitted new preference.'}};
- const path=enqueueManagedHook(f.directory,first);assert.equal(enqueueManagedHook(f.directory,first),path);enqueueManagedHook(f.directory,prompt);
+ const path=await enqueueManagedHook(f.directory,first);assert.equal(await enqueueManagedHook(f.directory,first),path);await enqueueManagedHook(f.directory,prompt);
  assert.deepEqual(pendingManagedHooks(f.directory).map(row=>readManagedHook(row.path).id),[first.id,prompt.id]);
- assert.throws(()=>enqueueManagedHook(f.directory,{...first,event:{...first.event,cwd:'/different'}}),{code:'IDENTITY_CONFLICT'});
+ await assert.rejects(enqueueManagedHook(f.directory,{...first,event:{...first.event,cwd:'/different'}}),{code:'IDENTITY_CONFLICT'});
  const memory=new SessionMemory(join(f.directory,'memory.sqlite'),f.systemId),host=new ManagedHost(f.directory,{kernel:f.kernel,memory,memoryWorker:{wake:()=>{}},principalId:f.ownerId});t.after(async()=>{await host.close();memory.close();});
  const until=Date.now()+3000;while(pendingManagedHooks(f.directory).length&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,10));
  assert.equal(pendingManagedHooks(f.directory).length,0,JSON.stringify(host.status()));assert.equal(memory.read({session:f.session}).observedThrough,1);
@@ -263,12 +263,12 @@ test('hook recovery keeps original ordering, deduplicates exact delivery and can
  const oldRead=memory.read;memory.read=()=>assert.fail('Metadata coordination must not retrieve originals');assert.equal(memory.focusState(f.session).exists,true);assert.equal(f.kernel.managed.nativeFocus(f.session),0);memory.read=oldRead;
 });
 
-test('native intake refuses full and uncertain-writer queues while retaining every original',t=>{
+test('native intake refuses full and uncertain-writer queues while retaining every original',async t=>{
  const f=setup(t);mkdirSync(join(f.directory,'runtime'));const make=()=>({id:randomUUID(),configurationDigest:digest('config'),event:{hook_event_name:'SessionEnd',session_id:randomUUID()}});
- const original=make(),path=enqueueManagedHook(f.directory,original);
- for(let i=1;i<64;i++)enqueueManagedHook(f.directory,make());
- assert.equal(pendingManagedHooks(f.directory).length,64);assert.throws(()=>enqueueManagedHook(f.directory,make()),{code:'LIMIT_EXCEEDED'});assert.equal(enqueueManagedHook(f.directory,original),path);
- const lock=join(f.directory,'runtime/managed-hook-intake/.writer');mkdirSync(lock,{mode:0o700});assert.throws(()=>enqueueManagedHook(f.directory,make()),{code:'REVISION_CONFLICT'});
+ const original=make(),path=await enqueueManagedHook(f.directory,original);
+ for(let i=1;i<64;i++)await enqueueManagedHook(f.directory,make());
+ assert.equal(pendingManagedHooks(f.directory).length,64);await assert.rejects(enqueueManagedHook(f.directory,make()),{code:'LIMIT_EXCEEDED'});assert.equal(await enqueueManagedHook(f.directory,original),path);
+ const lock=join(f.directory,'runtime/managed-hook-intake/.writer');mkdirSync(lock,{mode:0o700});await assert.rejects(enqueueManagedHook(f.directory,make()),{code:'REVISION_CONFLICT'});
  assert.equal(pendingManagedHooks(f.directory).length,64);acknowledgeManagedHook(path,original);assert.equal(pendingManagedHooks(f.directory).length,63);
 });
 
@@ -326,10 +326,10 @@ test('retained native sessions do not consume the finite producer processing slo
 test('an admitted old hook cannot reopen explicit closure; a later queued native start can resume',async t=>{
  const f=fixture(t);assert.equal(f.write('session.attach',{observation:f.observation}).ok,true);mkdirSync(join(f.directory,'runtime'));const config={formatVersion:1,hostId:f.observation.hostId,contextId:f.contextId,runtimeId:'codex',contractDigest:digest('hook'),codexHome:join(f.directory,'owned-codex'),enabled:true,policyDigest:digest(f.policy)};publishPrivate(join(f.directory,'runtime/managed-host.json'),JSON.stringify(config));
  const memory=new SessionMemory(join(f.directory,'memory.sqlite'),f.systemId),host=new ManagedHost(f.directory,{kernel:f.kernel,memory,memoryWorker:{wake:()=>assert.fail('No prompt/model')},principalId:f.ownerId});t.after(async()=>{await host.close();memory.close();});
- const input={id:randomUUID(),configurationDigest:digest(config),event:{hook_event_name:'SessionStart',session_id:f.session.sessionId}},path=enqueueManagedHook(f.directory,input);
+ const input={id:randomUUID(),configurationDigest:digest(config),event:{hook_event_name:'SessionStart',session_id:f.session.sessionId}},path=await enqueueManagedHook(f.directory,input);
  const closed=f.write('session.close',{session:f.session,operations:[],reason:'Explicit owner closure before old queue recovery'});assert.equal(closed.ok,true);assert.equal(closed.value.closedAtEventOrdinal,1);
  const stale=await host.observe(managedHookDelivery(path,input));assert.equal(stale.accepted,false);assert.equal(host.session(f.contextId,f.session).lifecycle,'closed');assert.equal(memory.focusState(f.session).exists,false);
- const fresh={...input,id:randomUUID()},newPath=enqueueManagedHook(f.directory,fresh);const resumed=await host.observe(managedHookDelivery(newPath,fresh));assert.equal(resumed.accepted,true);assert.equal(resumed.session.lifecycle,'active');assert.equal(memory.focusState(f.session).subscription.enabled,true);
+ const fresh={...input,id:randomUUID()},newPath=await enqueueManagedHook(f.directory,fresh);const resumed=await host.observe(managedHookDelivery(newPath,fresh));assert.equal(resumed.accepted,true);assert.equal(resumed.session.lifecycle,'active');assert.equal(memory.focusState(f.session).subscription.enabled,true);
 });
 
 

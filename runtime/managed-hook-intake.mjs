@@ -1,5 +1,6 @@
 import {mkdirSync,lstatSync,opendirSync,rmdirSync,unlinkSync} from 'node:fs';
 import {join,basename} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
 import {canonical,digest,fail} from './json.mjs';
 import {readPrivateJson,publishPrivate,replacePrivate} from './private-files.mjs';
 
@@ -19,10 +20,20 @@ function entries(path){
   bytes+=s.size;if(bytes>managedHookIntakeLimits.totalBytes)fail('LIMIT_EXCEEDED','Native hook intake byte capacity is full');rows.push({path:filename,size:s.size,ordinal:Number(entry.name.slice(6,22))});
  }}finally{dir.closeSync();}return {rows,bytes};
 }
-export function enqueueManagedHook(root,input){
+export async function enqueueManagedHook(root,input){
  if(Buffer.byteLength(canonical(input))+256>managedHookIntakeLimits.recordBytes)fail('LIMIT_EXCEEDED','Native hook event exceeds its retained input bound');
  const path=directory(root),lock=join(path,'.writer');
- try{mkdirSync(lock,{mode:0o700});}catch(error){if(error.code==='EEXIST')fail('REVISION_CONFLICT','Native hook intake has a current or uncertain writer; this event was not admitted','refresh');throw error;}
+ // Native callbacks are separate processes and routinely overlap. Wait only
+ // before admission, within the native hook deadline; never steal a retained
+ // lock, replay a mutation or replace an event after a possible publication.
+ const deadline=performance.now()+1000;
+ for(let attempt=0;;attempt++){
+  if(attempt>0&&performance.now()>=deadline)fail('REVISION_CONFLICT','Native hook intake writer stayed busy for one second; this event was not admitted','refresh');
+  try{mkdirSync(lock,{mode:0o700});break;}catch(error){if(error.code!=='EEXIST')throw error;}
+  try{const s=lstatSync(lock);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||s.mode&0o077)fail('IDENTITY_CONFLICT','Native hook intake writer is not a private owned directory');}catch(error){if(error.code==='ENOENT')continue;throw error;}
+  const remaining=deadline-performance.now();
+  if(remaining>0)await delay(Math.min(10,remaining));
+ }
  const held=lstatSync(lock);
  try{
   const suffix='-'+digest([input.configurationDigest,input.id]).slice(7)+'.json',selected=entries(path),existing=selected.rows.find(row=>row.path.endsWith(suffix));
