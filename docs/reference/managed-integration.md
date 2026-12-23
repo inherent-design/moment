@@ -341,15 +341,27 @@ moment stop
 
 Require confirmed retirement; a stop acknowledgment alone is insufficient. If the current launcher is incompatible with the running service, use the retained matching installation and inspect its status. Do not remove sockets, ownership records, or databases to force a cutover.
 
-For an installation managed by pnpm, install the selected public preview and regenerate the owned entry using that installation:
+For an installation managed by pnpm, install the exact release and check which launcher your shell selects.
 
 ```sh
-pnpm add --global @inherent.design/moment@preview
-moment connect --codex-home "$HOME/.codex" --moment-home "$HOME/.local/share/moment"
-moment connect --codex-home "$HOME/.codex" --moment-home "$HOME/.local/share/moment" --apply
+pnpm add --global @inherent.design/moment@0.2.0-preview.18
+command -v moment
+moment version
 ```
 
-Review the preview before applying. These roots are examples for the standard local installation; use the actual roots if configured elsewhere. A separately installed wrapper or checkout may precede the global package on `PATH`. Check `command -v moment` and invoke the intended installed CLI explicitly when necessary. The `connect` command requires the pinned Node.js runtime.
+Confirm `Moment 0.2.0-preview.18` before updating MCP. If a wrapper or checkout comes first on `PATH`, select the intended launcher explicitly. For a different version or a release age restriction, see [installation](../../README.md#install).
+
+Preview the registration using the actual Codex and Moment homes. These examples use the standard locations and require the pinned Node.js runtime.
+
+```sh
+moment connect --codex-home "$HOME/.codex" --moment-home "$HOME/.local/share/moment"
+```
+
+Check the launcher and store in the preview before applying.
+
+```sh
+moment connect --codex-home "$HOME/.codex" --moment-home "$HOME/.local/share/moment" --apply
+```
 
 Recreate each affected Moment bridge through the client's supported MCP reconnection, or close and reopen the TUI. The first domain call starts the matching shared service on demand. Verify the discovered catalog and an actual authorized read, such as attaching to known work and reading its continuation. A reload acknowledgment or a tool list alone does not prove a successful domain read. Existing work, saved policy, and credentials remain in the selected store; never reinitialize that store to resolve a version mismatch.
 

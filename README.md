@@ -9,11 +9,13 @@ Use Moment from the command line, a [typed client](docs/reference/protocol.md#us
 Moment is a preview for macOS and Linux. Use Node.js 26.13.0 and pnpm 12.18.0, the versions in [mise.toml](mise.toml). The service hasn't been qualified on Windows. Some capture operations require macOS.
 
 ```sh
-pnpm add --global @inherent.design/moment@preview
+pnpm add --global @inherent.design/moment@0.2.0-preview.18
 moment version
 moment status
 moment --help
 ```
+
+Look for `Moment 0.2.0-preview.18`. Soon after publication, pnpm can select an older version for `@preview` under its [minimum release age](https://pnpm.io/settings/dependency-resolution#minimumreleaseage) policy. If your policy requires a wait, install after that interval. If the command reports another version, check `command -v moment` before connecting a client.
 
 On a fresh installation, expect **Moment is stopped**. These checks leave an empty home alone. You can [connect Codex](#connect-codex) now or run `moment start` to initialize the store and start the service yourself. Installing the package leaves existing launchers, client settings, and session memory preferences alone.
 

@@ -25,6 +25,8 @@ mise -E security exec -- pnpm security:scan
 
 When the release changes the public journey, save a short note in `.github/releases/<package-version>.md`. Lead with what changed for callers. Include migration steps and link to the matching tag for details. The GitHub publisher places this note above the qualified source and archive digests. A version without its own note keeps the publication details alone.
 
+Match the versions in the [install](../../README.md#install), [upgrade](../reference/managed-integration.md#updating-moment), and [client](../reference/protocol.md#use-the-javascript-client) examples to the release. After publication, try both the tag and the exact version in fresh homes. Compare the installed versions with the registry and test the documented commands. A package manager can select an earlier preview while a new version is inside its release age window.
+
 Review the final diff, commit the release inputs, and qualify that exact revision.
 
 ```sh

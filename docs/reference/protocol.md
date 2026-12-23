@@ -34,7 +34,7 @@ Owner-local `memory.*` operations use a separate session store. `memory.configur
 
 ### Use the JavaScript client
 
-In a project that depends on `@inherent.design/moment@preview`, import `createClient` from `@inherent.design/moment/client`. Use the absolute home shown by `moment status --details`. Start the matching service first. This client never starts a service.
+Add `@inherent.design/moment` to the project at the same version as the [installed CLI](../../README.md#install). For this release, run `pnpm add --save-exact @inherent.design/moment@0.2.0-preview.18`. Import `createClient` from `@inherent.design/moment/client`. Use the absolute home shown by `moment status --details`. Start the matching service first. This client never starts a service.
 
 ```js
 import { createClient } from '@inherent.design/moment/client';
