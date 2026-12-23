@@ -6,8 +6,9 @@ import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import {upgradeHost,inspectUpgradeGuards,switchCurrent,clientProcesses,renderUpgradeScript,reconcileProducer} from '../scripts/upgrade-host.mjs';
+import {upgradeHost,inspectUpgradeGuards,switchCurrent,clientProcesses,renderUpgradeScript,reconcileProducer,selectProducerBasis} from '../scripts/upgrade-host.mjs';
 import {canonical,digest} from '../runtime/json.mjs';
+import {NativeLabor} from '../runtime/native-labor.mjs';
 import {fileURLToPath} from 'node:url';
 
 const archive=Buffer.from('Owned fixture archive'),release={name:'@inherent.design/moment',version:'0.2.0-preview.7',supportedFrom:['0.2.0-preview.5','0.2.0-preview.7'],sha256:createHash('sha256').update(archive).digest('hex'),integrity:'sha512-'+createHash('sha512').update(archive).digest('base64'),catalogDigest:'sha256:fixture'};
@@ -34,10 +35,77 @@ test('single upgrade stages exact archive, switches once and preserves hooks/pol
  assert.ok(f.calls.indexOf('preview')<f.calls.indexOf('stop'));assert.ok(f.calls.indexOf('stop')<f.calls.indexOf('apply'));assert.equal(f.calls.filter(x=>x==='stop').length,1);
  assert.equal(existsSync(join(f.cli,'upgrade.lock')),false);
 });
+test('managed hooks, foreground calls and active setup writers prevent a partial operator cutover',async t=>{
+ const census=['31 node /a/runtime/managed-hook.mjs Stop','32 node /a/runtime/cli.mjs captures reconcile',
+  '33 node /a/runtime/cli.mjs managed setup','34 node /a/runtime/managed-service.mjs','35 node /a/runtime/cli.mjs mcp'].join('\n');
+ assert.deepEqual(clientProcesses(census,35).map(row=>row.pid),[31,32,33]);
+ for(const name of ['runtime/.managed-setup.lock','.project-association.lock']){
+  const f=fixture(t);mkdirSync(join(f.moment,name));
+  await assert.rejects(upgradeHost(release,f.options),/active or uncertain writer/);
+  assert.deepEqual(f.calls,['ps']);assert.equal(readlinkSync(f.link),f.old);
+ }
+});
 test('upgrade preserves configured managed-host adoption and its exact setup receipt',async t=>{
  const f=fixture(t),paths=['managed-host.json','managed-setup.json'].map(name=>join(f.moment,'runtime',name));
  for(const path of paths)writeFileSync(path,JSON.stringify({owned:'original managed configuration',enabled:false})+'\n',{mode:0o600});
  const before=paths.map(path=>readFileSync(path));await upgradeHost(release,f.options);for(const [i,path]of paths.entries())assert.deepEqual(readFileSync(path),before[i]);
+});
+
+test('a selected refresh checks the original setup, waits for startup work and dispatches at most once',async t=>{
+ for(const mode of ['changed','lost','completed','startup','busy','late-writer','missing-slot'])await t.test(mode,async t=>{
+  const f=fixture(t),path=name=>join(f.moment,'runtime',name+'.json'),hooks=join(f.home,'.codex/hooks.json');
+  const put=(file,value)=>{writeFileSync(file,canonical(value)+'\n',{mode:0o600});return 'sha256:'+createHash('sha256').update(readFileSync(file)).digest('hex');};
+  const policyDigest=digest({example:true}),setupId='effa1208-1590-4bc6-b43b-430c720c4d0f';
+  const expectedHooksDigest=put(hooks,{foreign:true});
+  const expectedConfigurationDigest=put(path('managed-host'),{contextId:'context',enabled:true,hostId:'host',codexHome:join(f.home,'.codex'),policyDigest});
+  const setup={configurationDigest:expectedConfigurationDigest,hooksDigest:expectedHooksDigest,owned:Array(9).fill('fixture')};
+  const expectedSetupDigest=put(path('managed-setup'),setup);
+  const managedRefresh={setupId,expectedConfigurationDigest,expectedSetupDigest,expectedHooksDigest,policyDigest};
+  if(mode==='changed')put(hooks,{foreign:'edit'});
+  let dispatched=0,request;
+  const labor=new NativeLabor(f.moment),dispatch={id:'owned-startup',inputDigest:digest({input:1})};
+  const attempt=upgradeHost({...release,managedRefresh},{...f.options,nativeSettlementMillis:mode==='busy'?0:5000,command(program,args){
+   const reply=value=>({status:0,stdout:JSON.stringify({ok:true,value}),stderr:''});
+   if(args.includes('context.get')&&['startup','busy','late-writer','missing-slot'].includes(mode)){
+    labor.retain(mode==='busy'?'guidance':'memory',dispatch);
+    if(mode!=='busy'){
+     const settle=setImmediate(()=>{
+      if(mode==='missing-slot')return rmSync(labor.path);
+      labor.release('memory',dispatch.id);
+      if(mode==='late-writer')mkdirSync(join(f.moment,'runtime/.managed-setup.lock'));
+     });
+     t.after(()=>clearImmediate(settle));
+    }
+   }
+   if(args.includes('managed.status'))return reply({policy:{enabled:true,digest:policyDigest}});
+   if(!args.includes('setup'))return f.options.command(program,args);
+   request=args[args.indexOf('--file')+1];
+   const input=JSON.parse(readFileSync(request));assert.deepEqual(input.retireHooks,[]);assert.equal(input.id,setupId);
+   if(!args.includes('--apply'))return reply({...setup,state:'planned'});
+   dispatched++;put(path('managed-setup'),{...setup,receipt:path('managed-setup-'+input.id)});
+   return mode==='lost'?{status:1,stdout:'',stderr:'lost'}:reply({...setup,state:'configured'});
+  }});
+  if(mode==='changed'){
+   await assert.rejects(attempt,/changed since review/);assert.equal(dispatched,0);assert.deepEqual(f.calls,['ps']);
+  }else if(['busy','late-writer','missing-slot'].includes(mode)){
+   await assert.rejects(attempt,mode==='busy'?/still busy/:mode==='late-writer'?/active or uncertain writer/:/disappeared/);
+   assert.equal(dispatched,0);assert.equal(request,undefined);assert.equal(readlinkSync(f.link),f.next);
+   if(mode==='busy')assert.deepEqual(JSON.parse(readFileSync(labor.path)).holder,{component:'guidance',dispatchId:dispatch.id,inputDigest:dispatch.inputDigest});
+  }else{
+   if(mode==='lost'){
+    await assert.rejects(attempt,/managed-apply failed/);
+    assert.ok(existsSync(request));assert.ok(existsSync(join(request,'..','managed-refresh-dispatch.json')));
+   }else{
+    const result=await attempt;
+    assert.equal(result.status,'COMPLETE');assert.equal(result.refresh.nativeCoverage,'unobserved');
+    if(mode==='startup'){
+     assert.equal(result.startupLabor.dispatchId,dispatch.id);assert.equal(result.startupLabor.idleObserved,true);
+     assert.equal(f.calls.filter(label=>label==='stop').length,1);assert.equal(f.calls.filter(label=>label==='apply').length,1);
+    }
+   }
+   assert.equal(dispatched,1);assert.equal(readlinkSync(f.link),f.next);
+  }
+ });
 });
 
 test('live clients and registration conflicts refuse without stopping or changing current',async t=>{
@@ -52,6 +120,51 @@ test('wrong registry integrity or archive bytes refuse before cutover',async t=>
 });
 test('a replaced service is not retirement and refuses switching',async t=>{
  const f=fixture(t,{competingService:true});await assert.rejects(upgradeHost(release,f.options),/another service/);assert.equal(readlinkSync(f.link),f.old);assert.ok(!f.calls.includes('apply'));
+});
+test('a local candidate uses the pinned sibling archive offline, isolated from public version stages',async t=>{
+ const f=fixture(t),localArchive=join(f.home,'moment.tgz'),{registry,archive:bytes,...options}=f.options;
+ writeFileSync(localArchive,bytes);
+ const recipient=join(f.cli,'releases',release.version+'-local-'+release.sha256);
+ const result=await upgradeHost(release,{...options,localArchive,command(program,args){
+  if(!args.includes('add'))return options.command(program,args);
+  assert.ok(args.includes('--offline'));assert.equal(args.at(-1),join(recipient,'moment.tgz'));
+  const next=join(recipient,'node_modules/@inherent.design/moment');
+  mkdirSync(next,{recursive:true});writeFileSync(join(next,'package.json'),JSON.stringify({version:release.version}));
+  return {status:0,stdout:'',stderr:''};
+ }});
+ assert.equal(result.status,'COMPLETE');assert.equal(result.source,'local-archive');assert.equal(existsSync(f.recipient),false);
+ const script=join(f.home,'offline script.sh');writeFileSync(script,renderUpgradeScript(release,{localArchive:true}));
+ execFileSync('/bin/bash',['-n',script]);assert.match(readFileSync(script,'utf8'),/process\.argv\[2\]/);
+});
+test('reject missing, changed, linked or mixed local input before staging or stopping',async t=>{
+ const f=fixture(t),localArchive=join(f.home,'moment.tgz'),{registry,archive:bytes,...options}=f.options;
+ await assert.rejects(upgradeHost(release,{...options,localArchive}),/ENOENT/);
+ writeFileSync(localArchive,'bad');
+ await assert.rejects(upgradeHost(release,{...options,localArchive}),/archive differs/);
+ await assert.rejects(upgradeHost(release,{...f.options,localArchive}),/one archive source/);
+ const link=join(f.home,'link.tgz');writeFileSync(localArchive,bytes);symlinkSync(localArchive,link);
+ await assert.rejects(upgradeHost(release,{...options,localArchive:link}),/ELOOP/);
+ assert.equal(f.calls.includes('stop'),false);assert.equal(readlinkSync(f.link),f.old);
+ assert.deepEqual(readdirSync(join(f.cli,'releases')),['0.2.0-preview.5']);
+});
+test('observe a pending accepted stop once, never resend or treat a different service as stopped',async t=>{
+ for(const outcome of ['stopped','replaced','uncertain','wrong-request']){
+  const f=fixture(t);let observations=0;
+  const attempt=upgradeHost(release,{...f.options,command(program,args){
+   const result=f.options.command(program,args);
+   const as=(value,status=0)=>({...result,status,stdout:JSON.stringify({ok:true,value})});
+   if(args.includes('stop'))return as({accepted:true,instanceId:outcome==='wrong-request'?'stranger':'before',retired:false,health:{state:'ready',instanceId:'before'}},1);
+   if(args.includes('status')&&!args.includes('housekeeping')){
+    const {value}=JSON.parse(result.stdout);return as({...value,health:{...value.health,instanceId:'before'}});
+   }
+   return result;
+  },inspectStoppedService:async()=>{observations++;return outcome==='replaced'?{state:'ready',instanceId:'other'}:{state:outcome};}});
+  if(outcome==='stopped'){
+   const settled=await attempt;assert.equal(settled.status,'COMPLETE');
+   assert.equal(JSON.parse(readFileSync(join(settled.run,'old-stop-settlement.json'))).instanceId,'before');
+  }else{await assert.rejects(attempt,/different service|uncertain|attributable/);assert.equal(readlinkSync(f.link),f.old);}
+  assert.equal(observations,outcome==='wrong-request'?0:1);assert.equal(f.calls.filter(s=>s==='stop').length,1);
+ }
 });
 test('post-switch failure retains exact partial state and never rolls a database back or retries the write',async t=>{
  const f=fixture(t,{fail:'apply'});await assert.rejects(upgradeHost(release,f.options),/apply failed/);assert.equal(readlinkSync(f.link),f.next);assert.equal(f.calls.filter(x=>x==='apply').length,1);
@@ -69,6 +182,51 @@ test('metadata preflight preserves native labor, capture and managed reservation
 });
 test('an initialized context-only store without incident controls remains a valid upgrade recipient',t=>{
  const f=fixture(t);rmSync(join(f.moment,'incidents'),{recursive:true});assert.deepEqual(inspectUpgradeGuards(f.moment),{incidentControls:0,unsettled:false});
+});
+test('upgrade distinguishes managed service lifetime from CLI users of the service',()=>{
+ const commands=['start','restart','show','guidance','stop','list','status','version','serve','tools'];
+ const census=commands.map((command,i)=>(i+1)+' node /a/runtime/cli.mjs '+command).join('\n');
+ assert.deepEqual(clientProcesses(census,0).map(row=>row.pid),[1,2,3,4,5,6]);
+});
+test('a pending publication blocks upgrade before stop, even without a live hook process',async t=>{
+ for(const name of ['.writer','.sequence.json.00000000-0000-4000-8000-000000000001.publishing','.event-v2-'+'a'.repeat(64),'.counter-v2-'+'d'.repeat(64),'.admission.sqlite-journal','unknown']){
+  const f=fixture(t),inbox=join(f.moment,'runtime/managed-hook-intake'),file=join(inbox,name);
+  mkdirSync(inbox,{mode:0o700});
+  if(name==='.writer')mkdirSync(file,{mode:0o700});else writeFileSync(file,'unsettled',{mode:0o600});
+  await assert.rejects(upgradeHost(release,f.options),/hook intake/i);
+  assert.equal(readlinkSync(f.link),f.old);assert.equal(f.calls.includes('stop'),false);
+  assert.deepEqual(readdirSync(inbox),[name]);if(name!=='.writer')assert.equal(readFileSync(file,'utf8'),'unsettled');
+ }
+});
+test('the final pre-switch check preserves a late intake marker after the old stop',async t=>{
+ const f=fixture(t),inbox=join(f.moment,'runtime/managed-hook-intake');
+ await assert.rejects(upgradeHost(release,{...f.options,command(program,args){
+  const result=f.options.command(program,args);
+  if(args.includes('stop'))mkdirSync(join(inbox,'.writer'),{recursive:true,mode:0o700});
+  return result;
+ }}),/hook intake/i);
+ assert.equal(f.calls.filter(x=>x==='stop').length,1);
+ assert.equal(readlinkSync(f.link),f.old);assert.deepEqual(readdirSync(inbox),['.writer']);
+});
+test('intake preflight keeps committed rows for the service and refuses inconsistent control metadata',t=>{
+ const f=fixture(t),inbox=join(f.moment,'runtime/managed-hook-intake'),seq=join(inbox,'.sequence.json');
+ mkdirSync(inbox,{mode:0o700});
+ const item={formatVersion:1,ordinal:2,input:{id:'saved',configurationDigest:digest('fixture'),event:{hook_event_name:'Stop'}}};
+ const path=join(inbox,'event-0000000000000002-'+digest([item.input.configurationDigest,item.input.id]).slice(7)+'.json');
+ const raw=canonical(item)+'\n';
+ writeFileSync(path,raw,{mode:0o600});
+ const refuse=()=>assert.throws(()=>inspectUpgradeGuards(f.moment),/hook intake/i);
+ refuse();
+ for(const bad of ['{','{"sequence":1}','{"sequence":2,"other":0}','{"sequence":2,"eventDigest":[]}']){
+  writeFileSync(seq,bad,{mode:0o600});refuse();
+ }
+ writeFileSync(seq,'{"sequence":2}');inspectUpgradeGuards(f.moment);
+ const gate=join(inbox,'.admission.sqlite');
+ writeFileSync(gate,'',{mode:0o600});
+ const counter=canonical({sequence:2,eventDigest:'sha256:'+createHash('sha256').update(raw).digest('hex')});
+ writeFileSync(seq,counter);inspectUpgradeGuards(f.moment);
+ writeFileSync(gate,'unexpected');refuse();
+ assert.equal(readFileSync(seq,'utf8'),counter);assert.equal(readFileSync(path,'utf8'),raw);
 });
 test('ordinary Finder metadata is preserved, while a linked incident entry refuses',t=>{
  const f=fixture(t),metadata=join(f.moment,'incidents/.DS_Store');writeFileSync(metadata,'owned Finder metadata');inspectUpgradeGuards(f.moment);assert.equal(readFileSync(metadata,'utf8'),'owned Finder metadata');
@@ -88,6 +246,21 @@ function producerFixture(t){
  const hash=path=>createHash('sha256').update(readFileSync(path)).digest('hex'),expected={configurationSha256:hash(configPath),stateSha256:hash(statePath),qualificationPath:proofPath,qualificationSha256:hash(proofPath)};
  return {...f,configuration,state,sourceDigest,configPath,statePath,expected,run,build:fileURLToPath(new URL('../',import.meta.url))};
 }
+test('only an explicit epoch baseline can absorb idle restart telemetry',t=>{
+ const f=producerFixture(t),epochBaseline=join(f.home,'original.json');
+ f.state.epoch.digest=digest({original:true});
+ writeFileSync(epochBaseline,canonical(f.state));
+ const expected={...f.expected,stateSha256:createHash('sha256').update(readFileSync(epochBaseline)).digest('hex')};
+ const next={...f.state,epoch:{ownerPid:2,digest:digest({new:true}),files:[]}};
+ writeFileSync(f.statePath,canonical(next));
+ assert.throws(()=>selectProducerBasis(f.moment,expected,f.run),/changed/);
+ const selected=selectProducerBasis(f.moment,{...expected,epochBaseline},f.run);
+ assert.equal(selected.stateSha256,createHash('sha256').update(canonical(next)).digest('hex'));
+ for(const change of [{children:[]},{pending:true},{epoch:{...next.epoch,files:['pending']}},{admissionRevision:33}]){
+  writeFileSync(f.statePath,canonical({...next,...change}));
+  assert.throws(()=>selectProducerBasis(f.moment,{...expected,epochBaseline},f.run),/idle epoch|beyond restart telemetry/);
+ }
+});
 test('explicit producer reconciliation preserves original runs and changes only qualified bindings',async t=>{
  const f=producerFixture(t),steps=[];await reconcileProducer(f.moment,f.build,f.expected,f.sourceDigest,f.run,step=>steps.push(step));
  assert.deepEqual(steps,['disabled','state-rebound','enabled']);

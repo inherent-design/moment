@@ -3,8 +3,7 @@ import {join} from 'node:path';
 import {readJsonInput} from './input.mjs';
 import {inspectHome} from './home.mjs';
 import {digest} from './json.mjs';
-import {managedHookContractDigest} from './managed-hooks.mjs';
-import {readPrivateJson} from './private-files.mjs';
+import {managedHookContractDigest,readManagedHostConfig} from './managed-hooks.mjs';
 import {enqueueManagedHook,acknowledgeManagedHook,managedHookDelivery} from './managed-hook-intake.mjs';
 
 let stage='configuration';
@@ -13,8 +12,8 @@ async function run(){
  // their actual private native configuration; this is additional protection.
  if(['internal','test','private','unknown'].includes(process.env.MOMENT_SESSION_KIND))return {};
  const home=inspectHome();if(!home.registry)return {};
- let config;try{config=readPrivateJson(join(home.root,'runtime/managed-host.json'),65536);}catch(error){if(error.code==='ENOENT')return {};throw error;}
- if(!config.enabled||config.contractDigest!==managedHookContractDigest)return {};
+ const config=readManagedHostConfig(join(home.root,'runtime/managed-host.json'));
+ if(!config?.enabled||config.contractDigest!==managedHookContractDigest)return {};
  // Native callbacks can wrap a bounded tool reply more than once. This
  // transient envelope is separate from the unchanged retained/RPC bounds.
  stage='input';const raw=await readJsonInput('-',{maximumBytes:8388608});
@@ -51,6 +50,14 @@ try{console.log(JSON.stringify(await run()));}
 catch(error){
  const code=error.code??'INPUT_ERROR';
  const reason=String(error.message??'No diagnostic reason was supplied').replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,256);
- const systemMessage=stage==='intake'&&code==='REVISION_CONFLICT'&&error.message==='Native hook intake writer stayed busy for one second; this event was not admitted'?'Moment could not save this hook event: its intake writer stayed busy for one second (REVISION_CONFLICT). Continue the conversation; inspect the intake writer before retrying continuity. Do not repeat the user operation.':stage==='input'&&code==='LIMIT_EXCEEDED'&&error.message==='JSON input exceeds the 8 MiB byte limit'?'Moment native hook input exceeded its 8 MiB envelope; this event was not saved (LIMIT_EXCEEDED). Continue the conversation; do not repeat the user operation.':stage==='delivery'?'Moment saved this hook event, but live context delivery is unavailable ('+code+'). Reason: '+reason+'. Continue the conversation; inspect managed status without repeating the user operation.':'Moment automatic continuity is unavailable during '+stage+' ('+code+'). Reason: '+reason+'. Continue the conversation and inspect managed status without repeating the user operation.';
+ const next='Continue the conversation. Check moment managed status. Do not repeat the user operation.';
+ let systemMessage;
+ if(stage==='intake'&&code==='REVISION_CONFLICT'&&error.message==='Native hook intake writer stayed busy for one second; this event was not admitted')
+  systemMessage='Moment could not save this hook event because the intake writer stayed busy for one second (REVISION_CONFLICT). '+next;
+ else if(stage==='input'&&code==='LIMIT_EXCEEDED'&&error.message==='JSON input exceeds the 8 MiB byte limit')
+  systemMessage='Moment native hook input exceeded 8 MiB. This event was not saved (LIMIT_EXCEEDED). Continue the conversation. Do not repeat the user operation.';
+ else if(stage==='delivery')
+  systemMessage='Moment saved this hook event, but live context delivery is unavailable ('+code+'). Reason: '+reason+'. '+next;
+ else systemMessage='Moment automatic continuity is unavailable during '+stage+' ('+code+'). Reason: '+reason+'. '+next;
  console.log(JSON.stringify({systemMessage}));
 }

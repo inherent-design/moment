@@ -43,7 +43,8 @@ export class CaptureAssessmentRuntime {
     this.configPath=join(root,'runtime/capture-assessment.json');this.statePath=join(directory(root),'budget.json');
     this.state={state:'disabled',reason:'Capture assessment is not configured'};
     this.onConfigurationSignal=()=>this.reload();this.configurationSignals=()=>[{path:this.configPath,notify:this.onConfigurationSignal}];this.signals=new MetadataSignals({automatic:watchFiles});this.signals.select(this.configurationSignals());
-    if(watchFiles)try{this.configWatcher=watch(join(root,'runtime'),(_type,name)=>{if(name?.toString()==='capture-assessment.json')this.reload();}).on('error',()=>{this.watchIssue='Configuration notifications unavailable; bounded metadata reconciliation remains active';});}
+    // Darwin can block the event loop on FSEvents teardown. The selected configuration paths already share a metadata timer.
+    if(watchFiles&&process.platform!=='darwin')try{this.configWatcher=watch(join(root,'runtime'),(_type,name)=>{if(name?.toString()==='capture-assessment.json')this.reload();}).on('error',()=>{this.watchIssue='Configuration notifications unavailable; bounded metadata reconciliation remains active';});}
     catch{this.watchIssue='Configuration notifications unavailable; bounded metadata reconciliation remains active';}
     this.reload();
   }

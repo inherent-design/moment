@@ -585,6 +585,29 @@ law guidance_exact_capture_is_current:
   {Core.guidance_current(True{}, True{}, "d", "d", "ready", "r", "r") == True{} : Bool}
 
 
+law guidance_unobserved_cannot_match:
+  for actual: String
+  for expected: String
+  {Core.guidance_compare(True{}, True{}, False{}, True{}, True{}, actual, expected) == "uncompared" : String}
+
+
+law guidance_other_file_cannot_match:
+  {Core.guidance_compare(True{}, True{}, True{}, False{}, True{}, "d", "d") == "different-file" : String}
+
+
+law transfer_wrong_receiver_refuses_pass:
+  {Core.implementation_transfer(True{}, False{}, True{}, False{}, False{}, "pass") == "mismatch" : String}
+
+
+law transfer_without_evidence_is_pending:
+  for outcome: String
+  {Core.implementation_transfer(True{}, False{}, False{}, True{}, False{}, outcome) == "pending" : String}
+
+
+law transfer_contrary_evidence_survives:
+  {Core.implementation_transfer(True{}, False{}, True{}, True{}, True{}, "pass") == "contested" : String}
+
+
 law guidance_missing_basis_is_not_current:
   for actual: String
   for expected: String

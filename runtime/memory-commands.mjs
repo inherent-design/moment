@@ -88,9 +88,9 @@ export async function runMemoryCommand(args) {
 }
 async function memoryCommand(args) {
   const [operation,...rest]=args;
-  const {options,positionals}=argumentsFor(rest,['--runtime','--session','--maximum-bytes','--sources','--file','--codex-home','--moment-home','--working-set'],['--json','--sets']);
+  const {options,positionals}=argumentsFor(rest,['--runtime','--session','--maximum-bytes','--sources','--file','--codex-home','--moment-home','--working-set','--compare-work'],['--json','--sets']);
   if(positionals.length) fail('INVALID_ARGUMENT','Unexpected memory command arguments');
-  const allowed={on:['--runtime','--session','--json'],off:['--runtime','--session','--json'],read:['--runtime','--session','--maximum-bytes','--sources','--working-set','--sets','--json'],status:['--runtime','--session','--maximum-bytes','--sources','--working-set','--sets','--json'],assessments:['--runtime','--session','--maximum-bytes','--file','--json'],hooks:['--runtime','--session','--codex-home','--moment-home','--json'],hook:['--runtime','--session','--codex-home','--maximum-bytes'],select:['--runtime','--codex-home','--file','--json']};
+  const allowed={on:['--runtime','--session','--json'],off:['--runtime','--session','--json'],read:['--runtime','--session','--maximum-bytes','--sources','--working-set','--compare-work','--sets','--json'],status:['--runtime','--session','--maximum-bytes','--sources','--working-set','--compare-work','--sets','--json'],assessments:['--runtime','--session','--maximum-bytes','--file','--json'],hooks:['--runtime','--session','--codex-home','--moment-home','--json'],hook:['--runtime','--session','--codex-home','--maximum-bytes'],select:['--runtime','--codex-home','--file','--json']};
   const accepted=allowed[operation]??(['focus','configure','observe','rebuild','cancel','reconcile'].includes(operation)?['--file','--json']:[]);
   if(Object.keys(options).some(key=>!accepted.includes(key)))fail('INVALID_ARGUMENT','Unsupported option for memory '+operation);
   const runtimeId=options['--runtime']??'codex',sessionId=options['--session']??process.env.CODEX_THREAD_ID;
@@ -123,7 +123,7 @@ async function memoryCommand(args) {
     }else input={session:{runtimeId,sessionId},...(options['--maximum-bytes']?{maximumBytes:Number(options['--maximum-bytes'])}:{})};
     validateBoundary('memory.assessments.read','input',input);
   } else if(['read','status'].includes(operation)) {
-    input={session:{runtimeId,sessionId},...(options['--maximum-bytes']?{maximumBytes:Number(options['--maximum-bytes'])}:{}),...(options['--sources']?{sourceIds:parseJson(options['--sources'])}:{}),...(options['--working-set']?{workingSetId:options['--working-set']}:{}),...(options['--sets']?{includeWorkingSets:true}:{})};
+    input={session:{runtimeId,sessionId},...(options['--maximum-bytes']?{maximumBytes:Number(options['--maximum-bytes'])}:{}),...(options['--sources']?{sourceIds:parseJson(options['--sources'])}:{}),...(options['--working-set']?{workingSetId:options['--working-set']}:{}),...(options['--sets']?{includeWorkingSets:true}:{}),...(options['--compare-work']?{compareWork:parseJson(options['--compare-work'])}:{})};
     validateBoundary('memory.read','input',input);
   } else {
     if(!options['--file']) fail('INVALID_ARGUMENT','Owner-local memory changes require --file PATH|- with the exact structured input');

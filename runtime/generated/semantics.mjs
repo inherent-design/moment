@@ -3135,6 +3135,14 @@ function $guidance_selected(_explicit_0, _active_0, _located_0, _matches_0) {
   return $Bool_and((_explicit_0 || _active_0), (_x_0 || _x_1));
 }
 
+function $guidance_compare(_present_0, _current_0, _observed_0, _locator_0, _definition_0, _actual_0, _expected_0) {
+  return $Bool_pick(_present_0, $$Bool_pick(_current_0, $$Bool_pick(_observed_0, $$Bool_pick(_locator_0, $$Bool_pick($$Bool_and(_definition_0, $$String_eq(_actual_0, _expected_0)), "matches", "changed"), "different-file"), "uncompared"), "historical"), "unavailable");
+}
+
+function $guidance_transfer(_available_0, _declined_0, _checked_0, _applicable_0, _contrary_0, _outcome_0) {
+  return $Bool_pick(_available_0, $$Bool_pick(_declined_0, "declined", $$Bool_pick(_contrary_0, "contested", $$Bool_pick(_checked_0, $$Bool_pick(_applicable_0, $$Bool_pick($$String_eq(_outcome_0, "pass"), "passed", $$Bool_pick($$String_eq(_outcome_0, "fail"), "failed", "inconclusive")), "mismatch"), "pending"))), "unresolved");
+}
+
 function $guidance_review_size(_count_0) {
   return $Bool_pick((_count_0 === 0), {$: "GuidanceNoSources"}, $$Bool_pick((32 < _count_0), {$: "GuidanceSourceBound"}, {$: "GuidanceSourcesReady"}));
 }
@@ -5134,6 +5142,14 @@ function $guidance_current_1(_present_0, _active_0, _definition_0, _captured_def
   return $guidance_current(_present_0, _active_0, _definition_0, _captured_definition_0, _observation_0, _latest_0, _capture_0);
 }
 
+function $guidance_compare_1(_present_0, _current_0, _observed_0, _locator_0, _definition_0, _actual_0, _expected_0) {
+  return $guidance_compare(_present_0, _current_0, _observed_0, _locator_0, _definition_0, _actual_0, _expected_0);
+}
+
+function $implementation_transfer(_available_0, _declined_0, _checked_0, _applicable_0, _contrary_0, _outcome_0) {
+  return $guidance_transfer(_available_0, _declined_0, _checked_0, _applicable_0, _contrary_0, _outcome_0);
+}
+
 function $guidance_basis_1(_present_0, _actual_0, _expected_0) {
   return $guidance_basis(_present_0, _actual_0, _expected_0);
 }
@@ -6427,6 +6443,8 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "guidance:observation_error": run_lib((a0,a1) => run_loop($guidance_observation_error(str_in(a0),a1)), 2),
   "guidance:some_fold": run_lib((a0,a1) => run_loop($guidance_some_fold(a0,a1)), 2),
   "guidance:selected": run_lib((a0,a1,a2,a3) => run_loop($guidance_selected(a0,a1,a2,a3)), 4),
+  "guidance:compare": run_lib((a0,a1,a2,a3,a4,a5,a6) => str_out(run_loop($guidance_compare(a0,a1,a2,a3,a4,str_in(a5),str_in(a6)))), 7),
+  "guidance:transfer": run_lib((a0,a1,a2,a3,a4,a5) => str_out(run_loop($guidance_transfer(a0,a1,a2,a3,a4,str_in(a5)))), 6),
   "guidance:review_size": run_lib((a0) => run_loop($guidance_review_size(a0)), 1),
   "guidance:review_source": run_lib((a0,a1) => run_loop($guidance_review_source(a0,str_in(a1))), 2),
   "guidance:evidence_fold": run_lib((a0,a1) => run_loop($guidance_evidence_fold(a0,a1)), 2),
@@ -6735,6 +6753,8 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "guidance_review_source": run_lib((a0,a1) => run_loop($guidance_review_source_1(a0,str_in(a1))), 2),
   "guidance_review_bytes": run_lib((a0) => run_loop($guidance_review_bytes_1(a0)), 1),
   "guidance_current": run_lib((a0,a1,a2,a3,a4,a5,a6) => run_loop($guidance_current_1(a0,a1,str_in(a2),str_in(a3),str_in(a4),str_in(a5),str_in(a6))), 7),
+  "guidance_compare": run_lib((a0,a1,a2,a3,a4,a5,a6) => str_out(run_loop($guidance_compare_1(a0,a1,a2,a3,a4,str_in(a5),str_in(a6)))), 7),
+  "implementation_transfer": run_lib((a0,a1,a2,a3,a4,a5) => str_out(run_loop($implementation_transfer(a0,a1,a2,a3,a4,str_in(a5)))), 6),
   "guidance_basis": run_lib((a0,a1,a2) => run_loop($guidance_basis_1(a0,str_in(a1),str_in(a2))), 3),
   "guidance_policy": run_lib((a0,a1,a2,a3) => run_loop($guidance_policy_1(str_in(a0),str_in(a1),str_in(a2),str_in(a3))), 4),
   "guidance_profile": run_lib((a0,a1) => run_loop($guidance_profile_1(a0,a1)), 2),

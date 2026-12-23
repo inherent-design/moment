@@ -71,6 +71,28 @@ def some_fold(values: +List<Bool>, accepted: Bool) -> Bool:
 def selected(explicit: Bool, active: Bool, located: Bool, matches: +List<Bool>) -> Bool:
   Bool.and(Bool.or(explicit, active), Bool.or(Bool.not(located), some_fold(matches, False{})))
 
+# Caller observations compare with an authorized capture. This cannot read a
+# file or confer authority on the caller, the capture, or the suggested action.
+def compare(present: Bool, current: Bool, observed: Bool, locator: Bool, definition: Bool, actual: String, expected: String) -> String:
+  Bool.pick(String, present,
+    Bool.pick(String, current,
+      Bool.pick(String, observed,
+        Bool.pick(String, locator,
+          Bool.pick(String, Bool.and(definition, String.eq(actual, expected)), "matches", "changed"),
+          "different-file"), "uncompared"), "historical"), "unavailable")
+
+# Evidence is about a single finding on one receiving implementation. A
+# decision alone, or a passing result on a donor, cannot establish a pass.
+def transfer(available: Bool, declined: Bool, checked: Bool, applicable: Bool, contrary: Bool, +outcome: String) -> String:
+  Bool.pick(String, available,
+    Bool.pick(String, declined, "declined",
+      Bool.pick(String, contrary, "contested",
+        Bool.pick(String, checked,
+          Bool.pick(String, applicable,
+            Bool.pick(String, String.eq(outcome, "pass"), "passed",
+              Bool.pick(String, String.eq(outcome, "fail"), "failed", "inconclusive")),
+            "mismatch"), "pending"))), "unresolved")
+
 type ReviewSize is Data:
   GuidanceNoSources{}
   GuidanceSourceBound{}

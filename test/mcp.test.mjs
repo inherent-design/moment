@@ -58,7 +58,22 @@ test('SDK negotiates legacy and modern revisions and discovers the exact offline
     const root=join(parent,version),f=await connect(t,root,version);
     assert.equal(f.client.getInstructions(),catalog.instructions);
     const listing=await f.client.listTools();
+    const descriptions=listing.tools.map(tool=>tool.description).join('\n');
+    const describe=name=>listing.tools.find(tool=>tool.name===name).description;
+    assert.match(describe('moment_memory_focus'),/work:null.*guidance:\[\]/);
+    assert.match(describe('moment_memory_read'),/compareWork/);
+    assert.match(describe('moment_guidance_read'),/historical/);
+    assert.match(f.client.getInstructions(),/Discussion, investigation, writing an intent and implementation/);
+    assert.match(f.client.getInstructions(),/OUTCOME_UNKNOWN/);
+    t.diagnostic(JSON.stringify({version,tools:listing.tools.length,instructionBytes:Buffer.byteLength(f.client.getInstructions()),
+      descriptionBytes:Buffer.byteLength(descriptions),listingBytes:Buffer.byteLength(JSON.stringify(listing))}));
     assert.deepEqual(listing.tools.map(tool=>tool.name).sort(),exposedOperations().map(id=>bindingMap.get(id).mcpName).sort());
+    for(const name of ['moment_incident_create','moment_housekeeping_acquire','moment_housekeeping_release']){
+      const {annotations}=listing.tools.find(tool=>tool.name===name);
+      assert.equal(annotations.readOnlyHint,false,name);
+      assert.equal(annotations.destructiveHint,true,name);
+      assert.equal(annotations.idempotentHint,true,name);
+    }
     for(const tool of listing.tools) {
       const binding=[...bindingMap.values()].find(b=>b.mcpName===tool.name);
       assert.deepEqual(tool.inputSchema,binding.inputSchema.document);
@@ -271,7 +286,11 @@ test('every continuity tool executes a connected admitted workflow with native-e
   ]});
   await write('incident.update',{incidentId,incident:{...incident,continuation:[ref(sourceId)]},evidence:{...evidence,sources:[ref(sourceId)]}});
   await equivalent('workspace.attach',{contextId,incidentId});
-  await equivalent('workspace.read',{target:{systemId:system.systemId,contextId,incidentId},detailRefs:[ref(sourceId)]});
+  const readRequest={target:{systemId:system.systemId,contextId,incidentId},detailRefs:[ref(sourceId)]};
+  const fullRead=await equivalent('workspace.read',readRequest);
+  const {directives}=fullRead.instructions,knownDirectiveDigest=directives[0].digest;
+  const reusing=await equivalent('workspace.read',{...readRequest,knownDirectiveDigest});
+  assert.deepEqual(reusing,{...fullRead,instructions:{directives,reusedDigest:knownDirectiveDigest}});
   await equivalent('captures.read',{target:{systemId:system.systemId,contextId,incidentId}});
   const housekeepingId=randomUUID(),housekeepingTarget={systemId:system.systemId,contextId,incidentId:housekeepingId};
   await write('incident.create',{id:housekeepingId,incident:{...incident,purpose:'Owned SDK experiment; parent work remains independent'}});
@@ -291,7 +310,13 @@ test('every continuity tool executes a connected admitted workflow with native-e
   await write('messages.send',{message:{id:messageId,incidentId,recipientId:system.principalId,kind:'notice',summary:'An admitted transition is available for review',detailRefs:[ref(sourceId)]}});
   await equivalent('messages.read',{contextId,limit:20,includeAcknowledged:false});
   await write('messages.ack',{messageIds:[messageId]});
-  await equivalent('prompt.compose',{contextId,incidentId,template:ref(templateId),sourceRefs:[ref(sourceId)],outputSchema:schema,maximumInputBytes:16384});
+  const indexed=await equivalent('workspace.read',{target:{systemId:system.systemId,contextId,incidentId},timeline:{question:'resume'}});
+  const [entry]=indexed.timeline.entries;
+  assert.deepEqual(entry.currentSupport,{asserted:1,withdrawn:0});
+  assert.equal(entry.needsDetail,true);
+  const prompt=await equivalent('prompt.compose',{contextId,incidentId,template:ref(templateId),sourceRefs:[entry.ref],outputSchema:schema,maximumInputBytes:16384});
+  assert.match(prompt.content,/Observed through the actual SDK bridge/);
+  t.diagnostic(JSON.stringify({promptContentBytes:Buffer.byteLength(prompt.content),promptArtifactBytes:Buffer.byteLength(JSON.stringify(prompt))}));
   await equivalent('events.read',{contextId,limit:100,waitMillis:0});
   const memorySession={runtimeId:'sdk-fixture',sessionId:randomUUID()};
   const enrollment=await equivalent('memory.configure',{session:memorySession,expectedRevision:0,idempotencyKey:'sdk-enroll',enabled:true});
@@ -388,4 +413,115 @@ test('the actual SDK bridge retains selected delegate scope, current revocation 
   const missing=await connect(t,root,'2025-06-18','continuity',join(root,'missing.json'));
   const refused=await missing.client.callTool({name:'moment_workspace_attach',arguments:{contextId,incidentId}});
   assert.equal(refused.structuredContent.result.error.code,'UNAUTHENTICATED');assert.equal((await owner.call('context.get',{contextId})).ok,true);
+});
+
+test('timeline through MCP distinguishes a moved programme, inherited intent and a blocked observation',async t=>{
+ const root=mkdtempSync(join(tmpdir(),'moment-mcp-timeline-')),child=await start(root);
+ t.after(async()=>{await stop(child);rmSync(root,{recursive:true,force:true});});
+ const {client}=await connect(t,root),native=createClient(root),contextId=randomUUID(),incidentId=randomUUID();
+ const call=async(method,input)=>{const result=await native.call(method,input);assert.equal(result.ok,true,JSON.stringify(result.error));return result.value;};
+ const systemId=(await call('system.describe',{protocolVersion:'0.1'})).systemId;
+ await call('context.create',{id:contextId,label:'Timeline fixture',bootstrapProfile:'owner-local',idempotencyKey:'bootstrap',limits});
+ let revision=1;
+ const write=async(method,input)=>call(method,{contextId,expectedRevision:revision++,idempotencyKey:randomUUID(),...input});
+ const document={type:'object'},schema={name:'local.timeline',version:'1',digest:digest(document)};
+ await write('schema.publish',{schema,document});
+ const refs=Array.from({length:4},()=>({contextId,systemId,id:randomUUID()}));
+ const target={contextId,systemId,incidentId};
+ const add=async(i,facet,summary,links=[])=>write('graph.transact',{changes:[{kind:'record.put',record:{id:refs[i].id,kind:'atom',schema,
+   value:{kind:'project-timeline/1',subject:'generation/performance',facet,summary,links,report:'raw report '.repeat(360)}}}]});
+ await add(0,'requirement','The pack still requires the original terrain checks.');
+ await add(1,'selection','Former pack #20 selects preparation only.');
+ const prior=(await call('graph.query',{contextId,selector:{ids:[refs[1].id],assertionStatus:'any'},limit:1})).items[0].record;
+ const move={kind:'moved-from',id:prior.ref.id,digest:prior.digest,from:{project:'Terrain pack',portfolio:'pack',slot:'20'},
+   to:{project:'World generator',portfolio:'mod',slot:'1'},survives:[refs[0].id]};
+ await add(2,'selection','Independent mod #1 continues iterative profiling.',[{kind:'supersedes',id:refs[1].id},{kind:'serves',id:refs[0].id},move]);
+ await add(3,'state','Client check blocked on headroom.',[{kind:'qualifies',id:refs[2].id}]);
+ await write('incident.create',{id:incidentId,incident:{...incident,continuation:[...refs].reverse()}});
+ const invoke=async args=>{
+  const response=await client.callTool({name:'moment_workspace_read',arguments:{target,maximumBytes:60000,...args}});
+  assert.equal(response.structuredContent?.result.ok,true,JSON.stringify(response.structuredContent?.result.error??response.content[0]).slice(0,400));
+  assert.deepEqual(JSON.parse(response.content[0].text),response.structuredContent);
+  return response.structuredContent.result.value;
+ };
+ const full=await invoke({}),timeline=await invoke({timeline:{question:'resume'}});
+ assert.equal(full.timeline,undefined);assert.equal(full.records.length,4);
+ assert.deepEqual(timeline.timeline.entries.map(e=>e.ref.id),refs.slice().reverse().map(r=>r.id));
+ assert.deepEqual(timeline.timeline.entries[1].links[2],move);
+ assert.equal(timeline.timeline.entries[2].supersededBy[0],refs[2].id);
+ assert.equal(timeline.timeline.entries[3].supersededBy.length,0);
+ assert.equal(timeline.records.length,0);
+ assert.match(timeline.timeline.guidance,/authority/);
+ const peer=randomUUID();
+ await call('context.create',{id:peer,label:'Unselected project',bootstrapProfile:'owner-local',idempotencyKey:'peer',limits});
+ await call('incident.create',{contextId:peer,id:randomUUID(),incident,expectedRevision:1,idempotencyKey:'other'});
+ assert.deepEqual(await invoke({timeline:{question:'resume'}}),timeline);
+ const earlier=await invoke({timeline:{question:'explain',throughRevision:4}});
+ assert.deepEqual(earlier.timeline.entries.map(e=>e.ref.id),refs.slice(0,2).map(r=>r.id));
+ assert.equal(earlier.timeline.entries[1].supersededBy.length,0);
+ const impact=await invoke({timeline:{question:'impact',focusId:refs[0].id}});
+ assert.equal(impact.timeline.entries[0].ref.id,refs[2].id);
+ const detail=await invoke({target:{systemId,contextId},detailRefs:[refs[2]]});
+ assert.equal(detail.records[0].record.digest,timeline.timeline.entries[1].digest);
+ const combined=await invoke({timeline:{question:'resume',expectedRevision:revision,originalId:refs[2].id}});
+ assert.deepEqual(combined.records,detail.records);
+ const single=await invoke({limit:1,timeline:{question:'resume',originalId:refs[2].id}});
+ assert.deepEqual(single.timeline.entries.map(e=>e.ref),[refs[2]]);
+ assert.equal(single.omittedRefs.length,3);
+ const refused=await client.callTool({name:'moment_workspace_read',arguments:{target,maximumBytes:Buffer.byteLength(JSON.stringify(single))-1,timeline:single.timeline.selection}});
+ assert.equal(refused.structuredContent.result.error.code,'LIMIT_EXCEEDED');
+ const bytes=v=>Buffer.byteLength(JSON.stringify(v));
+ assert.ok(bytes(combined)<bytes(timeline)+bytes(detail));
+ assert.ok(bytes(timeline)<bytes(full));
+ t.diagnostic(JSON.stringify({ordinaryBytes:bytes(full),timelineBytes:bytes(timeline),oneDetailBytes:bytes(detail),combinedBytes:bytes(combined),guidanceBytes:bytes(timeline.timeline.guidance)}));
+});
+
+test('a fresh MCP reader recovers current limits and a historical witness after a crowded handoff',async t=>{
+ const root=mkdtempSync(join(tmpdir(),'moment-head-')),child=await start(root);
+ t.after(async()=>{await stop(child);rmSync(root,{recursive:true,force:true});});
+ const native=createClient(root),contextId=randomUUID(),incidentId=randomUUID();
+ const ok=r=>{assert.equal(r.ok,true,JSON.stringify(r.error));return r.value;};
+ const {systemId}=ok(await native.call('system.describe',{protocolVersion:'0.1'}));
+ const target={systemId,contextId,incidentId},ref=()=>({systemId,contextId,id:randomUUID()});
+ const doc={type:'object'},schema={name:'local.current',version:'1',digest:digest(doc)};
+ const put=(r,value)=>({kind:'record.put',record:{kind:'atom',id:r.id,schema,value}});
+ const mutation=expectedRevision=>({contextId,expectedRevision,idempotencyKey:randomUUID()});
+ ok(await native.call('context.create',{id:contextId,label:'Long history',bootstrapProfile:'owner-local',idempotencyKey:'start',limits}));
+ ok(await native.call('schema.publish',{...mutation(1),schema,document:doc}));
+ const history=Array.from({length:119},ref);
+ ok(await native.call('graph.transact',{...mutation(2),changes:history.map((r,index)=>put(r,{index,state:index===118?'failed':'observed'}))}));
+ ok(await native.call('incident.create',{...mutation(3),id:incidentId,incident:{...incident,continuation:history}}));
+ const read=async(client,args={})=>(await client.callTool({name:'moment_workspace_read',
+   arguments:{target,limit:1,maximumBytes:14000,includeMessages:false,...args}})).structuredContent.result;
+ const writer=(await connect(t,root)).client;
+ const crowded=await read(writer);
+ assert.equal(crowded.error.code,'LIMIT_EXCEEDED');
+ const prior=ok(await read(writer,{maximumBytes:60000}));
+ assert.equal(prior.omittedRefs.length,118);
+ const pages=Array.from({length:4},ref),head=ref();
+ const current={purpose:'Inspect the failed run',limit:'No launch',next:'Verify the witness',witness:history[118],pages};
+ const proposal={...mutation(4),changes:[...pages.map((r,i)=>put(r,{refs:history.slice(i*30,i*30+30)})),put(head,current)]};
+ const published=ok(await native.call('graph.transact',proposal));
+ assert.deepEqual(ok(await native.call('graph.transact',proposal)),published);
+ // Graph publication alone cannot change which continuation a consumer sees.
+ assert.deepEqual(ok(await read(writer,{maximumBytes:60000})).incident.value.continuation,history);
+ const staged=ok(await read(writer,{target:{systemId,contextId},detailRefs:[head]}));
+ assert.deepEqual(staged.records[0].record.value.value,current);
+ const select={...mutation(5),incidentId,incident:{...incident,continuation:[head]},
+   evidence:{sources:[head],artifactDigests:[],method:'Select the verified current account with its retained history'}};
+ const selected=ok(await native.call('incident.update',select));
+ assert.deepEqual(ok(await native.call('incident.update',select)),selected);
+ const stale=await native.call('incident.update',{...select,idempotencyKey:'competing',incident:{...incident,continuation:history}});
+ assert.equal(stale.error.code,'REVISION_CONFLICT');
+ const fresh=(await connect(t,root)).client;
+ const resumed=ok(await read(fresh));
+ assert.deepEqual(resumed.records[0].record.value.value,current);
+ const detail=async r=>ok(await read(fresh,{target:{systemId,contextId},detailRefs:[r]})).records[0].record.value.value;
+ const value=resumed.records[0].record.value.value,refs=[];
+ for(const page of value.pages)refs.push(...(await detail(page)).refs);
+ assert.deepEqual(refs,history);
+ assert.deepEqual(await detail(value.witness),{index:118,state:'failed'});
+ const bytes=v=>Buffer.byteLength(JSON.stringify(v));
+ assert.ok(bytes(resumed)<=14000);
+ t.diagnostic(JSON.stringify({priorBytes:bytes(prior),currentBytes:bytes(resumed),historical:refs.length}));
 });

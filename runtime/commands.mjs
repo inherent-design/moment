@@ -1,12 +1,10 @@
-import { createService } from './service.mjs';
 import { inspectHome } from './home.mjs';
-import { createClient } from './client.mjs';
 import { createManaged } from './managed.mjs';
 import { discoverBindings,validateSurface } from './bindings.mjs';
 import { runMcp } from './mcp.mjs';
 import { createIntegration } from './integration.mjs';
 
-const safe=value=>String(value).replace(/[\x00-\x08\x0b-\x1f\x7f]/g,'');
+export const safe=value=>String(value).replace(/[\x00-\x08\x0b-\x1f\x7f]/g,'');
 export function argumentsFor(args,values=[],flags=[]) {
   const options={},positionals=[];
   for(let i=0;i<args.length;i++) {
@@ -20,10 +18,28 @@ export function argumentsFor(args,values=[],flags=[]) {
   }
   return {options,positionals};
 }
-function reportFault(result,json) {
+export function reportFault(result,json) {
   if(json) console.log(JSON.stringify(result));
   else console.log(safe(`${result.error.message}\n${result.error.retry==='reconcile'?'Reconcile the retained exact request and inspect moment status before retrying.':result.error.retry==='refresh'?'Read the current context or service identity before retrying.':'Check the selected context, credential and current policy with moment agents or the raw call interface.'}`));
   process.exitCode=1;
+}
+
+// Only parsing errors are known to precede dispatch. Keep later failures
+// and uncertain writes out of this invalid-argument path.
+function selection(command,args) {
+  try {
+    if(command==='show') {
+      const {options,positionals}=argumentsFor(args,['--context'],['--details','--json']);
+      if(positionals.length!==1||!options['--context'])throw new Error('Use moment show INCIDENT --context CONTEXT [--details] [--json]');
+      return {options,incidentId:positionals[0]};
+    }
+    const {options,positionals}=argumentsFor(args,['--codex-home','--moment-home'],['--apply','--json']);
+    if(positionals.length)throw new Error('Use explicit --codex-home and --moment-home options');
+    return {options};
+  } catch(error) {
+    if(!args.includes('--json'))throw error;
+    reportFault({ok:false,error:{code:'INVALID_ARGUMENT',message:error.message,retry:'never',details:null}},true);
+  }
 }
 
 /** Returns false only for legacy operator commands owned by cli.mjs. */
@@ -36,8 +52,9 @@ export async function runManagedCommand(args) {
   if(command==='storage') return (await import('./storage-commands.mjs')).runStorageCommand(rest);
   if(command==='guidance') return (await import('./guidance-commands.mjs')).runGuidanceCommand(rest);
   if(['connect','disconnect'].includes(command)) {
-    const {options,positionals}=argumentsFor(rest,['--codex-home','--moment-home'],['--apply','--json']);
-    if(positionals.length) throw new Error('Use explicit --codex-home and --moment-home options');
+    const parsed=selection(command,rest);
+    if(!parsed)return true;
+    const {options}=parsed;
     const result=await createIntegration().reconcile({action:command,codexHome:options['--codex-home'],momentHome:options['--moment-home'],apply:!!options['--apply']});
     validateSurface('IntegrationEnvelope',result);
     if(!result.ok) reportFault(result,options['--json']);
@@ -69,65 +86,25 @@ export async function runManagedCommand(args) {
     if(Buffer.byteLength(bytes)>262144) throw new Error('Discovery exceeds 256 KiB; request fewer operations');
     process.stdout.write(bytes);return true;
   }
-  if(!['status','show','stop'].includes(command)) return false;
-  const {options,positionals}=argumentsFor(rest,['--context'],['--details','--json']);
+  if(['status','list','start','restart','stop','version','--version','tools'].includes(command))
+    return (await import('./operational-commands.mjs')).runOperationalCommand(command,rest);
+  if(command!=='show')return false;
+  const parsed=selection(command,rest);
+  if(!parsed)return true;
+  const {options,incidentId}=parsed;
   const json=options['--json'];
-  if(command==='show'?(positionals.length!==1 || !options['--context']):positionals.length || (command==='stop'&&Object.keys(options).some(k=>k!=='--json'))) throw new Error(command==='show'?'Use moment show INCIDENT --context CONTEXT [--details] [--json]':'Invalid arguments; use moment --help');
-  const service=createService();
-  if(command==='show') {
-    const home=inspectHome();
-    if(!home.registry) {reportFault({ok:false,error:{code:'NOT_FOUND',message:'Selected Moment home has no retained context; select the existing MOMENT_HOME',retry:'never',details:null}},json);return true;}
-    const result=await createManaged().call('workspace.read',{target:{systemId:home.registry.systemId,contextId:options['--context'],incidentId:positionals[0]},includeMessages:false});
-    if(!result.ok) reportFault(result,json);
-    else if(json) console.log(JSON.stringify(result));
-    else {
-      const packet=result.value,incident=packet.incident.value,status={open:'Active',resting:'Resting',completed:'Completed',cancelled:'Cancelled'}[incident.status];
-      console.log(safe(`${status}: ${incident.purpose}`));
-      if(incident.completionCriteria.length) console.log(safe('Completion requires: '+incident.completionCriteria.join('; ')));
-      for(const {record} of packet.records) console.log(safe(typeof record.value.value==='string'?record.value.value:JSON.stringify(record.value)));
-      if(packet.omittedRefs.length) console.log('Some selected detail did not fit. Use --json to inspect omitted references or request selected detail with workspace.read.');
-      if(options['--details']) console.log(JSON.stringify({attachment:packet.attachment,revision:packet.context.revision,catalog:packet.catalog,omittedRefs:packet.omittedRefs},null,2));
-    }
-    return true;
-  }
-  const health=await service.inspect();
-  if(command==='stop') {
-    if(health.state==='stopped') {const report={ok:true,value:{accepted:false,retired:true,health}};validateSurface('StopEnvelope',report);console.log(json?JSON.stringify(report):'Moment is already stopped. Retained work is unchanged.');return true;}
-    if(health.state!=='ready') {reportFault({ok:false,error:{code:'CAPABILITY_UNAVAILABLE',message:health.reason,retry:'reconcile',details:health}},json);return true;}
-    const result=await service.stop(health.instanceId);
-    if(!result.ok) {reportFault(result,json);return true;}
-    const until=performance.now()+10000;let observed;
-    do { observed=await service.inspect();if(observed.state==='stopped' || observed.instanceId && observed.instanceId!==health.instanceId) break;await new Promise(resolve=>setTimeout(resolve,50)); } while(performance.now()<until);
-    const retired=observed.state==='stopped'||observed.instanceId&&observed.instanceId!==health.instanceId;
-    const outcome={accepted:true,instanceId:health.instanceId,retired:!!retired,health:observed};
-    validateSurface('StopEnvelope',{ok:true,value:outcome});
-    if(json) console.log(JSON.stringify({ok:true,value:outcome}));
-    else console.log(retired?'Moment stopped. Pending work and recovery evidence remain retained.':'Stop requested; retirement is not yet confirmed. Run moment status to inspect it.');
-    if(!retired) process.exitCode=1;return true;
-  }
-  const value={health,contexts:[],incidents:[],issues:[]};
-  if(health.state==='ready') {
-    const home=inspectHome(),client=createClient(home.root);
-    const ids=options['--context']?[options['--context']]:[...new Set(home.registry.projects.flatMap(p=>p.contextIds??[]))].slice(0,20);
-    for(const contextId of ids) {
-      const context=await client.call('context.get',{contextId});
-      if(!context.ok) {if(options['--context'] || !['FORBIDDEN','NOT_FOUND'].includes(context.error.code)) value.issues.push(context.error);continue;}
-      value.contexts.push(context.value);
-      const incidents=await client.call('incident.list',{contextId,statuses:['open','resting'],limit:20});
-      if(!incidents.ok) value.issues.push(incidents.error);
-      else {value.incidents.push(...incidents.value.items);if(incidents.value.nextCursor) value.issues.push({code:'LIMIT_EXCEEDED',message:'More visible work is available; select a context and use incident.list',retry:'never',details:null});}
-    }
-  }
-  validateSurface('StatusEnvelope',{ok:true,value});
-  if(json) console.log(JSON.stringify({ok:true,value}));
+  const home=inspectHome();
+  if(!home.registry) {reportFault({ok:false,error:{code:'NOT_FOUND',message:'Selected Moment home has no retained context; select the existing MOMENT_HOME',retry:'never',details:null}},json);return true;}
+  const result=await createManaged().call('workspace.read',{target:{systemId:home.registry.systemId,contextId:options['--context'],incidentId},includeMessages:false});
+  if(!result.ok) reportFault(result,json);
+  else if(json) console.log(JSON.stringify(result));
   else {
-    console.log(safe(`Moment is ${health.state}. ${health.reason}.`));
-    for(const item of value.incidents) console.log(safe(`${item.value.status==='resting'?'Resting':'Active'}: ${item.value.purpose}`));
-    if(health.state==='ready' && !value.incidents.length && !value.issues.length) console.log('No active work was found in the selected central associations. Use --context to inspect an explicit context.');
-    for(const issue of value.issues) console.log(safe(`Some work could not be inspected: ${issue.message}`));
-    if(health.state==='stopped') console.log('A domain tool can start the service, or run moment serve.');
-    if(options['--details']) console.log(JSON.stringify(value,null,2));
+    const packet=result.value,incident=packet.incident.value,status={open:'Active',resting:'Resting',completed:'Completed',cancelled:'Cancelled'}[incident.status];
+    console.log(safe(`${status}: ${incident.purpose}`));
+    if(incident.completionCriteria.length) console.log(safe('Completion requires: '+incident.completionCriteria.join('; ')));
+    for(const {record} of packet.records) console.log(safe(typeof record.value.value==='string'?record.value.value:JSON.stringify(record.value)));
+    if(packet.omittedRefs.length) console.log('Some selected detail did not fit. Use --json to inspect omitted references or request selected detail with workspace.read.');
+    if(options['--details']) console.log(JSON.stringify({attachment:packet.attachment,revision:packet.context.revision,catalog:packet.catalog,omittedRefs:packet.omittedRefs},null,2));
   }
-  if(value.issues.length || !['ready','stopped'].includes(health.state)) process.exitCode=1;
   return true;
 }

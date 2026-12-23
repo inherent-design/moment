@@ -1,0 +1,124 @@
+const overview=`Moment preserves work, evidence, and continuation in a local store.
+
+Check service health
+  moment status [--details] [--json]
+  moment managed status [--json]
+  moment version [--json]
+  moment start | restart | stop [--json]
+
+Find work
+  moment list --context ID [--limit N] [--cursor CURSOR] [--json]
+  moment show INCIDENT --context ID [--details] [--json]
+
+Connect an agent
+  moment agents [operation-id] [--limit N] [--cursor CURSOR]
+  moment tools plan --without SERVER[,SERVER...] [--toml | --json]
+  moment connect | disconnect --codex-home PATH --moment-home PATH [--apply] [--json]
+  moment mcp [--profile continuity|operator]
+
+Use moment help COMMAND for details. Use moment help all for memory, guidance,
+captures, housekeeping, storage, and operator commands.`;
+const topics={
+  managed:`moment managed status [--context ID | --file PATH] [--json]
+Without a selector, check the configured host and hook intake without
+starting the service. Check the writer and retained event after a warning.
+Do not repeat the user operation. An explicit selector can start Moment.
+Use moment help all for setup and producer commands.`,
+  mcp:`moment mcp [--profile continuity|operator]
+Serve an MCP client over standard input and output. Use moment connect
+to preview Codex registration. A domain call can start Moment.`,
+  status:`moment status [--details] [--json]
+Check the selected service without starting it or reading work. Add --details
+for the home, installed and loaded catalogs, and observed instance.
+Use moment list --context ID for work. The explicit compatibility form
+moment status --context ID also reads one page of active and resting work.
+Its JSON includes full purposes. A next cursor means more work is available.`,
+  list:`moment list --context ID [--limit N] [--cursor CURSOR] [--json]
+Read a page of visible active and resting work without starting Moment.
+The default is 8 rows. Request 1 to 100. To continue, use value.nextCursor
+from --json with the same context. Labels are previews. Read the full purpose
+with moment show INCIDENT --context ID.`,
+  show:`moment show INCIDENT --context ID [--details] [--json]
+Read one purpose, completion criteria, and available continuation. This
+domain read can start Moment. Inspect omittedRefs in --json before relying
+on missing details. Reading work does not activate a goal.`,
+  start:`moment start [--json]
+Ensure the selected service is ready. This can initialize a new Moment home.
+Use moment status --details to check the selected home first. If the service
+is already ready, it keeps the current instance.`,
+  stop:`moment stop [--json]
+Request a graceful stop of the observed instance. The owner credential is
+required. Acknowledgement and confirmed retirement are separate. Inspect
+moment status --details before retrying an uncertain request.`,
+  restart:`moment restart [--json]
+Stop the current ready instance gracefully and request readiness only after
+observing a stopped service. Settle current work and close callers first.
+A stopped or uninitialized service requires moment start. This command does
+not update Moment, restart Codex, reload MCP clients, or reset the store.`,
+  tools:`moment tools plan --without SERVER[,SERVER...] [--toml | --json]
+Exclude named MCP servers for a new Codex session. Use configured names.
+--toml prints a Codex profile overlay. --json returns value.config for
+thread/start, thread/fork, or a cold thread/resume. Reapply on each launch
+and verify the thread's tools. This command writes no files, enables no
+servers, and cannot switch tools in an already loaded thread.`,
+  connect:`moment connect --codex-home PATH --moment-home PATH [--apply] [--json]
+Preview the owned Codex registration. Use --apply to save the change.
+Saving configuration does not reload a client or replace a running service.`,
+  disconnect:`moment disconnect --codex-home PATH --moment-home PATH [--apply] [--json]
+Preview removal of the unchanged owned registration. Use --apply to save it.`,
+  version:`moment version [--json]\nRead the installed catalog offline. Check the running service with moment status --details.`,
+  agents:`moment agents [operation-id] [--limit N] [--cursor CURSOR] [--profile continuity|operator]\nRead the installed catalog offline as JSON lines. Select an operation for complete schemas.`,
+};
+const operators=`moment serve runs the service in the foreground. The first domain call can
+start the managed service. Status, version, list, and agents never start it.
+
+Read, enroll, or maintain session memory:
+  moment managed setup --file PATH [--apply] [--json]
+  moment managed hooks --moment-home PATH
+  moment managed produce --file PATH [--json]  (launch an admitted run)
+  moment memory on|off [--runtime ID] [--session ID] [--json]
+  moment memory read|status [--runtime ID] [--session ID] [--maximum-bytes N] [--sources JSON] [--working-set ID] [--compare-work JSON] [--sets] [--json]
+  moment memory assessments [--runtime ID] [--session ID] [--maximum-bytes N] [--json]
+  moment memory assessments --file PATH|- [--json]
+  moment memory configure|focus|observe|rebuild|cancel|reconcile --file PATH|- [--json]
+  moment memory hooks [--runtime ID] [--session ID] [--codex-home PATH] [--moment-home PATH]
+  moment memory hook [--runtime ID] [--session ID] [--codex-home PATH]
+  moment memory select --file PATH|- [--codex-home PATH] [--runtime ID] [--json]
+
+Read or maintain registered guidance:
+  moment guidance setup --context ID [--actions-only|--read-only] [--refs FILE] [--json]
+  moment guidance read --context ID [--location PATH] [--execution ID] [--maximum-bytes N] [--json]
+  moment guidance register|refresh|review --file PATH|- [--json]
+
+Read experiment packages or coordinate bounded work:
+  moment housekeeping --help
+  moment housekeeping status [--job ID] [--proposal DIGEST] [--maximum-bytes N] [--json]
+  moment housekeeping record|enroll|verify|acquire|release --file PATH [--json]
+  moment housekeeping read --context ID --incident ID [--record REF_JSON] [--maximum-bytes N] [--json]
+  Publishing a package does not enable background preparation or execution.
+
+Inspect or change captures and storage explicitly:
+  moment captures read|record|review|assessments|cohort-inspect|world-snapshot|plan|apply|reconcile
+  moment captures --help
+  moment storage plan [--enroll FILE] [--out FILE] [--json]
+  moment storage migrate --file PLAN [--json]
+  moment storage resume [--json]
+
+Call the authenticated API:
+  moment describe
+  moment call <method> <params-json>
+  moment call <method> --file <path|->
+  moment credential <principal-id> <grant-bindings-json>
+  moment verifier <context-id>`;
+
+export function commandHelp(topic){
+  if(!topic)return overview;
+  if(Object.hasOwn(topics,topic))return topics[topic];
+  if(topic==='all')return [overview,...Object.values(topics),operators].join('\n\n');
+  const section=operators.split('\n\n').find(text=>text.split('\n').some(line=>{
+    const [program,command]=line.trim().split(/\s+/);
+    return program==='moment'&&command===topic;
+  }));
+  if(!section)throw new Error('Unknown help topic. Use moment help all');
+  return section;
+}

@@ -30,7 +30,17 @@ export async function qualifyPackagedCohorts({installed,home,bin,recipient,descr
  }
  const retired=command('apply',plan);assert.equal(retired.state,'complete');assert.equal(retired.confirmed,81);assert.equal(existsSync(join(base,'frames')),false);assert.equal(existsSync(join(base,'binary-copy','installed-manifest.bin')),false);
  const strict=await managed.call('captures.read',{target,maximumBytes:65536});assert.equal(strict.ok,false);assert.equal(strict.error.details.reason,'INDEXED_COHORT_READER_REQUIRED');
- const read=JSON.parse(run(bin,['captures','read','--context',contextId,'--incident',id,'--cohort',canonical({operationId:plan.id,limit:64}),'--maximum-bytes','65536','--json'],recipient));assert.equal(read.ok,true);assert.ok(read.value.cohort.members.length>0);assert.equal(read.value.cohort.progress.state,'effects-complete');assert.equal(read.value.cohort.service.native.recordedPhase,'terminal');
+ let cursor=0;
+ do{
+  const read=JSON.parse(run(bin,['captures','read','--context',contextId,'--incident',id,'--cohort',canonical({operationId:plan.id,limit:64,cursor}),'--maximum-bytes','65536','--json'],recipient));
+  assert.equal(read.ok,true);assert.ok(Buffer.byteLength(canonical(read.value))<=65536);
+  const {members,progress,service,nextCursor}=read.value.cohort;
+  assert.ok(members.length>0&&members.length<=64);assert.equal(progress.state,'effects-complete');assert.equal(service.native.recordedPhase,'terminal');
+  assert.equal(service.accounting.profileDigest,progress.resourceProfile.digest);
+  for(const {member} of members)assert.equal(member.position,cursor++);
+  assert.equal(nextCursor,cursor<81?cursor:undefined);
+ }while(cursor<81);
+ assert.equal(cursor,81);
  const materialize=command('plan',{...request,id:randomUUID(),operation:'materialize',sourceOperation:plan.id,members:['compiled:installed-manifest.bin']}),restored=command('apply',materialize);assert.equal(restored.state,'complete');assert.equal(restored.confirmed,1);
  const current=JSON.parse(readFileSync(join(base,'binary-copy','installed-manifest.bin'),'utf8'));assert.equal(current.version,description.implementationVersion);assert.equal(bytesDigest(readFileSync(join(base,'input','installed-manifest.bin'))),bytesDigest(product));assert.equal(readFileSync(join(base,'finding.txt')).equals(finding),true);assert.deepEqual(await call('incident.get',{contextId,incidentId:id}),before);
  const replay=command('reconcile',materialize);assert.equal(replay.operationId,materialize.id);assert.equal(replay.state,'complete');

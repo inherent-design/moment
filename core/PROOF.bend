@@ -478,6 +478,26 @@ def Laws.guidance_exact_capture_is_current():
   {==}
 
 
+def Laws.guidance_unobserved_cannot_match(actual, expected):
+  {==}
+
+
+def Laws.guidance_other_file_cannot_match():
+  {==}
+
+
+def Laws.transfer_wrong_receiver_refuses_pass():
+  {==}
+
+
+def Laws.transfer_without_evidence_is_pending(outcome):
+  {==}
+
+
+def Laws.transfer_contrary_evidence_survives():
+  {==}
+
+
 def Laws.guidance_missing_basis_is_not_current(actual, expected):
   {==}
 

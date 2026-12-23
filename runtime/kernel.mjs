@@ -17,6 +17,7 @@ import {ManagedWork} from './managed-work.mjs';
 import * as core from './semantic-core.mjs';
 
 import { kernelMethods as methods } from './operations.mjs';
+import {incidentSummary} from './work-summary.mjs';
 
 const bootstrapActions = [...methods];
 const equal = (a,b) => canonical(a) === canonical(b);
@@ -525,7 +526,7 @@ export class Kernel {
     return !!item && [...item.value.continuation,...(item.evidence?.sources ?? [])].every(access.canRead);
   }
   listIncidents(snapshot,current,input,principalId,access,boundGrant) {
-    const selection=digest(input.statuses??null);
+    const selection=digest(input.view?{statuses:input.statuses??null,view:input.view}:input.statuses??null);
     const scope={scope:'incident.list',principalId,authority:access.scopeKey,contextId:input.contextId,selection};
     let offset=0;
     if(input.cursor) {
@@ -541,7 +542,11 @@ export class Kernel {
         return this.incidentVisible(item,access) && this.incidentVisible(latest,access);
       } catch(error) { if(!(error instanceof DomainError)) throw error;return false; }
     }).sort((a,b)=>a.ref.id.localeCompare(b.ref.id));
-    return {items:selected.slice(offset,offset+input.limit),snapshotRevision:snapshot.context.revision,...(offset+input.limit<selected.length?{nextCursor:sealCursor({...scope,revision:snapshot.context.revision,offset:offset+input.limit},this.cursorKey)}:{})};
+    const items=selected.slice(offset,offset+input.limit);
+    const page={snapshotRevision:snapshot.context.revision,...(offset+input.limit<selected.length?{nextCursor:sealCursor({...scope,revision:snapshot.context.revision,offset:offset+input.limit},this.cursorKey)}:{})};
+    return input.view==='summary'
+      ? {...page,view:'summary',contextId:input.contextId,items:items.map(incidentSummary)}
+      : {...page,items};
   }
   query(snapshot, input, principalId, access, options={}) {
     let offset = 0;

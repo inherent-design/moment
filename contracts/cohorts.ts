@@ -185,6 +185,7 @@ export interface CaptureCohortPacket {
     native?:{pid:number; presence:'present-unverified'|'absent'|'unavailable'; recordedPhase:string};
     recovery:{controllerFile:string; nativeStateFile:string; snapshotFile:string};
     staging?:{unsettledMembers:number; wholeScopes:number; measuredBytes:'unknown'};
+    accounting?:{profileDigest:Digest; nativeMillisLeft:number; controllerMillisLeft:number; readBytesLeft:number; writeBytesLeft:number; reserveMillis:number};
     dispatch?:{attempts:number; observedStarts:number; chargedMillis:number};
     limitations:string[];
   };

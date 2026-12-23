@@ -1,6 +1,6 @@
 # Programmatic and transport contract
 
-[The API declarations](../../contracts/index.ts) define the `0.1` programmatic interface. The first implementation exposes the same method names through JSON-RPC 2.0 over a local user-owned Unix socket. Network transport, MCP, and CLI bindings are adapters to this contract, not independent authorization paths.
+[The API declarations](../../contracts/index.ts) define the `0.1` programmatic interface. Native methods use JSON-RPC 2.0 over a local, user-owned Unix socket. The JavaScript client also implements local adapters for discovery, workspaces, captures, and housekeeping. Domain calls from the client, MCP, and the CLI follow the same authorization rules.
 
 ## Requests and results
 
@@ -16,13 +16,13 @@ Use newline-delimited UTF-8 JSON frames, with a maximum of 1 MiB per frame befor
 
 The initial socket is user-only. Agents needing distinct authority require separate authenticated credentials issued by the local host owner. Credentials and session bindings remain outside request JSON and prompts. A full-access host process can bypass a user-space daemon, so agent isolation is an adapter and OS enforcement concern as well as an API policy concern.
 
-The implemented transport accepts one RPC per connection. Send `Authorization: Bearer <token>` and a newline before the JSON-RPC frame. The native client reads this token from the user-only `runtime/owner.json` file or an explicitly selected private credential; it never places it in RPC parameters or command arguments. Incorrect authentication closes the connection without admitting a request. `createClient(root).call(method, input)` in `runtime/client.mjs` exposes the declared `ManagedClient` Result interface for implemented kernel and managed operations; it remains assignable to the kernel-only `MomentClient` interface. `request` exposes the corresponding raw RPC envelope. The sibling type declaration binds method names to their inputs and outputs.
+The implemented transport accepts one RPC per connection. Send `Authorization: Bearer <token>` and a newline before the JSON-RPC frame. The native client reads this token from the user-only `runtime/owner.json` file or an explicitly selected private credential; it never places it in RPC parameters or command arguments. Incorrect authentication closes the connection without admitting a request.
 
-The `owner-local` bootstrap profile binds the context to the authenticated operator and records an initial policy and installed relation schemas atomically with context creation. Policy publication, activation, evaluation, grants, semantic transitions, deterministic rules, views, capability negotiation, execution control, durable events, wake scheduling, recipient mailboxes, and prompt composition are implemented. Permissions do not advertise capabilities: `system.describe` lists 47 implemented kernel methods, the owner-only service lifecycle method, and eight owner-local session-memory methods. The exact installed local byte-verifier profile dispatches to a fixed guarded process; generic shell, model, VM, and peer providers are not implemented. Completion requires attributable accessible source references and current admission; it does not independently judge textual completion criteria.
+The `owner-local` bootstrap profile binds the context to the authenticated operator and records an initial policy and installed relation schemas atomically with context creation. Policy publication, activation, evaluation, grants, semantic transitions, deterministic rules, views, capability negotiation, execution control, durable events, wake scheduling, recipient mailboxes, and prompt composition are implemented. Check `system.describe` for the running service’s kernel and service methods. The list describes capabilities. Current credentials and policy determine which calls succeed. The exact installed local byte-verifier profile dispatches to a fixed guarded process; generic shell, model, VM, and peer providers are not implemented. Completion requires attributable accessible source references and current admission; it does not independently judge textual completion criteria.
 
 Previously created contexts keep their saved policy. Newly installed methods require an explicit admitted policy update if that policy lacks the corresponding action; a daemon upgrade does not silently expand authority.
 
-The [managed integration contract](managed-integration.md) supplies implemented catalog/instance metadata, `incident.list`, and owner-only `service.stop`. The authenticated socket description additionally reports the actual principal and its selected grant bindings; client labels cannot supply this attribution. Managed bridge operations (`bindings.discover`, `workspace.attach`, `workspace.read`) retain separate adapter declarations and use the native authenticated admission path for domain reads. Post-dispatch internal, oversize and invalid responses are `OUTCOME_UNKNOWN` with the retained exact request; readback or the original receipt establishes what happened.
+The [managed integration contract](managed-integration.md) supplies implemented catalog/instance metadata, `incident.list`, and owner-only `service.stop`. The authenticated socket description additionally reports the actual principal and its selected grant bindings; client labels cannot supply this attribution. Post-dispatch internal, oversize and invalid responses are `OUTCOME_UNKNOWN` with the retained exact request; readback or the original receipt establishes what happened.
 
 `pnpm moment credential <principal-id> '<bindings-json>'` is a local owner operation that creates a private file under `runtime/credentials/`. Bindings map each context ID to its exact grant reference. The registry admits at most 256 files, each no larger than 16 KiB and containing at most 100 context bindings. The selected principal must differ from the bootstrap operator. Only private, user-owned regular files are accepted; symlinks are refused. The service authenticates the token, binds its principal and context grant outside request parameters, and rechecks the actual grant chain on every call. A transport credential alone cannot create authority. `MOMENT_CREDENTIAL_FILE` or the typed client's `credentialFile` option selects a credential without putting its token in command arguments.
 
@@ -32,6 +32,30 @@ The CLI accepts inline JSON or `call <method> --file <path|->`; `-` selects stdi
 
 Owner-local `memory.*` operations use a separate session store. `memory.configure` uses its own subscription revision and `(session, idempotencyKey)` identity; its exact retry retains the original outcome while the enrollment projection always reflects current authoritative state. `memory.focus` instead guards `expectedFocusRevision`, independently of enrollment, set manifests and cache content. Exact focus replay returns its original receipt without restoring an older selection. `memory.read` reports configured and observed automation state separately from cache revision and the selected/active working sets. Intake/reconstruction retry identity is `(runtimeId, sessionId, deliveryId)`; retain exact input on replay. Native session IDs do not authorize access. Cancellation and uncertain-dispatch reconciliation act on their explicit input/dispatch identity; they do not advance a semantic context revision. [Session memory](integration.md#session-conversational-memory) owns the connected behavior.
 
+### Use the JavaScript client
+
+In a project that depends on `@inherent.design/moment@preview`, import `createClient` from `@inherent.design/moment/client`. Use the absolute home shown by `moment status --details`. Start the matching service first. This client never starts a service.
+
+```js
+import { createClient } from '@inherent.design/moment/client';
+
+export async function readHandoff(home, contextId, incidentId) {
+  const client = createClient(home);
+  const selected = await client.call('workspace.attach', { contextId, incidentId });
+  if (!selected.ok || selected.value.kind !== 'attached') return selected;
+  const { systemId } = selected.value.attachment;
+  return client.call('workspace.read', {
+    target: { systemId, contextId, incidentId },
+  });
+}
+```
+
+Inspect `ok` before reading `value`. A selection can require a choice. A successful read can omit details. Start with an ordinary read even if the incident has no continuation. For a [timeline](managed-integration.md#read-a-project-timeline), select 1–32 references or an incident with that many continuation references. TypeScript callers can import types from `@inherent.design/moment/contracts`.
+
+`createClient(home).call` handles socket methods and the local adapters in `ManagedMethods`. Only `bindings.discover` works offline. The other adapters verify the running catalog and use the selected credential for their domain calls. Pass `{ credentialFile }` as the second argument for a delegated credential. Each RPC uses its own timeout. Keep the original input for a write that might have succeeded.
+
+`request`, `moment call`, and the socket itself accept native methods. Sending an adapter name such as `workspace.read` directly to the socket yields “Method not found.” Use the client’s `call` method, or the [configured MCP profile](managed-integration.md#mcp-projection-and-results) when it exposes the operation.
+
 ## Scalar and content rules
 
 Object and principal IDs are lowercase UUIDs. A policy clause’s local `rules[].id` is a string label, matching the installed `owner-local` clause. Revisions, sequences, counters, sizes, and limits are nonnegative JavaScript-safe integers; fencing tokens and committed revisions start at one. Instants use RFC 3339 UTC with `Z` and up to three fractional digits for the initial runtime's millisecond clock. Digests are `sha256:` followed by 64 lowercase hexadecimal digits. Canonical JSON hashing follows RFC 8785; artifact digests hash decoded bytes. Binary artifacts use strict RFC 4648 base64 without whitespace. The maximum decoded artifact size through this API is 512 KiB; larger storage transport is deferred.
@@ -39,6 +63,8 @@ Object and principal IDs are lowercase UUIDs. A policy clause’s local `rules[]
 `SchemaRef` binds an exact name, version, and digest. Schema documents use JSON Schema 2020-12 and local references only. The registry rejects a name/version reused with different bytes. Unknown schema references are invalid. Shape validation does not replace domain invariants in the reference documents. TypeScript declarations alone do not validate untrusted JSON.
 
 ## Consistency and retry
+
+Read the installed operation’s `mode`, `effects`, and `retryIdentity` before building a retry. For example, `incident.create` uses the context revision. For `housekeeping.acquire` and `housekeeping.release`, `coordination-revision-key` refers to the coordination ledger’s revision. Retain the exact input and key. An ambiguous result with no retry identity needs an operation-specific check before another write.
 
 Every kernel mutation except context bootstrap includes `expectedRevision` and `idempotencyKey`. The kernel authenticates the principal, checks visibility of an existing receipt, then checks the idempotency record before performing new admission. The key scope is `(principal, context, method, key)`. An identical request digest returns the recorded response without repeating effects. Reusing a key with different input returns `IDEMPOTENCY_CONFLICT`. A revoked principal cannot use receipts to read data it can no longer access.
 
@@ -90,7 +116,7 @@ Inputs and outputs are defined once in `Methods`. This table identifies the sema
 | `schema.get` | Retrieves an admitted schema by exact name, version, and digest. |
 | `incident.create` | Creates an incident in its stated initial status. Non-open admission requires evidence and both create/update authority; completion requires accessible source evidence. |
 | `incident.get` | Reads its current or historical snapshot. |
-| `incident.list` | Paginates incidents after current incident-read policy and grant filtering, including historical reads. |
+| `incident.list` | Pages full incidents by default. Set `view` to `summary` for a reference, original digest, status, and short routing label with a truncation flag. Both apply current incident permissions before pagination, including historical reads. Keep the view and filters unchanged when following a cursor. |
 | `incident.update` | Revises its intent or state with evidence under [model](model.md) lifecycle rules. |
 | `graph.query` | Returns selected semantic records and separately attributable support. |
 | `graph.transact` | Atomically admits graph changes, preserving structural invariants and protected control boundaries. |

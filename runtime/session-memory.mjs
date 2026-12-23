@@ -4,6 +4,7 @@ import { mkdirSync, openSync, closeSync, lstatSync, constants } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import Ajv from 'ajv/dist/2020.js';
+import {checkFocusBytes} from './focus-budget.mjs';
 import { canonical, digest, bytesDigest, fail, failReadBudget, DomainError } from './json.mjs';
 import {MemoryContinuity,createMemoryContinuityTables,memorySchemaColumns} from './memory-continuity.mjs';
 import {validateMemoryBindings} from './memory-bindings.mjs';
@@ -180,6 +181,7 @@ export class SessionMemory {
           if(!this.bindingPort)fail('CAPABILITY_UNAVAILABLE','Current work/guidance authority requires the configured service reader');
           this.bindingPort.validate({...(action.work?{work:action.work}:{}),...(action.guidance?{guidance:action.guidance}:{})});
         }
+        checkFocusBytes(action);
         if(action.label!==undefined)text(action.label,'working-set label',512);
         if(action.purpose!==undefined&&(typeof action.purpose!=='string'||Buffer.byteLength(action.purpose)>4096))fail('INVALID_ARGUMENT','Invalid working-set purpose');
         if(action.returnPoint!==undefined&&(typeof action.returnPoint!=='string'||Buffer.byteLength(action.returnPoint)>2048))fail('INVALID_ARGUMENT','Invalid working-set return point');
@@ -189,7 +191,11 @@ export class SessionMemory {
         }
         target=this.continuity.workingSets(key).find(value=>core.sameText(value.purposeKey,action.purposeKey));
         const choice=core.memoryFocusSelect(!!target,action.seedFrom!==undefined,this.continuity.workingSets(key).length,this.limits.maxWorkingSets);
-        if(choice==='MemorySetFull')fail('LIMIT_EXCEEDED','Session working-set capacity is full; explicitly release an eligible dormant set');
+        if(choice==='MemorySetFull'){
+          const error=new DomainError('LIMIT_EXCEEDED','Session working-set capacity is full; explicitly release an eligible dormant set or select an existing purpose');
+          error.details={maximum:this.limits.maxWorkingSets,recovery:{operation:'memory.read',session:input.session,includeWorkingSets:true}};
+          throw error;
+        }
         if(choice==='MemoryCreateSet'){
           let entries=this.continuity.putValue('entries',[]);
           if(action.seedFrom!==undefined){text(action.seedFrom,'working-set seed identity',128);const seed=this.continuity.workingSet(key,action.seedFrom);if(!seed)fail('NOT_FOUND','Selected working-set seed is unavailable');entries=seed.entries;this.continuity.value(entries);}
@@ -345,6 +351,10 @@ export class SessionMemory {
       }
       return {session:input.session,sequence:value.sequence,deliveryId:value.deliveryId,sourceIds:value.primaryIds,contextIds:value.contextIds,status:value.status,workingSetId:target.id,admittedFocusRevision:focus.revision,replayed:false};
     });
+  }
+  hasExactObservation(input) {
+    const row=this.db.prepare('SELECT digest FROM inputs WHERE session_key=? AND delivery_id=?').get(memorySessionKey(input.session),input.deliveryId);
+    return row?.digest===digest({kind:'message',input});
   }
   observe(input) {
     exact(input,['session','deliveryId','message'],['exchange','automatic','workingSetId']);
@@ -520,7 +530,7 @@ export class SessionMemory {
       return {session,sequence,status:input.status};
     });
   }
-  read(input={},worker,automationIssue) {exact(input,['session'],['sourceIds','maximumBytes','workingSetId','includeWorkingSets']);return this.transaction(()=>this.readSnapshot(input,worker,automationIssue),false);}
+  read(input={},worker,automationIssue) {exact(input,['session'],['sourceIds','maximumBytes','workingSetId','includeWorkingSets','compareWork']);return this.transaction(()=>this.readSnapshot(input,worker,automationIssue),false);}
   assessmentParts(manifest) {
     const result={};
     if(manifest.basisAvailability==='legacy'){
@@ -650,7 +660,7 @@ export class SessionMemory {
     result.state=current?'current':'changed';result.changedFields=fields.filter(key=>canonical(previous[key]??null)!==canonical(target[key]??null));
     result.reason=current?'Assessment purpose matches the selected working set; source validity and work state remain separately qualified':'Working-set context changed after assessment; retained notes and originals are unchanged and need current interpretation';return result;
   }
-  readSnapshot({session,sourceIds=[],maximumBytes=16384,workingSetId,includeWorkingSets=false}={},worker,automationIssue) {
+  readSnapshot({session,compareWork,sourceIds=[],maximumBytes=16384,workingSetId,includeWorkingSets=false}={},worker,automationIssue) {
     const key=memorySessionKey(session);integer(maximumBytes,1,262144,'memory response bound');
     if(workingSetId!==undefined)text(workingSetId,'selected working-set identity',128);
     if(typeof includeWorkingSets!=='boolean')fail('INVALID_ARGUMENT','Working-set catalog selection must be a boolean');
@@ -685,10 +695,18 @@ export class SessionMemory {
     const packet={session,subscription,automation,exists:!!state,historyCoverage:'selected-inputs',cacheRevision:state?.revision??0,processedThrough:state?.processedThrough??0,observedThrough:state?(state.nextSequence-1):0,entries,pending:inputs.filter(item=>core.memoryPending(item.status)).map(item=>({sequence:item.sequence,status:item.status,workingSetId:this.continuity.inputBinding(key,item.sequence).workingSetId,...(active?.key===key && active.sequence===item.sequence?{dispatchId:active.id}:{})})),gaps:gaps.slice(-100).map(item=>({sequence:item.sequence,status:item.status,workingSetId:this.continuity.inputBinding(key,item.sequence).workingSetId,...(item.error?{error:item.error}:{})})),gapCount:gaps.length,omittedGapCount:Math.max(0,gaps.length-100),sources:[],omittedSourceIds:[...selected],...(focus?{focus}:{}),...(target?{workingSet:this.workingSetDescriptor(target)}:{}),...(includeWorkingSets?{workingSets:this.continuity.workingSets(key).map(value=>({id:value.id,revision:value.revision,purposeKey:value.purposeKey,label:value.label,active:value.id===focus?.workingSetId}))}:{}),...(activeAssessment?{activeAssessment}:{}),...(selectedAssessment?{selectedAssessment}:{}),...(lastAssessment?{lastAssessment}:{}),...(worker?{worker}:{})};
     const assessmentContext=this.assessmentContext(target);if(assessmentContext)packet.assessmentContext=assessmentContext;
     const size=()=>Buffer.byteLength(canonical(packet));
-    const budgetFailure=()=>failReadBudget('Memory metadata exceeds the requested response bound',{operation:'memory.read',maximumBytes,requiredBytes:size(),maximumAllowedBytes:262144,recovery:{operation:'memory.read',session,...(workingSetId?{workingSetId}:{}),select:'Select one working set or fewer sourceIds; request includeWorkingSets separately. Optional omitted metadata remains recoverable with a larger maximumBytes.'}});
+    const budgetFailure=()=>failReadBudget(`Memory metadata exceeds the requested response bound (${maximumBytes} bytes). This selection needs ${size()} metadata bytes. Select fewer sources or increase maximumBytes up to 262144.`,{operation:'memory.read',maximumBytes,requiredBytes:size(),maximumAllowedBytes:262144,recovery:{operation:'memory.read',session,...(workingSetId?{workingSetId}:{}),select:'Select one working set or fewer sourceIds; request includeWorkingSets separately. Optional omitted metadata remains recoverable with a larger maximumBytes.'}});
     packet.presentation={maximumBytes:this.limits.maxAutomaticBytes};
     packet.limits={inputMetadata:this.inputMetadataUsage(),processingSessions:{retained:this.processingSessions(),maximum:this.limits.maxSessions},workingSets:{retained:this.continuity.workingSets(key).length,maximum:this.limits.maxWorkingSets},selectedEntries:{retained:entries.length,maximum:this.limits.capacity}};
     const bindings=this.workingSetBindings(target);if(bindings)packet.bindings=bindings;
+    if(compareWork!==undefined){
+      if(compareWork===null)fail('INVALID_ARGUMENT','Select a work target to compare');
+      validateMemoryBindings({work:compareWork});
+      // Never probe the supplied locator or compare against an inaccessible target.
+      packet.workComparison=bindings?.work
+        ?(core.sameValue(bindings.work.target,compareWork)?'same-target':'different-target')
+        :bindings?.omitted.some(item=>item.kind==='work')?'unavailable':'unbound';
+    }
     if(size()>maximumBytes){
       const fields=[];packet.omittedFields=[];
       const optional=(object,key,path)=>{
@@ -698,14 +716,16 @@ export class SessionMemory {
       // Retain selected identities and weights. Optional descriptions have explicit recovery paths.
       packet.entries=packet.entries.map(entry=>({...entry}));
       for(const name of ['lastAssessment','activeAssessment','selectedAssessment'])optional(packet[name],'incomingSourceIds','/'+name+'/incomingSourceIds');
-      for(const name of ['purpose','returnPoint'])optional(packet.workingSet,name,'/workingSet/'+name);
-      optional(packet,'bindings','/bindings');optional(packet,'assessmentContext','/assessmentContext');
+      optional(packet,'assessmentContext','/assessmentContext');
+      for(const name of ['returnPoint','purpose'])optional(packet.workingSet,name,'/workingSet/'+name);
+      optional(packet,'bindings','/bindings');
       packet.entries.forEach((entry,index)=>optional(entry,'note','/entries/'+index+'/note'));
       const sets=packet.workingSets;
       if(sets){packet.workingSets=[];packet.omittedWorkingSetIds=sets.map(x=>x.id);}
       const details=packet.gaps;packet.gaps=[];packet.omittedGapCount=packet.gapCount;
       if(size()>maximumBytes)budgetFailure();
       for(const field of fields){
+        if(field.path.startsWith('/entries/')&&packet.omittedFields.includes('/assessmentContext'))continue;
         const index=packet.omittedFields.indexOf(field.path);packet.omittedFields.splice(index,1);field.object[field.key]=field.value;
         if(size()>maximumBytes){delete field.object[field.key];packet.omittedFields.splice(index,0,field.path);}
       }

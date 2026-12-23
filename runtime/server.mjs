@@ -220,7 +220,10 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
             socket.end(JSON.stringify({jsonrpc:'2.0',id:request.id,result})+'\n');return;
           }
           if(request.method.startsWith('memory.')) {
-            validateInput(request.method,request.params);
+            try{validateInput(request.method,request.params);}catch(error){
+              if(!(error instanceof DomainError)||!error.details?.field)throw error;
+              socket.end(JSON.stringify({jsonrpc:'2.0',id:request.id,result:resultError(error)})+'\n');return;
+            }
             let result;
             if(session.principalId!==auth.principalId || session.grants) result={ok:false,error:{code:'FORBIDDEN',message:'Session memory requires the local owner credential; delegated access is not implemented',retry:'never',details:null}};
             else try {

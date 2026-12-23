@@ -72,3 +72,95 @@ test('automatic maps preserve upstream partial-read qualifications rather than c
   const compact=decode(memoryMap(input));assert.equal(compact.omitted.readFields,32);assert.ok(Buffer.byteLength(memoryMap(input))<=1024);
   if(!compact.readOmissions)assert.ok(compact.omitted.fields.includes('readOmissions'));
 });
+
+test('long return text yields to short notes and known binding gaps without enlarging the map',t=>{
+ const input=packet();
+ input.workingSet.returnPoint='x'.repeat(2048);
+ input.workingSet.purpose='y'.repeat(1450);
+ input.lastAssessment.explanation='a'.repeat(800);
+ input.bindings={guidance:[],omitted:[{kind:'work',reason:'unavailable'}]};
+ const rows=[2048,3072,4096,8192].map(limit=>{
+  input.presentation.maximumBytes=limit;
+  const text=memoryMap(input),map=decode(text);
+  assert.ok(Buffer.byteLength(text)<=limit);
+  return {limit,bytes:Buffer.byteLength(text),notes:map.entries.filter(e=>e.note).length,
+   returnBytes:map.workingSet?.returnPoint?.length??0,gap:map.bindings?.omitted[0]?.reason==='unavailable'};
+ });
+ t.diagnostic(JSON.stringify(rows));
+ assert.ok(rows.slice(1).every(r=>r.notes===5&&r.gap));
+ assert.equal(rows.at(-1).returnBytes,2048);
+});
+
+test('an omitted assessment qualification cannot leave a contextual note presented alone',()=>{
+ const input=packet(1);
+ input.assessmentContext={state:'changed',scope:'working-set-purpose',assessmentId:'prior',changedFields:['purpose'],reason:'Prior scope has changed. '.repeat(30)};
+ for(const limit of [1024,1536,2048,4096]){
+  const map=decode(memoryMap(input,limit));
+  if(map.entries.some(e=>e.note))assert.equal(map.assessmentContext?.state,'changed');
+ }
+ delete input.assessmentContext;
+ input.omittedFields=['/assessmentContext'];
+ const map=decode(memoryMap(input));
+ assert.equal(map.entries[0].sourceId,input.entries[0].sourceId);
+ assert.equal(map.entries[0].note,undefined);
+ assert.equal(map.omitted.entryDescriptions,1);
+ assert.equal(map.lastAssessment?.explanation,undefined);
+});
+
+test('a superseded pause stays recoverable without steering the resumed conversation',()=>{
+  const input=packet(2);
+  input.lastAssessment.explanation='Keep waiting for the host restart.';
+  input.workingSet.returnPoint='The user resumed after restart. Verify the current work.';
+  input.assessmentContext={state:'changed',scope:'working-set-purpose',assessmentId:input.lastAssessment.dispatchId,
+    changedFields:['returnPoint'],reason:'The current return point changed.'};
+  const saved=structuredClone(input);
+  for(const maximum of [2048,4096]){
+    const map=decode(memoryMap(input,maximum));
+    assert.equal(map.workingSet.returnPoint,input.workingSet.returnPoint);
+    assert.equal(map.lastAssessment.explanation,undefined);
+    assert.ok(map.omitted.fields.includes('lastAssessment.explanation'));
+    assert.deepEqual(map.lastAssessment.incomingSourceIds,input.lastAssessment.incomingSourceIds);
+    assert.deepEqual(map.entries.map(e=>e.sourceId),input.entries.map(e=>e.sourceId));
+  }
+  assert.deepEqual(input,saved);
+  for(const state of ['current','unknown']){
+    input.assessmentContext.state=state;input.assessmentContext.changedFields=[];
+    assert.equal(decode(memoryMap(input)).lastAssessment.explanation,state==='current'?input.lastAssessment.explanation:undefined);
+  }
+  input.assessmentContext.state='current';
+  input.assessmentContext.assessmentId='a-different-assessment';
+  assert.equal(decode(memoryMap(input)).lastAssessment.explanation,undefined);
+});
+
+test('a changed focus returns a short next action and its latest input ahead of full capacity counters',()=>{
+  const input=packet(5);
+  input.workingSet.returnPoint='User resumed after restart. Preserve the incumbent and verify the disposable comparison before dispatch. '.repeat(3);
+  input.assessmentContext={state:'changed',scope:'working-set-purpose',assessmentId:input.lastAssessment.dispatchId,
+    changedFields:['returnPoint'],reason:'Prior work is historical. Consult the current owner.'};
+  input.limits={workingSets:{retained:8,maximum:8},selectedEntries:{retained:5,maximum:5},
+    inputMetadata:{retainedBytes:1453594,completionReservedBytes:0,maximum:33554432},processingSessions:{retained:0,maximum:128}};
+  for(let i=0;i<5;i++)input.entries[i].sourceId=('evidence-'+i).padEnd(36,'x');
+  const text=memoryMap(input,2048),map=decode(text);
+  assert.ok(Buffer.byteLength(text)<=2048);
+  assert.equal(map.workingSet.returnPoint,input.workingSet.returnPoint);
+  assert.deepEqual(map.lastAssessment.incomingSourceIds,input.lastAssessment.incomingSourceIds);
+  assert.equal(map.omitted.selectedEntries+map.entries.length,input.entries.length);
+  if(!map.limits)assert.ok(map.omitted.fields.includes('limits'));
+  assert.deepEqual(decode(memoryMap(input,4096)).limits,input.limits);
+});
+
+test('a return after an aside prioritizes the selected working set over the other last assessment',()=>{
+  const input=packet(5);
+  input.workingSet.returnPoint='Recheck the reviewed source, confirm the latest owner decision, and preserve the unedited originals. '.repeat(3);
+  input.assessmentContext={state:'changed',scope:'working-set-purpose',assessmentId:input.activeAssessment.dispatchId,
+    changedFields:['returnPoint'],reason:'The selected return point changed.'};
+  input.lastAssessment={...input.activeAssessment,workingSetId:'aside',dispatchId:'different-assessment',
+    incomingSourceIds:['unrelated-aside'],explanation:'Do something else.'};
+  for(const limit of [1792,2048,4096]){
+    const text=memoryMap(input,limit),map=decode(text);
+    assert.ok(Buffer.byteLength(text)<=limit);
+    assert.equal(map.workingSet.returnPoint,input.workingSet.returnPoint);
+    assert.deepEqual(map.activeAssessment?.incomingSourceIds,input.activeAssessment.incomingSourceIds);
+    assert.equal(map.lastAssessment?.explanation,undefined);
+  }
+});

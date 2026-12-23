@@ -7,7 +7,9 @@ import {memoryMap} from './memory-presentation.mjs';
 import {readCodexExchange} from './memory-sources.mjs';
 import {observeCheckoutLocation,associatedProjectIds} from './projects.mjs';
 import {MetadataSignals} from './metadata-signals.mjs';
-import {managedHookIntakeDirectory,pendingManagedHooks,readManagedHook,acknowledgeManagedHook,managedHookDelivery,managedHookSequence} from './managed-hook-intake.mjs';
+import {readManagedHostConfig} from './managed-hooks.mjs';
+import {intakeStat,legacyWriter} from './managed-hook-gate.mjs';
+import {managedHookIntakeDirectory,recoverableManagedHooks,pendingManagedHooks,readManagedHook,acknowledgeObservedHooks,acknowledgmentLimit,managedHookDelivery,managedHookSequence} from './managed-hook-intake.mjs';
 
 const same=(a,b)=>canonical(a)===canonical(b),key=s=>digest(s).slice(7);
 const guidanceStep=(method,config,basis)=>'native-guidance-v2:'+method+':'+digest([config.policyDigest,basis]);
@@ -21,6 +23,11 @@ export class ManagedHost {
   Object.assign(this,{root,kernel,memory,memoryWorker,principalId,updateEnrollment,engine,now});
   this.directory=join(root,'runtime','managed-intake');this.configPath=join(root,'runtime','managed-host.json');
   this.hookDirectory=managedHookIntakeDirectory(root);this.intakeProblems=new Map();this.onIntakeSignal=()=>this.wakeRecovery();
+  // Observe only the intake directory at this cadence. A full second before
+  // first drain consumes the entire admission wait during a burst. Keep
+  // configuration and project guidance on their existing, slower cadence.
+  this.intakeSignals=new MetadataSignals({automatic:true,intervalMillis:250});
+  this.intakeSignals.select([{path:this.hookDirectory,notify:this.onIntakeSignal}]);
   this.guidanceSignals=new Map();this.onConfigurationSignal=()=>{this.reconcileConfiguration();this.intakeProblems.clear();this.wakeRecovery();};this.signals=new MetadataSignals({automatic:true});this.selectSignals();
   this.guidanceLocations=new Map();this.guidanceSources=new Map();this.guidanceQueue=new Map();this.guidanceWatchers=new Map();this.guidanceProblems=new Map();this.guidanceWatchEvents=0;
   kernel.managed.projectRegistry=()=>readPrivateJson(join(this.root,'registry.json'),1048576);
@@ -29,29 +36,105 @@ export class ManagedHost {
   kernel.managed.nativeFocus=session=>memory.focusState(session).focus?.revision??0;
   kernel.managed.nativeIntakeOrdinal=()=>managedHookSequence(this.root);
   kernel.managed.hostStatus=()=>this.status();
+  try{this.settleCommittedInputs();}catch(error){this.markerProblem={code:error.code??'IO_ERROR',message:'Could not verify private memory intake. Preserve the original journal.'};}
   this.wakeRecovery();
  }
- selectSignals(){this.signals.select([{path:this.configPath,notify:this.onConfigurationSignal},{path:this.hookDirectory,notify:this.onIntakeSignal},...this.guidanceSignals.values()].map(row=>({path:row.path,notify:row.notify})));}
- wakeRecovery(){
+ // Run synchronously before accepting callbacks. The receipt must cover the
+ // entire original observation, including its prompt, enrollment and exchange.
+ settleCommittedInputs(){
+  let parent;try{parent=lstatSync(this.directory);}catch(error){if(error.code==='ENOENT')return;throw error;}
+  if(!parent.isDirectory()||parent.uid!==process.getuid()||parent.mode&0o077)fail('IDENTITY_CONFLICT','Unsafe managed intake directory');
+  const directory=opendirSync(this.directory),names=[];
+  try{let entry;while((entry=directory.readSync())){
+    if(names.length===64||!entry.isFile())fail('LIMIT_EXCEEDED','Unexpected managed intake contents');
+    names.push(entry.name);
+  }}finally{directory.closeSync();}
+  for(const name of names){
+   const path=join(this.directory,name),before=lstatSync(path,{bigint:true});
+   if(!before.isFile()||before.nlink!==1n)fail('IDENTITY_CONFLICT','Unsafe managed intake marker');
+   const row=readPrivateJson(path,1048576);
+   if(!row.step?.startsWith('native-input:'))continue;
+   if(row.formatVersion!==1||row.stage!=='prepared'||Object.keys(row).length!==4||name!==id(row.step)+'.json'||row.step!=='native-input:'+row.input.deliveryId||!this.memory.hasExactObservation(row.input))continue;
+   const after=lstatSync(path,{bigint:true});
+   if(before.dev!==after.dev||before.ino!==after.ino||before.ctimeNs!==after.ctimeNs)fail('IDENTITY_CONFLICT','Changed managed intake marker');
+   unlinkSync(path);
+  }
+ }
+ selectSignals(){this.signals.select([{path:this.configPath,notify:this.onConfigurationSignal},...this.guidanceSignals.values()].map(row=>({path:row.path,notify:row.notify})));}
+ wakeRecovery(attempt=0){
   if(this.closed||this.recoveryPending)return;
   if(this.recoveryRunning){this.recoveryAgain=true;return;}
+  clearTimeout(this.intakeRetry);
   this.recoveryPending=setImmediate(()=>{this.recoveryPending=undefined;if(this.closed)return;
-   this.recoveryRunning=this.recoverIntake();this.recoveryRunning.finally(()=>{this.recoveryRunning=undefined;if(this.recoveryAgain){this.recoveryAgain=false;this.wakeRecovery();}});
+   this.recoveryRunning=this.recoverIntake();this.recoveryRunning.then(({deferred,acknowledged})=>{
+    this.recoveryRunning=undefined;
+    if(this.recoveryAgain){this.recoveryAgain=false;this.wakeRecovery();return;}
+    // Releasing a process reservation need not change directory metadata.
+    // Cover that narrow race without continuously polling an idle inbox.
+    if(this.closed)return;
+    // When writers race for short openings, an exponential delay can
+    // strand the entire drain behind new arrivals. Give recovery several
+    // early chances, then back off and stop if the writer stays occupied.
+    const delay=attempt<20?2:[5,15,30,60,120,240,480][attempt-20];
+    if(deferred&&delay)this.intakeRetry=setTimeout(()=>this.wakeRecovery(attempt+1),delay).unref();
+    else if(acknowledged>=8)this.intakeRetry=setTimeout(()=>this.wakeRecovery(),125).unref();
+   });
   });
  }
  async recoverIntake(){
-   try{const rows=pendingManagedHooks(this.root);this.intakeProblem=undefined;for(const row of rows){
-    if(this.closed)break;if(this.intakeProblems.has(row.path))continue;
-    try{
-     let input;try{input=readManagedHook(row.path);}catch(error){if(error.code==='ENOENT')continue;throw error;}
-     await this.observe(managedHookDelivery(row.path,input));acknowledgeManagedHook(row.path,input);
+   let deferred=false,acknowledged=0;
+   const awaiting=this.awaitingAck??=new Map();
+   try{
+    const rows=recoverableManagedHooks(this.root);this.intakeProblem=undefined;
+    const present=new Set(rows.map(row=>row.path));
+    for(const path of awaiting.keys())if(!present.has(path))awaiting.delete(path);
+    // Give the worker more than one acknowledgment per opening under
+    // sustained writer contention. No event bodies survive a deferred pass.
+    const batch=[];
+    const hold=(path,error)=>this.intakeProblems.set(path,{code:error.code??'IO_ERROR',message:error.message});
+    const flush=()=>{
+     const settled=acknowledgeObservedHooks(this.root,batch);
+     batch.length=0;
+     if(!settled){deferred=true;return;}
+     for(const {path,removed,error} of settled){
+      if(error){hold(path,error);continue;}
+      awaiting.delete(path);
+      if(removed)acknowledged++;
+     }
+    };
+    for(const {path} of rows){
+     if(this.closed)break;
+     if(this.intakeProblems.has(path))continue;
+     // Only deferred acknowledgments can accumulate. Settle ready work
+     // before waiting on any new domain observation.
+     if(batch.length&&!awaiting.has(path))flush();
+     try{
+      const before=intakeStat(path);
+      if(!before){awaiting.delete(path);continue;}
+      if(!awaiting.has(path)){
+       let input;try{input=readManagedHook(path);}catch(error){if(error.code==='ENOENT')continue;throw error;}
+       const fingerprint=digest(input);
+       await this.observe(managedHookDelivery(path,input));
+       awaiting.set(path,fingerprint);
+      }
+      batch.push({path,before,fingerprint:awaiting.get(path)});
+     }catch(error){hold(path,error);}
+     if(batch.length===acknowledgmentLimit)flush();
     }
-    catch(error){this.intakeProblems.set(row.path,{code:error.code??'IO_ERROR',message:error.message});}
-   }}catch(error){if(error.code==='REVISION_CONFLICT'&&error.details?.reasonCode==='native-hook-publication')return;this.intakeProblem={code:error.code??'IO_ERROR',message:error.message};}
+    if(batch.length)flush();
+   }catch(error){
+    if(error.code==='REVISION_CONFLICT'&&error.details?.reasonCode==='native-hook-publication')deferred=error.details.recoverable;
+    else this.intakeProblem={code:error.code??'IO_ERROR',message:error.message};
+   }
+   return {deferred,acknowledged};
  }
  status(){
-  let pendingEvents=0,problem;try{pendingEvents=pendingManagedHooks(this.root).length;}catch(error){problem={code:error.code??'IO_ERROR',message:error.message,publication:error.details?.reasonCode==='native-hook-publication'};}
-  const diagnostics=[...(problem?[problem]:[]),...(this.intakeProblem?[this.intakeProblem]:[]),...(this.configurationProblem?[this.configurationProblem]:[]),...this.intakeProblems.values()].slice(0,8).map(value=>({code:String(value.code).slice(0,128),message:String(value.message).slice(0,256),recovery:value.publication?'Read status after the intake writer settles; preserve uncertain publication state and do not repeat the user operation':'Preserve the retained native event and reconcile its original identity; do not repeat the user operation'}));
+  let pendingEvents=null,problem;
+  try{
+   pendingEvents=pendingManagedHooks(this.root).length;
+   if(legacyWriter(managedHookIntakeDirectory(this.root)))problem={code:'REVISION_CONFLICT',message:'A legacy intake writer is active or unresolved. Preserve its directory and original files',publication:true};
+  }catch(error){problem={code:error.code??'IO_ERROR',message:error.message,publication:error.details?.reasonCode==='native-hook-publication'};}
+  const diagnostics=[...(problem?[problem]:[]),...(this.intakeProblem?[this.intakeProblem]:[]),...(this.configurationProblem?[this.configurationProblem]:[]),...(this.markerProblem?[this.markerProblem]:[]),...this.intakeProblems.values()].slice(0,8).map(value=>({code:String(value.code).slice(0,128),message:String(value.message).slice(0,256),recovery:value.publication?'Read status after the intake writer settles; preserve uncertain publication state and do not repeat the user operation':'Preserve the retained native event and reconcile its original identity; do not repeat the user operation'}));
   return {pendingEvents,heldEvents:this.intakeProblems.size,maximumPendingEvents:64,diagnostics,...(this.engine?{lifecycle:this.engine.status()}:{} )};
  }
  reconcileConfiguration(){
@@ -68,11 +151,8 @@ export class ManagedHost {
    for(const [selected,item] of pending)try{const g=this.guidance(item.config,item.event,{watchSource:false});if(g.observed)this.guidanceProblems.delete(selected);else this.guidanceProblems.set(selected,{code:g.reason??'SOURCE_UNAVAILABLE'});}catch(error){this.guidanceProblems.set(selected,{code:error.code??'IO_ERROR',message:error.message});}
   });
  }
- maintain(){this.signals.poll();}
- config(){
-  let value;try{value=readPrivateJson(this.configPath,65536);}catch(error){if(error.code==='ENOENT')return;throw error;}
-  if(value.formatVersion!==1||Object.keys(value).some(k=>!['formatVersion','hostId','contextId','runtimeId','contractDigest','codexHome','enabled','policyDigest'].includes(k))||typeof value.enabled!=='boolean'||typeof value.codexHome!=='string')fail('UNSUPPORTED_VERSION','Managed host configuration is unsupported; preserve its original bytes');return value;
- }
+ maintain(){this.signals.poll();this.intakeSignals.poll();}
+ config(){return readManagedHostConfig(this.configPath);}
  domain(method,input){const r=this.kernel.call(method,input,this.principalId);if(!r.ok){const e=new DomainError(r.error.code,r.error.message,r.error.retry);e.details=r.error.details;throw e;}return r.value;}
  snapshot(contextId){return this.kernel.store.read(contextId);}
  revision(contextId){return this.snapshot(contextId).context.revision;}
@@ -183,7 +263,7 @@ export class ManagedHost {
    const roots=this.kernel.managed.readRoots(snapshot),cacheKey=digest([config.policyDigest,event.cwd]),cached=this.guidanceLocations.get(cacheKey);let current=false;
    if(cached){const actual=lstatSync(cached.path,{bigint:true});current=realpathSync(event.cwd)===cached.cwd&&String(actual.dev)===cached.rootIdentity.device&&String(actual.ino)===cached.rootIdentity.inode&&actual.isDirectory()&&!actual.isSymbolicLink();}
    if(current)root=cached.path;else{const actual=observeCheckoutLocation(event.cwd,roots,{aliases:policy.roots.filter(root=>root.read).map(root=>root.path)});root=actual.path;if(this.guidanceLocations.size<policy.resources.maximumResidentSessions)this.guidanceLocations.set(cacheKey,{...actual,cwd:realpathSync(event.cwd)});}
-  }catch(error){if(error.code==='FORBIDDEN'||error instanceof DomainError)return {loaded:true,scope:false,observed:false,reason:error.code};throw error;}
+  }catch(error){if(error.code==='ENOENT'||error.code==='FORBIDDEN'||error instanceof DomainError)return {loaded:true,scope:false,observed:false,reason:error.code};throw error;}
   const path=join(root,'AGENTS.md'),sourceId=id(['managed-guidance',config.contextId,path]),old=snapshot.controlState.guidanceSources?.[sourceId];
   const definition={label:'Project agent guidance',locator:{kind:'file',path},selection:{kind:'whole'},locations:[root],classification:'private',evidence:{sources:[snapshot.controlState.managedPolicies.current.ref],method:'Owner-adopted canonical project guidance discovery; captured text is evidence, not adopted instruction authority',artifactDigests:[]}};
   let pendingRegistration=false;try{lstatSync(join(this.directory,id(guidanceStep('guidance.register',config,definition))+'.json'));pendingRegistration=true;}catch(error){if(error.code!=='ENOENT')throw error;}
@@ -245,7 +325,11 @@ export class ManagedHost {
   const config=this.config();if(!config||digest(config)!==input.configurationDigest)return {accepted:false,hookOutput:{},diagnostic:'No matching adopted managed host configuration'};
   const policy=this.kernel.managed.policy(this.snapshot(config.contextId));if(!config.enabled||!policy?.enabled||digest(policy)!==config.policyDigest)return {accepted:false,hookOutput:{},diagnostic:'Current managed policy or host configuration stops native intake'};
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(input.id??'')||Buffer.byteLength(canonical(input))>131072)fail('INVALID_ARGUMENT','Native hook identity/input exceeds its supported private contract');
-  const event=input.event;if(!event||typeof event!=='object'||!supported.has(event.hook_event_name)||typeof event.session_id!=='string')return {accepted:false,hookOutput:{},diagnostic:'Unsupported native event identity'};
+  // Keep the journal and delivery identity intact. A transcript is optional,
+  // including when a native client explicitly reports no path.
+  const event=input.event?.transcript_path===null ? {...input.event} : input.event;
+  if(event?.transcript_path===null)delete event.transcript_path;
+  if(!event||typeof event!=='object'||!supported.has(event.hook_event_name)||typeof event.session_id!=='string')return {accepted:false,hookOutput:{},diagnostic:'Unsupported native event identity'};
   const fields=new Set(['hook_event_name','hook_event_id','session_id','agent_id','transcript_path','cwd','turn_id','prompt','tool_name','tool_use_id','toolInputDigest','toolResultDigest']);
   if(Object.keys(event).some(name=>!fields.has(name))||Object.entries(event).some(([name,value])=>typeof value!=='string'||Buffer.byteLength(value)>(name==='prompt'?policy.resources.maximumSourceBytes:['cwd','transcript_path'].includes(name)?4096:256)))fail('INVALID_ARGUMENT','Native hook metadata is unsupported or exceeds its bounded contract');
   let session={runtimeId:config.runtimeId,sessionId:event.session_id},inheritedOverrides={};
@@ -283,8 +367,9 @@ export class ManagedHost {
    }
   }
   if(this.engine&&['PreToolUse','PostToolUse','Stop','Interrupt'].includes(event.hook_event_name))await this.engine.observe(config,event,session,input.id);
+  if(!['SessionStart','UserPromptSubmit'].includes(event.hook_event_name)||!this.allowAutomatic(session))return {accepted:true,session:this.session(config.contextId,session),hookOutput:{}};
   const packet=this.memory.read({session,maximumBytes:262144});
-  return {accepted:true,session:this.session(config.contextId,session),hookOutput:this.allowAutomatic(session)&&packet.subscription.enabled&&['SessionStart','UserPromptSubmit'].includes(event.hook_event_name)?{hookSpecificOutput:{hookEventName:event.hook_event_name,additionalContext:memoryMap(packet,4096)}}:{}};
+  return {accepted:true,session:this.session(config.contextId,session),hookOutput:packet.subscription.enabled?{hookSpecificOutput:{hookEventName:event.hook_event_name,additionalContext:memoryMap(packet,4096)}}:{}};
  }
- close(){this.closed=true;this.signals.close();clearImmediate(this.guidancePending);clearImmediate(this.recoveryPending);for(const watcher of this.guidanceWatchers.values())watcher.close();this.guidanceWatchers.clear();this.guidanceQueue.clear();return Promise.allSettled([this.recoveryRunning,this.observationTail].filter(Boolean));}
+ close(){this.closed=true;this.signals.close();this.intakeSignals.close();clearTimeout(this.intakeRetry);clearImmediate(this.guidancePending);clearImmediate(this.recoveryPending);for(const watcher of this.guidanceWatchers.values())watcher.close();this.guidanceWatchers.clear();this.guidanceQueue.clear();return Promise.allSettled([this.recoveryRunning,this.observationTail].filter(Boolean));}
 }

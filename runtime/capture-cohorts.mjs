@@ -281,6 +281,17 @@ export function readCaptureCohort(root,target,selection,retained,{maximumBytes=6
  if(!historical)try{progress=readCohortProgress(root,target,selected.operationId);}catch(error){if(error.code!=='CAPABILITY_UNAVAILABLE'||error.details?.reason!=='COHORT_NATIVE_STATE_UNAVAILABLE')throw error;omissions.push(error.message);}
  if(!historical&&!progress)omissions.push('Local native progress is unavailable; no completion or removal is inferred. Preserve the original recovery references.');
  const packet={target,snapshot,...(progress?{progress}:{}),...(!historical?{service:cohortService(root,target,selected)}:{}),members:[],omissions};
+ // These independent counters can diverge after an interrupted call. Never
+ // add them or treat historical headroom as permission to resume.
+ if(progress?.resourceProfile&&packet.service?.dispatch){
+  const {limits,digest:profileDigest}=progress.resourceProfile;
+  const {chargedActiveMillis,chargedReadBytes,chargedWriteBytes}=progress.metrics;
+  packet.service.accounting={profileDigest,
+   nativeMillisLeft:Math.max(0,limits.maximumActiveMillis-chargedActiveMillis),
+   controllerMillisLeft:Math.max(0,limits.maximumActiveMillis-packet.service.dispatch.chargedMillis),
+   readBytesLeft:Math.max(0,limits.maximumReadBytes-chargedReadBytes),
+   writeBytesLeft:Math.max(0,limits.maximumWriteBytes-chargedWriteBytes),reserveMillis:limits.recoveryReserveMillis};
+ }
  const headerBytes=Buffer.byteLength(canonical(packet));if(headerBytes+1024>maximumBytes)fail('LIMIT_EXCEEDED','Cohort header exceeds the remaining read budget; request a larger total maximumBytes or a smaller surrounding selection');
  const page=readCohortMembers(snapshot,{cursor:selection.cursor??0,limit:selection.limit??64,maximumBytes:Math.min(16777216,maximumBytes-headerBytes)}),observations=new Map([[selected.operationId,progress??null]]);
  for(const member of page.members){
@@ -296,9 +307,21 @@ export function readCaptureCohort(root,target,selection,retained,{maximumBytes=6
   packet.members.push({member,...(!historical&&retained.manifest.formatVersion===5?{currentPath:managedCurrentPath(managedScope,managedMemberKey(selected,member.path)),...(disposition?{currentDisposition:disposition}:{})}:{}),availability,...(evidence?{evidence}:{})});
   if(Buffer.byteLength(canonical(packet))>maximumBytes){packet.members.pop();break;}
  }
- const cursor=selection.cursor??0,next=packet.members.length?packet.members.at(-1).member.position+1:cursor;
- if(next<snapshot.files){packet.nextCursor=next;packet.omissions.push('More immutable members remain in this same snapshot.');}
  if(!historical&&selected.state!=='complete')packet.omissions.push('Native work and its disposition publication may still be incomplete; consult progress before using legacy paths.');
+ // The footer is part of the same byte budget. If it displaces a member,
+ // resume at that member, never at the end of the underlying SQLite page.
+ const cursor=selection.cursor??0;
+ let next=packet.members.length?packet.members.at(-1).member.position+1:cursor;
+ while(true){
+  if(next<snapshot.files){
+   if(!packet.members.length)fail('LIMIT_EXCEEDED','Cohort page cannot fit one member and its cursor; increase maximumBytes or reduce the surrounding selection');
+   if(packet.nextCursor===undefined)packet.omissions.push('More immutable members remain in this same snapshot.');
+   packet.nextCursor=next;
+  }
+  if(Buffer.byteLength(canonical(packet))<=maximumBytes)break;
+  if(!packet.members.length)fail('LIMIT_EXCEEDED','Cohort response exceeds the remaining read budget');
+  next=packet.members.pop().member.position;
+ }
  return packet;
 }
 

@@ -45,10 +45,11 @@ export function configureNative(env) {
   ].join('\n'),{mode:0o600});
 }
 
-export async function startNative({binary,env,workspace,onItem=()=>{}}) {
+export async function startNative({binary,env,workspace,onItem=()=>{},approveFixtureGraph=false,onObservation=()=>{}}) {
   // The goal authorizes this exact fixture mutation. Approval remains separate
   // from Moment's restricted credential; never weaken the advertised annotation.
-  const child=spawn(binary,['-c','mcp_servers.moment.tools.moment_graph_transact.approval_mode="approve"','app-server','--listen','stdio://'],{cwd:workspace,env,stdio:['pipe','pipe','pipe']});
+  const fixture=approveFixtureGraph?['-c','mcp_servers.moment.tools.moment_graph_transact.approval_mode="approve"']:[];
+  const child=spawn(binary,[...fixture,'app-server','--listen','stdio://'],{cwd:workspace,env,stdio:['pipe','pipe','pipe']});
   const pending=new Map(),events=[];let sequence=0,buffer=Buffer.alloc(0),closed=false,retirement,failure,stderrBytes=0,eventBytes=0;
   const rejectAll=reason=>{failure??=reason;for(const waiter of pending.values()){clearTimeout(waiter.timer);waiter.reject(reason);}pending.clear();};
   child.stderr.on('data',bytes=>{stderrBytes+=bytes.length;}); // Never retain raw authenticated diagnostics.
@@ -73,6 +74,8 @@ export async function startNative({binary,env,workspace,onItem=()=>{}}) {
         } else if(Object.hasOwn(message,'id')){
           const waiter=pending.get(message.id);if(!waiter)continue;pending.delete(message.id);clearTimeout(waiter.timer);
           if(message.error)waiter.reject(Error('Owned app-server rejected '+waiter.method+' ('+message.error.code+')'));else waiter.resolve(message.result);
+        } else if(['thread/tokenUsage/updated','thread/compacted','turn/started'].includes(message.method)){
+          onObservation(message.method,message.params);
         } else if(['item/completed','turn/completed','thread/started'].includes(message.method)){
           eventBytes+=Buffer.byteLength(JSON.stringify(message));
           if(events.length>=512 || eventBytes>8388608)throw Error('Owned native event bound exceeded');events.push(message);
@@ -93,9 +96,11 @@ export async function startNative({binary,env,workspace,onItem=()=>{}}) {
     if((await call('account/read',{refreshToken:false})).account!==null)throw Error('Owned app-server unexpectedly inherited an account');
     return {
       call,events,child,close,
+      checkTransport(){if(failure)throw failure;},
       async login(credentials){
         const result=await call('account/login/start',{type:'chatgptAuthTokens',...credentials});
-        if(result.type!=='chatgptAuthTokens' || !(await call('account/read',{refreshToken:false})).account || existsSync(join(env.CODEX_HOME,'auth.json')))throw Error('External authentication qualification failed');
+        // External login can block the first read on account configuration. Never retry the login.
+        if(result.type!=='chatgptAuthTokens' || !(await call('account/read',{refreshToken:false},60000)).account || existsSync(join(env.CODEX_HOME,'auth.json')))throw Error('External authentication qualification failed');
         return {authenticated:true,persistedAuth:false,refreshTokenSupplied:false};
       },
       async turn(threadId,instruction,outputSchema,{timeout=120000}={}){

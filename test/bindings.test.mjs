@@ -9,7 +9,7 @@ import {randomUUID} from 'node:crypto';
 import { generateBindings, outputPath } from '../scripts/generate-bindings.mjs';
 import { compileContract } from '../scripts/schema-compiler.mjs';
 import { canonical } from '../runtime/json.mjs';
-import { catalog, discoverBindings, exposedOperations, validateBoundary } from '../runtime/bindings.mjs';
+import { catalog, discoverBindings, exposedOperations, validateBoundary, validateSurface } from '../runtime/bindings.mjs';
 import { kernelMethods, serviceMethods, managedMethods } from '../runtime/operations.mjs';
 
 test('catalog generation is deterministic and accounts for exact installed handler availability', () => {
@@ -24,6 +24,23 @@ test('catalog generation is deterministic and accounts for exact installed handl
   assert.equal(exposedOperations('operator').includes('artifact.put'), false);
   assert.equal(exposedOperations('operator').includes('service.stop'), false);
   assert.throws(() => discoverBindings({ operationId: 'not.present' }), { code: 'NOT_FOUND' });
+});
+
+test('every binding survives CLI and adapter discovery, including host effects and union inputs', () => {
+  for (const {id} of catalog.operations) {
+    const page = discoverBindings({operationId:id});
+    const binding = page.operations[0];
+    validateSurface('AgentRecord',{formatVersion:1,kind:'operation',...binding});
+    validateBoundary('bindings.discover','output',page);
+    if (['incident.create','housekeeping.acquire','housekeeping.release','housekeeping.enroll'].includes(id)) {
+      assert.equal(binding.mode,'write',id);
+      assert.ok(binding.effects.includes('write-store'),id);
+    }
+    if (id === 'bindings.discover') assert.deepEqual(binding.effects,[]);
+    if (id === 'incident.create') assert.equal(binding.retryIdentity,'context-revision-key');
+    if (['housekeeping.acquire','housekeeping.release'].includes(id))
+      assert.equal(binding.retryIdentity,'coordination-revision-key');
+  }
 });
 
 test('generated shape schemas and admitted refinements reject incompatible data', () => {

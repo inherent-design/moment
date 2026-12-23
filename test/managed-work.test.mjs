@@ -1,3 +1,4 @@
+import {workspaceTimeline} from '../runtime/workspace-timeline.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -56,6 +57,14 @@ test('work publication commits current and recoverable history atomically and re
  assert.deepEqual(after.value.completionCriteria,before.value.completionCriteria);assert.deepEqual(after.value.continuation,[r.value.current,r.value.history]);
  const history=f.call('control.get',{contextId:f.contextId,ref:r.value.history});assert.equal(history.ok,true,JSON.stringify(history));assert.deepEqual(history.value.value.previous,[]);
  assert.equal(f.write('work.publish',{...input,id:randomUUID(),historyId:randomUUID()}).error.code,'REVISION_CONFLICT');
+ const visible=after.value.continuation.map(ref=>({field:'controls',item:f.call('control.get',{contextId:f.contextId,ref}).value}));
+ const projected=workspaceTimeline({question:'resume'},after.revision,visible);
+ const summary=projected.entries.find(e=>e.facet==='work-head');
+ assert.equal(summary.summary,head.summary);
+ assert.equal(summary.nextAction,head.nextAction);
+ assert.equal(summary.state,after.value.status);
+ assert.equal(summary.digest,visible[0].item.digest);
+ assert.equal(projected.entries.find(e=>e.ref.id===input.historyId).needsDetail,true);
  const current=f.call('managed.status',{contextId:f.contextId,work:f.work});assert.equal(current.ok,true,JSON.stringify(current));assert.equal(current.value.work.summary,head.summary);assert.equal(current.value.workApplicability.state,'current');
  assert.deepEqual(after.evidence.sources,[r.value.current]);
  const changed=f.write('incident.update',{incidentId:f.work.incidentId,incident:{...after.value,purpose:'Owner changed the next purpose'},evidence:f.evidence});assert.equal(changed.ok,true,JSON.stringify(changed));
@@ -416,4 +425,41 @@ test('artifact namespace binding preserves same-object relocation and holds repl
  const relocated=f.call('artifact.resolve',{contextId:f.contextId,id,effect:'read'});assert.equal(relocated.ok,true,JSON.stringify(relocated));assert.equal(relocated.value.state,'historical');assert.equal(relocated.value.admitted,true);assert.deepEqual(relocated.value.binding,bound.value);assert.deepEqual(relocated.value.currentBinding,successor.value);assert.equal(relocated.value.location.path,realpathSync(movedOutput));assert.equal(readFileSync(join(movedOutput,'observed.txt'),'utf8'),'preserved');
  const next={...enabledPolicy,revision:3,roots:[{...enabledPolicy.roots[0],read:false,produce:false}]};assert.equal(f.write('managed.configure',{policy:next}).ok,true);
  const withdrawn=f.call('artifact.resolve',{contextId:f.contextId,id,effect:'read'});assert.equal(withdrawn.ok,true);assert.equal(withdrawn.value.admitted,false);assert.match(withdrawn.value.reasons.join(' '),/withdrew/);assert.deepEqual(withdrawn.value.binding,bound.value);
+});
+
+test('nullable transcript recovery preserves identity and missing guidance cannot strand a tool event',async t=>{
+ const f=fixture(t);mkdirSync(join(f.directory,'runtime'));
+ const config={formatVersion:1,hostId:randomUUID(),contextId:f.contextId,runtimeId:'codex',contractDigest:digest('hook'),codexHome:join(f.directory,'owned-codex'),enabled:true,policyDigest:digest(f.policy)};
+ publishPrivate(join(f.directory,'runtime/managed-host.json'),JSON.stringify(config));
+ const event=(hook_event_name,extra={})=>({id:randomUUID(),configurationDigest:digest(config),event:{hook_event_name,session_id:f.session.sessionId,transcript_path:null,...extra}});
+ const prompt=event('UserPromptSubmit',{prompt:'A single contribution'});
+ for(const input of [event('SessionStart'),prompt,event('Interrupt'),event('SessionEnd')])await enqueueManagedHook(f.directory,input);
+ const memory=new SessionMemory(join(f.directory,'memory.sqlite'),f.systemId),host=new ManagedHost(f.directory,{kernel:f.kernel,memory,memoryWorker:{wake(){}},principalId:f.ownerId});
+ t.after(async()=>{await host.close();memory.close();});
+ await host.recoverIntake();
+ assert.equal(host.status().heldEvents,0);assert.equal(pendingManagedHooks(f.directory).length,0);
+ assert.equal(memory.read({session:f.session}).observedThrough,1);
+ await host.observe(prompt);
+ assert.equal(memory.read({session:f.session}).observedThrough,1);
+ for(const extra of [{cwd:null},{transcript_path:42},{transcript_path:'x'.repeat(4097)}])await assert.rejects(host.observe(event('PreToolUse',extra)),{code:'INVALID_ARGUMENT'});
+ const tool=await host.observe(event('PreToolUse',{cwd:join(f.directory,'gone','old')}));
+ assert.equal(tool.accepted,true);
+ assert.equal(tool.session.features.find(x=>x.feature==='guidance').observed,false);
+});
+
+test('startup settles only an exact committed observation and preserves changed and missing inputs',async t=>{
+ const f=fixture(t);mkdirSync(join(f.directory,'runtime'));
+ const memory=new SessionMemory(join(f.directory,'memory.sqlite'),f.systemId);
+ const options={kernel:f.kernel,memory,memoryWorker:{wake:()=>assert.fail('no replay')},principalId:f.ownerId};
+ const first=new ManagedHost(f.directory,options);
+ const input={session:f.session,deliveryId:randomUUID(),message:{text:'one',authorship:'unknown'}};
+ const prepare=input=>first.prepare('native-input:'+input.deliveryId,{input,stage:'prepared'});
+ const committed=prepare(input);memory.observe(input);
+ const second={...input,deliveryId:randomUUID()};memory.observe(second);
+ const mismatch=prepare({...second,message:{...second.message,text:'changed'}});
+ const missing=prepare({...input,deliveryId:randomUUID()});
+ await first.close();
+ const restarted=new ManagedHost(f.directory,options);t.after(async()=>{await restarted.close();memory.close();});
+ assert.equal(existsSync(committed),false);assert.ok(existsSync(mismatch));assert.ok(existsSync(missing));
+ assert.equal(memory.read({session:f.session}).observedThrough,2);
 });

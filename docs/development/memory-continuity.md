@@ -83,6 +83,8 @@ Current registered-source refresh and review provide the extraction/assessment b
 
 Default automatic injection is a compact map of current purpose, important selected descriptions, current coverage and recovery handles. Set its initial total UTF-8 budget to 4 KiB, including its preface. This is an adjustable presentation preference, independent of model context size and MCP detail ceilings. Reserve known omissions before adding whole items; supply optional detail through the normal read tools. Derived descriptions keep their attribution; truncated originals never inherit the full source digest.
 
+When the working-set purpose or return point changes, the automatic map prioritizes a short return point and the matching assessment’s incoming source IDs over capacity counters. An aside may own the session’s last assessment while another set is active. Match both the dispatch and the selected working set. Omitted fields remain explicit. An explanation appears only for the matching, current assessment. A changed or unknown assessment stays available through explicit reads. Its attributed notes require the context qualification. Check the user's actual instruction before relying on an old pause, assignment, or permission.
+
 Native hook spill and retention settings have their own units and semantics. Qualify actual model-visible output on the installed host; do not equate the native additional-context setting with this byte budget or assume file edits refresh loaded threads. Keep the cheap disabled-session path and default-off fork behavior. No new trusted-hook hash is written by the service.
 
 ## Bounds and retention

@@ -54,6 +54,10 @@ test('authenticated service and managed read share exact cache/coverage; interna
   const provider={async ready(){readyCalls++;return {id:'owned-fixture',model:'scripted'};},async invoke(dispatch){invocations++;return {output:output(dispatch)};}};
   const {root,client}=await fixture(t,provider),s=session();
   const empty=await client.call('memory.read',{session:s});assert.equal(empty.ok,true);assert.equal(empty.value.exists,false);assert.equal(invocations,0);assert.equal(readyCalls,0);
+  for(const returnPoint of ['a'.repeat(2049),'é'.repeat(1025)]){
+    const invalid=await client.call('memory.focus',{session:s,expectedFocusRevision:0,idempotencyKey:randomUUID(),action:{kind:'select',purposeKey:'small',returnPoint}});
+    assert.equal(invalid.error.code,'INVALID_ARGUMENT');assert.deepEqual(invalid.error.details,{field:'action.returnPoint',actualBytes:Buffer.byteLength(returnPoint),maximumBytes:2048});
+  }
   const observed=await client.call('memory.observe',input(s,'Maybe preserve this exact proposal.'));assert.equal(observed.ok,true,JSON.stringify(observed));
   const packet=await until(client,s,value=>value.processedThrough===1);assert.equal(packet.sources[0].text,'Maybe preserve this exact proposal.');assert.equal(packet.lastAssessment.explanation,'Scripted fixture assessment.');assert.equal(packet.lastAssessment.sequence,1);assert.equal(invocations,1);
   const managed=createManaged({root}),read=await managed.call('memory.read',{session:s});assert.equal(read.ok,true,JSON.stringify(read));assert.equal(read.value.cacheRevision,packet.cacheRevision);assert.deepEqual(read.value.lastAssessment,packet.lastAssessment);
@@ -91,6 +95,8 @@ test('native, managed and CLI focus share guarded state without enabling memory 
   assert.equal((await client.call('memory.focus',{session:s,expectedFocusRevision:1,idempotencyKey:'return-default',action:{kind:'select',purposeKey:'default'}})).ok,true);
   const replay=await run(root,['memory','focus','--file','-','--json'],JSON.stringify(request),t);assert.equal(replay.code,0,replay.stderr);assert.equal(JSON.parse(replay.stdout).value.replayed,true);
   packet=(await client.call('memory.read',{session:s})).value;assert.equal(packet.focus.workingSetId,original.id);assert.equal(calls,0);
+  const compared=await run(root,['memory','status','--runtime',s.runtimeId,'--session',s.sessionId,'--compare-work',JSON.stringify({contextId:randomUUID(),systemId:randomUUID()}),'--json'],undefined,t);
+  assert.equal(compared.code,0,compared.stderr);assert.equal(JSON.parse(compared.stdout).value.workComparison,'unbound');
   const viewed=await run(root,['memory','read','--runtime',s.runtimeId,'--session',s.sessionId,'--working-set',focus.value.focus.workingSetId,'--sets','--json'],undefined,t);
   assert.equal(viewed.code,0,viewed.stderr);const selected=JSON.parse(viewed.stdout).value;assert.equal(selected.focus.workingSetId,original.id);assert.equal(selected.workingSet.purposeKey,'bounded-aside');
   assert.equal((await client.call('memory.focus',{...request,idempotencyKey:'unavailable-source',expectedFocusRevision:2,action:{kind:'select',purposeKey:'unavailable',basisSourceIds:['unassociated-original']}})).error.code,'NOT_FOUND');

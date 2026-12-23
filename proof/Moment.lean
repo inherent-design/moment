@@ -1090,6 +1090,15 @@ def guiReviewSource (active : Bool) (observation : String) : Bool := active && o
 def guiReviewBytes (values : List Nat) : Bool := values.sum ≤ 131072
 def guiCurrent (present active : Bool) (definition capturedDefinition observation latest capture : String) : Bool :=
   present && active && definition == capturedDefinition && observation == "ready" && latest == capture
+def guiFileCompare (present current observed locator definition : Bool) (actual expected : String) : String :=
+  if !present then "unavailable" else if !current then "historical" else if !observed then "uncompared"
+  else if !locator then "different-file" else if definition && actual == expected then "matches" else "changed"
+
+def implementationTransfer (available declined checked applicable contrary : Bool) (outcome : String) : String :=
+  if !available then "unresolved" else if declined then "declined" else if contrary then "contested"
+  else if !checked then "pending" else if !applicable then "mismatch"
+  else if outcome == "pass" then "passed" else if outcome == "fail" then "failed" else "inconclusive"
+
 def guiBasis (present : Bool) (actual expected : String) : String := if !present then "GuidanceBasisUnavailable" else if actual == expected then "GuidanceBasisCurrent" else "GuidanceBasisChanged"
 def guiPolicy (currentRef expectedRef currentDigest expectedDigest : String) : Bool := currentRef == expectedRef && currentDigest == expectedDigest
 def guiProfile (actual expected : List String) : Bool := actual == expected
@@ -1129,6 +1138,21 @@ theorem gui_current_preserves_definition (present active : Bool) (definition cap
   simpa [guiCurrent] using ((Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp h).1).1).2)
 theorem gui_current_preserves_capture (present active : Bool) (definition capturedDefinition observation latest capture : String) (h : guiCurrent present active definition capturedDefinition observation latest capture = true) : latest = capture := by
   simpa [guiCurrent] using (Bool.and_eq_true_iff.mp h).2
+theorem gui_match_requires_observation (present current observed locator definition : Bool) (actual expected : String)
+    (h : guiFileCompare present current observed locator definition actual expected = "matches") :
+    present = true ∧ current = true ∧ observed = true ∧ locator = true ∧ definition = true ∧ actual = expected := by
+  unfold guiFileCompare at h
+  split at h <;> simp_all
+  split at h <;> simp_all
+  split at h <;> simp_all
+  split at h <;> simp_all
+
+theorem transfer_pass_requires_receiving_check (available declined checked applicable contrary : Bool) (outcome : String)
+    (h : implementationTransfer available declined checked applicable contrary outcome = "passed") :
+    available = true ∧ declined = false ∧ checked = true ∧ applicable = true ∧ contrary = false ∧ outcome = "pass" := by
+  unfold implementationTransfer at h
+  (repeat' split at h) <;> simp_all
+
 theorem gui_missing_basis_is_not_current (actual expected : String) : guiBasis false actual expected = "GuidanceBasisUnavailable" := rfl
 theorem gui_policy_preserves_both (currentRef expectedRef currentDigest expectedDigest : String) (h : guiPolicy currentRef expectedRef currentDigest expectedDigest = true) : currentRef = expectedRef ∧ currentDigest = expectedDigest := by
   simpa [guiPolicy] using h
@@ -1320,6 +1344,8 @@ theorem mem_selected_head_is_observed (heads : List MemHead) (selected : Option 
 #print axioms gui_withdrawn_source_is_historical
 #print axioms gui_current_preserves_definition
 #print axioms gui_current_preserves_capture
+#print axioms gui_match_requires_observation
+#print axioms transfer_pass_requires_receiving_check
 #print axioms gui_missing_basis_is_not_current
 #print axioms gui_policy_preserves_both
 #print axioms gui_profile_preserves_all_fields
@@ -2907,6 +2933,15 @@ def foundationalCases : IO Unit := do
         for observation in ["","ready","missing","changed","denied"] do
           for refCode in List.range 4 do
             IO.println s!"case|guiCurrent|{present}|{active}|{sameDefinition}|{observation}|{refCode}|{Moment.guiCurrent present active "d" (if sameDefinition then "d" else "other") observation (if refCode == 0 then "capture" else "other") "capture"}"
+  for a in [false,true] do
+    for b in [false,true] do
+      for c in [false,true] do
+        for d in [false,true] do
+          for e in [false,true] do
+            for same in [false,true] do
+              IO.println s!"case|guiFileCompare|{a}|{b}|{c}|{d}|{e}|{same}|{Moment.guiFileCompare a b c d e "d" (if same then "d" else "other")}"
+            for outcome in ["pass","fail","inconclusive","unknown"] do
+              IO.println s!"case|transfer|{a}|{b}|{c}|{d}|{e}|{outcome}|{Moment.implementationTransfer a b c d e outcome}"
   for present in [false,true] do
     for same in [false,true] do
       IO.println s!"case|guiBasis|{present}|{same}|{Moment.guiBasis present "d" (if same then "d" else "other")}"

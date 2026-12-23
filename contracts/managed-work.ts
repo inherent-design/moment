@@ -169,7 +169,7 @@ export interface ProducerOutputQualification {
 export interface ManagedStatus {
  profiles?:ProducerStream['profile'][];
  residency?:{retainedSessions:number;processingSessions:number;maximumProcessingSessions:number};
- host?:{pendingEvents:number;heldEvents:number;maximumPendingEvents:number;diagnostics:{code:string;message:string;recovery:string}[];
+ host?:{pendingEvents:number|null;heldEvents:number;maximumPendingEvents:number;diagnostics:{code:string;message:string;recovery:string}[];
   lifecycle?:{preparation:{loaded:boolean;pending:boolean;diagnostic:{code:string;message:string;recovery:string}|null};production:{loaded:boolean;reason:string};retirement:{loaded:boolean;reason:string;pending?:boolean;diagnostic?:{code:string;message:string;recovery:string}|null;limitations?:string[]}}};
  policy?:{ref:Ref;digest:Digest;revision:number;enabled:boolean};session?:ManagedSession;work?:WorkHead;workApplicability?:{state:'current'|'historical';head:Ref;headDigest:Digest;incidentDigest:Digest;reasons:string[]};streams:ProducerStream[];runs:ProducerRun[];
  participations:Participation[];features:ManagedFeatureStatus[];

@@ -47,7 +47,8 @@ export class HousekeepingRuntime{
   Object.assign(this,{root,systemId,domain,now,watchFiles,onChange,instanceId});this.dir=join(root,'runtime/housekeeping');this.configPath=join(root,'runtime/housekeeping-preparation.json');this.watchers=[];this.dependencies=new Map();this.state={state:'disabled',reason:'Concurrent preparation is not enabled'};
   this.verifierFamily=new HousekeepingFamily(root,domain);this.producerFamily=new HousekeepingProducerFamily(root,domain);this.family=this.verifierFamily;
   this.onConfigurationSignal=()=>this.reload();this.signals=new MetadataSignals({automatic:watchFiles});this.signals.select(this.configurationSignals());
-  if(watchFiles)try{this.configWatcher=watch(join(root,'runtime'),(_kind,name)=>{if(['housekeeping-preparation.json','housekeeping-family.json','housekeeping-producer.json'].includes(name?.toString()))this.reload();}).on('error',()=>{this.watchIssue='Configuration notifications unavailable; bounded metadata reconciliation remains active';});}catch{this.watchIssue='Configuration notifications unavailable; bounded metadata reconciliation remains active';}
+  // Darwin can block the event loop on FSEvents teardown. The selected configuration paths already share a metadata timer.
+  if(watchFiles&&process.platform!=='darwin')try{this.configWatcher=watch(join(root,'runtime'),(_kind,name)=>{if(['housekeeping-preparation.json','housekeeping-family.json','housekeeping-producer.json'].includes(name?.toString()))this.reload();}).on('error',()=>{this.watchIssue='Configuration notifications unavailable; bounded metadata reconciliation remains active';});}catch{this.watchIssue='Configuration notifications unavailable; bounded metadata reconciliation remains active';}
   this.reload();
  }
  configurationSignals(){return ['housekeeping-preparation.json','housekeeping-family.json','housekeeping-producer.json'].map(name=>({path:join(this.root,'runtime',name),notify:this.onConfigurationSignal}));}

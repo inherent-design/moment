@@ -14,17 +14,27 @@ pnpm generate:bindings
 pnpm check
 pnpm test:integration
 pnpm test:codex-protocol
+pnpm test:codex-fork
 pnpm test:codex-mcp:protocol
-pnpm check:package
-pnpm check:release
+pnpm test:codex-mcp:scope
+pnpm test:hook-intake:burst
 mise -E security exec -- pnpm check:ci
 pnpm check:renovate
 mise -E security exec -- pnpm security:scan
 ```
 
+When the release changes the public journey, save a short note in `.github/releases/<package-version>.md`. Lead with what changed for callers. Include migration steps and link to the matching tag for details. The GitHub publisher places this note above the qualified source and archive digests. A version without its own note keeps the publication details alone.
+
+Review the final diff, commit the release inputs, and qualify that exact revision.
+
+```sh
+pnpm check:package
+pnpm check:release
+```
+
 Formal and optional security tools must be installed explicitly before their checks. Native protocol/installer checks use an installed read-only Codex binary and owned state. Live inference is separate and necessary only for an unqualified affected provider/profile boundary. See [verification](verification.md) for coverage and limitations. New sources and unresolved failures require affected revalidation; a source pin alone is no proof result.
 
-Commit the reviewed source and generated outputs before package qualification. The package checker requires a clean tracked checkout, compares actual bytes and executable modes with immutable Git blobs, and checks every packed file against that frozen revision. Untracked files included by the package whitelist refuse qualification. Unrelated untracked files outside the archive do not enter the receipt.
+The package checker requires a clean tracked checkout, compares actual bytes and executable modes with immutable Git blobs, and checks every packed file against that frozen revision. Untracked files included by the package whitelist refuse qualification. Unrelated untracked files outside the archive do not enter the receipt.
 
 The checker creates `dist/`, verifies every catalog source, installs the exact archive into a fresh production-only recipient and exercises CLI/offline discovery, shared service, MCP/client calls, retirement and an independent typed consumer. It rechecks the source after those operations and records the source revision/tree/file digests, platform, catalog, inventory and results in `dist/package-verification.json`. Suite and recipient HOME/CODEX_HOME remain isolated from the owner. Offline discovery must create no service state.
 
@@ -52,6 +62,24 @@ Install the qualified artifact/selected checkout, reconcile only the owned MCP c
 
 Use the supported configuration/MCP refresh where qualified and verify actual loaded catalogs plus selected domain reads in the intended threads. Reload acknowledgments alone prove no tool availability or hook execution. Hook definitions/trust and enrollment are independent. Restart only the necessary authorized components; do not restart primary Codex/TUIs merely for tests or edit peer goals. Retain the final installation and live-read receipts separately from public publication evidence.
 
-For a version-bound operator script, use `renderUpgradeScript` from `scripts/upgrade-host.mjs` with the qualified name, version, archive SHA-256, registry integrity, catalog digest, and explicitly rehearsed predecessor versions. The resulting standalone Bash file needs the pinned Node26.13.0 and pnpm12.18.0 installations and requires Codex/TUIs and other Moment callers to be closed. It refuses retained native work, capture custody, or managed reservations; installs with lifecycle scripts disabled; previews the owned MCP registration; requires actual old-service retirement; atomically changes only the expected `current` symlink; applies the supported registration; and verifies the new catalog and an existing context. It preserves hooks, maintenance profiles, enrollment, the previous installation, and databases. Source-bound producers can remain held until separately requalified. It never closes clients, forces a service, migrates storage, or restores a database. After a partial cutover, its private receipts identify the actual current link and failed command; inspect those before retrying. Qualify the actual predecessor-to-public-package script path in an owned recipient before offering it for a primary host.
+### Prepare an operator script
 
-An optional private `producerReconciliation` descriptor selects a separately qualified no-loss rebind of the existing `reform.native-platform/1` profile. It pins the original configuration, enrollment state, and local qualification receipt. Qualification must use the selected build, preserve both retained runs, verify original witnesses, and establish no eligible effect route. The stopped-service operator backs up both originals, disables the profile, changes only its source digest and matching saved configuration digest, then reenables it and verifies readiness. Interruption leaves a disabled profile and exact partial-state receipts; inspect before retrying. Generic public upgrade scripts omit this private selection. They never infer that a matching database format or source digest qualifies a producer migration.
+Use `renderUpgradeScript` from `scripts/upgrade-host.mjs` with the qualified name, version, archive SHA-256, SHA-512 integrity, catalog digest, and explicitly rehearsed predecessor versions. Qualify the actual path in an owned recipient before offering it for a primary host. The existing options select different sources.
+
+- `renderUpgradeScript(release)` verifies npm metadata and uses the corresponding public archive.
+- `renderUpgradeScript(release, {localArchive: true})` reads an owned regular `moment.tgz` beside the script, verifies both digests, and installs with pnpm in offline mode. The local stage includes the digest in its name so it cannot occupy the public version’s directory. A missing archive or unavailable dependency stops the upgrade. Record this as local qualification only.
+
+Close Codex, TUIs, and Moment callers first. Use Bash and the pinned Node 26.13.0 and pnpm 12.18.0 installations. The script checks for native work, capture custody, and managed reservations. It disables install scripts and previews registration before stopping the old service. If an accepted stop outlasts the CLI check, the script observes that same service for up to one more minute without resending the request. A replacement service or unresolved retirement prevents switching.
+
+After confirmed retirement, the script atomically switches the expected `current` link, applies registration, and verifies the new catalog and an existing context. It preserves the old installation and databases. After a partial cutover, check the private receipt, current link, and original requests before any further write. No forced shutdown, storage migration, or database rollback runs here.
+
+The installer checks the hook intake before it stops the old service and again before switching. Keep complete queued events and their counter for the service. An empty private admission database is normal. An unresolved writer, unfinished publication, linked entry, unknown file, or inconsistent sequence blocks the switch. The installer reads names, metadata, and the counter only. It cannot certify an event body or rule out a future caller. Keep other callers closed until verification finishes. Preserve the original controls and receipts if a check fails, including after a confirmed stop.
+
+### Optional private selections
+
+By default the script preserves hook definitions, maintenance profiles, and enrollment. Keep any operator-specific selections and generated scripts containing them private.
+
+- `managedRefresh` pins the enabled host configuration, setup receipt, hooks, policy, and a fresh setup ID. It refreshes the nine existing owned entries through the supported setup preview and apply. A changed setup stops the refresh. Recover an uncertain result from its single dispatch record and original request. Verify native hook trust and ordinary use after reopening.
+- `producerReconciliation` selects a separately qualified rebind of the existing `reform.native-platform/1` profile. Pin the original configuration, enrollment state, and qualification receipt. Verify the selected build, both retained children, and an empty effect frontier. An optional pinned `epochBaseline` allows only the idle epoch digest and owner PID to change after a restart. The script checks the basis before retirement and again before writing. It disables the profile, updates only the source digest and corresponding saved configuration digest, reenables it, and checks readiness. Inspect the exact receipts after an interruption, including any disabled profile. Without this selection a source-bound producer may stay on hold.
+
+Native memory or guidance work blocks the initial upgrade checks immediately. The new service can also begin work during startup. Before a selected hook refresh, the installer waits up to one minute for an occupied slot to report idle, then rechecks callers, writers, reservations, the installation, the registry, and the original setup. It never clears a slot. If the slot disappears, becomes unreadable, or stays busy, the installer stops before sending setup. Check `hostCutover`, `observedCurrent`, and `startupLabor` in the private `status.json` before proceeding. The new version can already be running with the previous hook paths.

@@ -10,8 +10,8 @@ import {StdioClientTransport} from '@modelcontextprotocol/client/stdio';
  * the production-only recipient. This creates no primary enrollment and makes
  * no claim that test-owned hook configuration acquired native Codex trust. */
 export async function qualifyPackagedManagedWork({installed,home,bin,recipient,description,contextId,domain,run,environment,journey}){
- const load=path=>import(pathToFileURL(join(installed,path))),{canonical,digest,bytesDigest}=await load('runtime/json.mjs'),{managedDefaultResources,managedDefaultProducerResources}=await load('runtime/managed-work.mjs'),{managedHookContractDigest}=await load('runtime/managed-hooks.mjs'),{createManaged}=await load('runtime/managed.mjs'),operator=createManaged({root:home,profile:'operator'});
- const call=async(method,input)=>{const result=await (['workspace.register','captures.read'].includes(method)?operator:domain).call(method,input);assert.equal(result.ok,true,method+': '+JSON.stringify(result));return result.value;};
+ const load=path=>import(pathToFileURL(join(installed,path))),{canonical,digest,bytesDigest}=await load('runtime/json.mjs'),{managedDefaultResources,managedDefaultProducerResources}=await load('runtime/managed-work.mjs'),{managedHookContractDigest}=await load('runtime/managed-hooks.mjs');
+ const call=async(method,input)=>{const result=await domain.call(method,input);assert.equal(result.ok,true,method+': '+JSON.stringify(result));return result.value;};
  const write=async(method,input)=>call(method,{contextId,expectedRevision:(await call('context.get',{contextId})).revision,idempotencyKey:randomUUID(),...input});
  const root=realpathSync(home),project=join(root,'managed-project'),output=join(project,'generated'),codexHome=join(root,'managed-codex');mkdirSync(output,{recursive:true});mkdirSync(codexHome);
  const selected=journey?await journey({project,output,root,installed}):null;

@@ -27,7 +27,8 @@ export class HousekeepingBackground{
   Object.assign(this,{root,preparation,domain,now,onChange,instanceId,backend});this.configPath=join(root,'runtime/housekeeping-execution.json');this.statePath=join(root,'runtime/housekeeping/execution-state.json');this.state={state:'disabled',reason:'Background effects are disabled: no standing producer or explicit execution scope is enabled'};
   if(existsSync(this.statePath))try{this.load();}catch(error){this.state={state:'unavailable',reason:error.code??'Retained execution state requires inspection'};}
   this.onConfigurationSignal=()=>this.reload();this.signals=new MetadataSignals({automatic:watchFiles});this.signals.select([{path:this.configPath,notify:this.onConfigurationSignal}]);
-  if(watchFiles)try{this.watcher=watch(join(root,'runtime'),(_event,name)=>{if(name?.toString()==='housekeeping-execution.json')this.reload();}).on('error',()=>{this.watchIssue='Configuration notifications unavailable; bounded metadata reconciliation remains active';});}catch{this.watchIssue='Configuration notifications unavailable; bounded metadata reconciliation remains active';}
+  // Darwin can block the event loop on FSEvents teardown. The selected configuration paths already share a metadata timer.
+  if(watchFiles&&process.platform!=='darwin')try{this.watcher=watch(join(root,'runtime'),(_event,name)=>{if(name?.toString()==='housekeeping-execution.json')this.reload();}).on('error',()=>{this.watchIssue='Configuration notifications unavailable; bounded metadata reconciliation remains active';});}catch{this.watchIssue='Configuration notifications unavailable; bounded metadata reconciliation remains active';}
   this.reload();
  }
  load(){

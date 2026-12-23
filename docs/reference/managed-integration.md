@@ -30,7 +30,9 @@ The default continuity profile exposes the following operations; discovery owns 
 | --- | --- |
 | Discovery and context | `bindings.discover`, `workspace.attach`, `workspace.read`, `captures.read`, `context.create` |
 | Experiment continuity | `housekeeping.record`, `housekeeping.read`, `housekeeping.status`, `housekeeping.acquire`, `housekeeping.release` |
-| Purpose and evidence | `incident.create`, `incident.update`, `graph.query`, `graph.transact`, `transition.propose`, `transition.commit` |
+| Purpose and evidence | `incident.create`, `incident.update`, `incident.reopen`, `work.publish`, `graph.query`, `graph.transact`, `transition.propose`, `transition.commit` |
+| Checkouts and sessions | `checkout.observe`, `session.attach`, `session.bind`, `session.read`, `session.close`, `managed.status` |
+| Shared work and output | `participation.claim`, `participation.release`, `stream.configure`, `stream.begin`, `stream.observe`, `stream.seal` |
 | Coordination and composition | `messages.send`, `messages.read`, `messages.ack`, `events.read`, `prompt.compose` |
 | Session memory | `memory.read`, `memory.assessments.read`, `memory.focus`, `memory.configure` |
 | Source-backed candidates | `guidance.register`, `guidance.refresh`, `guidance.review`, `guidance.read` |
@@ -52,7 +54,7 @@ Session memory provides selected-source and assessment reads, reversible focus a
 
 ## Attachment and selected context
 
-Begin ordinary recovery with `workspace.attach` using the known project location or selection. When it returns `needs_selection`, call `workspace.attach` again with the chosen candidate's context and incident IDs. Build the `workspace.read` target with only `systemId`, `contextId` and optional `projectId`/`incidentId` from the attachment; its `principalId`, `grant` and `catalog` are authenticated metadata, outside the routing input. Candidates are alternatives and do not yet supply a complete read target. `includeMessages` is optional and additionally requires `messages.read` authority; a context-only reader can omit it. MCP already advertises callable input schemas. Use `bindings.discover` with an `operationId` when additional operation metadata is needed; unfiltered discovery serves catalog/integration work and returns every exposed binding, including full schemas.
+Begin ordinary recovery with `workspace.attach` using the known project location or selection. When it returns `needs_selection`, call `workspace.attach` again with the chosen candidate's context and incident IDs. Build the `workspace.read` target with only `systemId`, `contextId` and optional `projectId`/`incidentId` from the attachment; its `principalId`, `grant` and `catalog` are authenticated metadata, outside the routing input. Candidates are alternatives and do not yet supply a complete read target. `includeMessages` is optional and additionally requires `messages.read` authority; a context-only reader can omit it. MCP already advertises callable input schemas. Use `bindings.discover` with an `operationId` when additional operation metadata is needed; unfiltered discovery returns a bounded page of bindings with schemas. Follow `nextCursor` for more. Check `exposedOperations` for the selected profile.
 
 `workspace.attach` is a read-only adapter operation. It accepts optional explicit project, location, context, and incident selectors and returns an `AttachmentResult`. Selection order is explicit context/incident, an explicit project association, then an explicit canonical location/Git worktree association or a trusted host assignment. The bridge's own launch directory is never assumed to be the agent's active project. Without a usable selector/assignment, return `needs_selection`; do not scan the host or guess from window focus. Origins remain hints. Shared launch directory, project identity, containment, and authority stay distinct. Known clone/move handling reuses [project discovery](storage.md#project-identity); unresolved alternatives are never merged. If selectors disagree, refuse them rather than applying a preferred subset.
 
@@ -60,11 +62,13 @@ A location should identify an associated repository or worktree. A container hol
 
 Read only candidate contexts allowed by the selected credential bindings and current policy. Filter unauthorized alternatives before counting candidates or reporting ambiguity; explicit inaccessible IDs return `NOT_FOUND`. `incident.list` is a new kernel read: it requires its action and applies current `incident.get` admission and incident scope to each row before pagination, including historical pages. Status filters intersect; an explicitly empty set matches nothing. Use existing encrypted, principal/grant/query/snapshot-bound cursors and 1–100 limits. No hidden counts or other actors' mailboxes are returned. Previously saved policy is not expanded during an upgrade; missing authority produces an actionable refusal. Owner-authorized policy updates continue through existing publication/activation.
 
-Choose a context or open/resting incident only when evidence identifies one unambiguous candidate. Return `needs_selection` with up to 20 authorized options and a truthful `more` flag when none or several fit. Candidate labels come from context labels and incident purpose, not invented names. Explicit terminal incidents remain inspectable. Attachment creates no incident, grant, project association, or policy. A new meaningful objective uses the existing context/incident creation tools with agent-generated identifiers; no routine human UUID copying is required. Ordinary conversation need not attach or persist anything.
+Choose a context or open/resting incident only when evidence identifies one unambiguous candidate. Return `needs_selection` with up to 20 authorized options and a truthful `more` flag when none or several fit. Candidate labels use the context label or the first nonempty line of the incident purpose. An incident label has at most 100 Unicode code points. `labelTruncated` marks omitted text. Use the selected ID to read the incident, then use the returned digest to identify its version.
+
+When an incident choice has `nextCursor`, send it as `incidentCursor` with that `contextId` and no `incidentId`. A continuation page still asks for a choice, even if the last page holds a single item. Follow the selected ID with an explicit attachment. Explicit terminal incidents remain inspectable. Attachment creates no incident, grant, project association, or policy. A new meaningful objective uses the existing context/incident creation tools with agent-generated identifiers; no routine human UUID copying is required. Ordinary conversation need not attach or persist anything.
 
 Attachments are explicit routing references, not bearer capabilities or mutable per-connection current work. `workspace.read` accepts `AttachmentTarget` and rechecks the credential, reference locality, current context/incident access, and each requested detail. It returns a `ContextPacket`: selected context/incident, bounded continuation/evidence, optional recipient messages, current directive provenance, and omitted references. Default selection is 20 bodies and content is at most 16 KiB; requested `maximumBytes` must be 1–65,536 and `limit` 1–100. Required context that cannot fit returns `LIMIT_EXCEEDED`. Optional visible detail may be omitted with its references; an omitted count must not reveal hidden material. Explicit inaccessible references fail before omission. If a required stored object would disclose inaccessible dependencies, refuse it rather than redacting its bytes under the original digest. Do not load all history, unrelated incidents, all messages, or all project files to attach.
 
-Graph bodies remain in `records`; referenced incident bodies use optional `referencedIncidents`, and controls use optional `controls`. One resolver admits explicit details, automatic continuation, relation endpoints, and assertion evidence through their actual readers under the selected credential. It checks the existing system/context boundary, retains namespace distinctions, and bounds dependency checks at256 with cycle/duplicate reuse within that read. Namespace lookup never falls back to an owner credential. All included body types share `limit`, byte packing, and `omittedRefs`; an incident is not synthesized as a graph atom. Recover an omitted incident through selected `workspace.read` detail or the authenticated native `incident.get`, rather than assuming every reference belongs to `graph.query`.
+Graph bodies remain in `records`; referenced incident bodies use optional `referencedIncidents`, and controls use optional `controls`. One resolver admits explicit details, automatic continuation, relation endpoints, and assertion evidence through their actual readers under the selected credential. It checks the existing system/context boundary, retains namespace distinctions, and bounds dependency checks at 256 with cycle/duplicate reuse within that read. Namespace lookup never falls back to an owner credential. All included body types share `limit`, byte packing, and `omittedRefs`; an incident is not synthesized as a graph atom. Recover an omitted incident through selected `workspace.read` detail or the authenticated native `incident.get`, rather than assuming every reference belongs to `graph.query`.
 
 The initial authentication modes remain an explicitly selected owner or existing delegated credential. Codex thread labels, client names, and MCP connections are correlation evidence, not independent principals. Output records the credential's actual principal and grant; multiple sessions using the owner credential share that attribution. Distinct principals require separately issued credentials and admitted grants. Stronger automatic per-agent identity provisioning is deferred; the first delivery must state this limit instead of forging independence. Current `messages` and `prompt.compose` checks remain authoritative.
 
@@ -72,9 +76,15 @@ A missing, invalid, expired or revoked selected delegate credential never falls 
 
 Stable server guidance explains purpose, operation selection, retry handling, and quoted-evidence boundaries. Keep its first 512 characters self-contained. Versioned per-operation instructions and selected admitted prompt templates share catalog provenance; dynamic findings and policy changes are fetched through normal reads without redefining every tool. Generated policy still activates only under current authority. Availability never mandates a swarm, a fixed research pipeline, or a record for every conversation. MCP does not automatically save conversation or intercept compaction; agents retain meaningful continuation explicitly.
 
-The installed `moment.continuity` directive version `7` carries the [goal-handoff convention](integration.md#continuity-between-goals) in server instructions, offline discovery and context packets. Tool descriptions distinguish durable mail from native live coordination, identify continuation updates as coordinated work, and describe prompt composition as rendering an admitted template. These guide selection alongside session memory and registered-source candidate tools in the continuity profile; current schemas and admission rules remain authoritative. A new bridge process loads the updated catalog. Existing bridges retain their loaded guidance; refetching their tool lists does not hot-load changed source files. Use a client refresh/reconnection that recreates the Moment bridge. The new catalog identity requires a matching Moment service build; a client refresh cannot upgrade an already running older service, and incompatibility is reported rather than forcing a restart.
+The installed `moment.continuity` directive version `10` carries the [goal-handoff convention](integration.md#continuity-between-goals) in server instructions, offline discovery and context packets. Tool descriptions distinguish durable mail from native live coordination, identify continuation updates as coordinated work, and describe prompt composition as rendering an admitted template. These guide selection alongside session memory and registered-source candidate tools in the continuity profile; current schemas and admission rules remain authoritative. A new bridge process loads the updated catalog. Existing bridges retain their loaded guidance; refetching their tool lists does not hot-load changed source files. Use a client refresh/reconnection that recreates the Moment bridge. The new catalog identity requires a matching Moment service build; a client refresh cannot upgrade an already running older service, and incompatibility is reported rather than forcing a restart.
 
 When a build rollout is authorized, coordinate the service and its clients: a new bridge refuses an older service, and a cached older bridge refuses a new service. Confirm the discovered catalog and an actual selected read after refreshing, rather than treating a reload acknowledgment as sufficient evidence. Isolated protocol-only checks on Codex 0.169.0 found that unchanged MCP configuration retains its existing bridges across reload and a subsequent turn. Changing the generated `MOMENT_CATALOG_REVISION` environment value and calling `config/mcpServer/reload` replaced the bridges of two existing idle threads without restarting their app-server. The marker carries the catalog digest as a discovery revision, not permission or a security boundary. Those observations do not establish behavior during active work. Hooks use a separate retained thread snapshot. A later zero-inference owned 0.169.0 probe qualified `config/batchWrite` with `edits: []` and `reloadUserConfig: true`: an existing thread then reported the changed hook metadata, without a process restart. This refresh preserves native trust requirements; it does not itself trust a changed hook or prove execution. Earlier tests found that MCP reload and unsubscribe/resume did not refresh an existing thread's disabled hook set, while an owned app-server restart and same-thread resume loaded the new untrusted definition. Coordinate an initial hook rollout and review definitions through the native hook browser; a successful inventory lookup is not proof that hooks executed. See [verification](../development/verification.md#read-packing-candidate-evidence) for the controlled case and limits.
+
+### Reuse verified instructions
+
+A client holding the exact current instruction text may send its UTF-8 SHA-256 digest as `knownDirectiveDigest` on `workspace.read`. Compute it over the text alone, including any final newline. For a single matching directive, `instructions` contains `reusedDigest` and `directives`. The caller supplies its retained text locally. If the text is missing, omit the digest and request the packet again. A different valid digest returns the full text when it fits. Invalid digests fail input validation.
+
+Only the repeated instruction text can be omitted this way. The service still checks current grants and packet bounds, selects current work, and supplies fresh provenance. This field never attests to local guidance, durable memory, tool availability, or an agent having followed the instructions.
 
 ### Recovering selected work
 
@@ -129,11 +139,33 @@ The command set is intentionally small. Existing raw `call`, `credential`, `veri
 | --- | --- |
 | `moment mcp` | Codex-facing stdio bridge; managed startup with a negotiated catalog. |
 | `moment agents [operation-id]` | What can this build do, with which exact inputs, effects and recovery rules? |
-| `moment status [--context ID] [--details] [--json]` | Service health, visible active/resting work and what needs attention; observational by default. |
-| `moment show INCIDENT --context ID [--details] [--json]` | Purpose, current outcome/reason and selected continuation for one incident. |
+| `moment version` | Read the installed catalog offline. |
+| `moment status [--details] [--json]` | Inspect service health without starting Moment or loading work. Details include the home and observed identities. |
+| `moment managed status [--json]` | Read hook diagnostics from the already running service for the configured host. Explicit `--context ID` or `--file PATH` selections can start the service. |
+| `moment start` | Ensure readiness, initializing the selected home if necessary. A ready instance is reused. |
+| `moment restart` | Ask the current ready instance to stop gracefully. Wait for retirement, recheck the home and store identity, and verify a fresh instance. An uncertain stop or concurrent replacement blocks startup. |
+| `moment list --context ID [--limit N] [--cursor CURSOR] [--json]` | Inspect one page of active and resting work on a ready service. The default is eight summaries, with a maximum of 100. |
+| `moment tools plan --without SERVER[,SERVER...] [--toml]` | Print a proposed Codex configuration that disables named servers. No settings change. Use `--json` instead of `--toml` for the thread configuration. |
+| `moment show INCIDENT --context ID [--details] [--json]` | Read the status, purpose, completion criteria, and selected records for one incident. The service can start. Use JSON for the complete packet and omission references. |
 | `moment stop` | Owner-requested graceful stop of the currently authenticated instance; confirmed retirement reported separately. |
 | `moment connect --codex-home PATH --moment-home PATH [--apply] [--json]` | Preview or apply only Moment's Codex MCP registration in the explicit target. |
 | `moment disconnect --codex-home PATH --moment-home PATH [--apply] [--json]` | Preview or remove the unchanged owned registration, preserving all runtime data. |
+
+Use `moment help COMMAND` for one task or `moment help all` for an overview. The `captures --help` and `housekeeping --help` subcommands give detailed operator syntax. Inspect the resulting state if a service transition reports a partial result. A confirmed stop can be followed by failed startup. Never repeat an ambiguous stop against another process.
+
+**Machine readers.** Bare `status --json` now returns `value.scope = "service"` and `value.health`. Scripts expecting work must select `status --context ID --json` for the compatibility packet with `scope = "context"`, contexts, full incident purposes, issues, and optional page metadata. For bounded navigation prefer `list --context ID --json`, passing `value.nextCursor` back to `list` with the same selection. Use `show` for canonical work. A stopped service cannot establish that a work list is empty.
+
+### Select tools for one Codex session
+
+Use the server names from the selected Codex configuration. For example, preview a development session without game or design tools.
+
+```sh
+moment tools plan --without mcpfabric,openpencil --toml
+```
+
+Review the output before saving it in a new Codex CLI profile. Codex 0.179.0 reads a profile named `focus` from `$CODEX_HOME/focus.config.toml` with `codex --profile focus`. Preserve any existing file. The plan only disables named servers. It does not discover installed tools, grant permissions, or modify an active agent.
+
+For a client using the app server, pass `value.config` from the JSON result as the request's `config` on `thread/start`, `thread/fork`, or a cold `thread/resume`. Reapply the selection explicitly on forks and cold resumes. Check the new thread's actual MCP status and access. In 0.179.0 an already loaded thread retained its selection on a hot resume. Avoid changing the shared server configuration to adjust one conversation.
 
 Human rendering leads with outcome, relevant reason, and an available next action. Details retain exact identities, checked scope and provenance. Machine output preserves typed facts and failures with no terminal controls or progress on stdout. Use familiar words and show missing input, empty work, no-op, partial completion, conflicts and recovery accurately. Never hide the essential reason behind a details hint or invent an unimplemented full-check command. Fast local reads need no spinner. A slow command owns one temporary progress region, clears it before its one final report, and shows actual phases/counters; redirected output is sparse. Test real PTYs where rendering changes. An interruption does not turn completed effects into failure or erase cleanup problems.
 
@@ -145,13 +177,128 @@ Retain a private installation receipt under the selected Moment home binding the
 
 The managed candidate separates current memory subscription from explicit session overrides. `memory off` stops intake without creating a second sticky opt-out; a later explicit `memory on` restores that subscription while separate session privacy restrictions still win. A helper inherits its parent's current off decision. Feature observation is qualified to current policy/work scope. The foreground producer port reports partial production coverage because ordinary unwrapped tools and remote/escaped effects remain outside its receipts. `managed.status` supports the `maintenance` section and an explicit `includeUseIndex` summary for current raw/identity obligations and incomplete coverage. Loaded retirement does not imply an eligible transient or permission to adopt old output.
 
-Concurrent native callbacks wait up to one second for the private intake writer before admission. The wait preserves the original event identity, admission ordering, duplicate checks, and the 64-event queue limit. Consumers use the same publication fence for acknowledgment; a busy publisher keeps its original queued records until acknowledgment can finish. An observational scan skips a concurrently removed name and continues reporting surviving entries rather than treating the whole queue as empty. Recovery also distinguishes a listed event acknowledged before its initial read from an error during domain observation; the latter remains held. A private publication alias or temporary two-link event under its retained writer fence reports busy or uncertain publication, not queue exhaustion. That transient observation does not become a permanent recovery fault. Orphan publication files without their fence, unknown entries, changed identities, and actual capacity overflow remain explicit refusals. It neither steals an uncertain writer lock nor retries dispatched operations. A writer that remains busy produces an informational hook message stating that this event was not saved; it does not fabricate a retained failure in managed status or require repeating the user operation. Already retained events remain available for service recovery. Tool, stop, interrupt, and helper callbacks return after journal publication without starting or waiting for the service; the existing service worker observes their retained order. Conversation-start/input callbacks alone request a memory map, with one-second readiness and delivery waits instead of consuming the native ten-second deadline. An observed readiness timeout, startup deadline, or late delivery defers optional context without an alarm, leaving the original event for recovery without a second dispatch or a claim that context reached Codex. Only attributable deadline expiry takes that path: malformed responses, changed credentials, uncertain ownership, and admission failures remain visible, with a bounded diagnostic reason. A healthy later status does not retrospectively prove that an earlier context response reached Codex. The transient native input envelope is bounded to 8 MiB so wrapped tool replies can be reduced to digests before journaling. Raw tool bodies are not retained; ordinary command/RPC inputs remain at 1 MiB and the retained event remains at 128 KiB. Oversized native input identifies that stage and says the event was not saved. Automatic guidance mutations retain their exact original request across restart or a lost acknowledgment. A new observation binds a fresh context revision and retry identity; replay retains the original identity and charges its source reservation once. Existing exhausted guidance budgets hold observation without blocking new memory intake or resetting prior charges.
+### Native hook intake
+
+A callback has one second to wait for admission, including both writer contention and a full queue. The queue holds at most 64 events and 8 MiB. Waiting releases the writer reservation. When the counter changes hands rapidly, waiting publishers check more often for openings. The recovery worker also retries brief contention early so it can free queue slots. These checks never grant entry. Only the writer reservation does. Once publication starts, the callback never submits the event a second time. A pre-admission timeout means this callback was not saved. It cannot appear as a retained event in a later status response.
+
+Current writers reserve a private, empty `.admission.sqlite` file with a process-scoped SQLite write transaction. The operating system releases the reservation when a writer exits. The file is expected to remain. Keep that file, the counter, and the event journal together. An old `.writer` directory still blocks admission. Age and an empty directory cannot prove that an old writer has exited.
+
+Publication stages the complete event before advancing the sequence. A new counter binds the event digest. Under the writer reservation, the next callback or recovery worker can finish a complete matching staged event at the next ordinal, or at the committed ordinal with its matching digest. An existing final link must identify that same staged file. The reader also checks that the final name matches the envelope's ordinal, configuration digest, and event ID. A changed identity, incomplete stage, or ambiguous legacy publication requires inspection. Preserve the original files.
+
+Legacy committed counters and envelopes remain readable. Update service and callbacks together with callers closed. Older readers do not understand the new gate, counter digest, or intermediate files. Do not mix writers, roll a live journal back in place, or remove a marker to clear a warning.
+
+The worker observes the intake directory separately from slower configuration and guidance checks. A busy acknowledgment retains the event. The worker can settle up to eight deferred acknowledgments under one writer reservation. It checks each file and its original digest independently. If an event changed, that event stays held. The worker releases the reservation before observing any new event. A removed name during listing does not hide remaining records. Errors during observation keep the affected event held.
+
+Tool, stop, interrupt, and helper callbacks return after journal publication without starting or waiting for the service; the existing service worker observes their retained order. Conversation-start/input callbacks alone request a memory map, with one-second readiness and delivery waits instead of consuming the native ten-second deadline. An observed readiness timeout, startup deadline, or late delivery defers optional context without an alarm, leaving the original event for recovery without a second dispatch or a claim that context reached Codex. Only attributable deadline expiry takes that path: malformed responses, changed credentials, uncertain ownership, and admission failures remain visible, with a bounded diagnostic reason. A healthy later status does not retrospectively prove that an earlier context response reached Codex. The transient native input envelope is bounded to 8 MiB so wrapped tool replies can be reduced to digests before journaling. Raw tool bodies are not retained; ordinary command/RPC inputs remain at 1 MiB and the retained event remains at 128 KiB. Oversized native input identifies that stage and says the event was not saved. Automatic guidance mutations retain their exact original request across restart or a lost acknowledgment. A new observation binds a fresh context revision and retry identity; replay retains the original identity and charges its source reservation once. Existing exhausted guidance budgets hold observation without blocking new memory intake or resetting prior charges.
 
 Official Codex documentation describes stdio registration, server instructions and inherited MCP servers. It exposes app-server reload/status/tool-call methods. These are evidence for integration design, not proof of any installed version. [Codex MCP](https://learn.chatgpt.com/docs/extend/mcp?surface=cli), [subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents), [app-server](https://learn.chatgpt.com/docs/app-server).
 
 Resumption acceptance starts from a real persisted turn and exercises a bounded native child-agent propagation case. A metadata-only empty thread cannot establish durable resume. Dynamic-tool tests of the earlier implementation do not substitute for the MCP path. Do not use plugin installation APIs or primary daemon reload as a shortcut. The native verifier checks child-attributed live MCP events against persisted history: a fork's inherited parent calls cannot establish calls made by the child. Current execution evidence belongs in [verification](../development/verification.md).
 
 Keep test configuration, state, workspace, transport, child processes and authentication independent from the primary Codex environment. Capture selected schema/version identities, calls, outcomes and limitations; no secret/raw session dumps. A catalog check, passing fixture, or supported method name alone cannot establish workload quality, identity separation, installation readiness, or OS isolation.
+
+## Read a project timeline
+
+Use `moment_workspace_read` after attachment when a task has moved, a decision is disputed, or a handoff needs supporting evidence. For one known body, ordinary `detailRefs` usually cost less. The timeline is optional. It creates no new history and starts no worker.
+
+Copy routing IDs from the attachment. This example asks about the selected incident's current continuation. Replace the three example IDs before use.
+
+```json
+{
+  "target": {
+    "systemId": "11111111-1111-4111-8111-111111111111",
+    "contextId": "22222222-2222-4222-8222-222222222222",
+    "incidentId": "33333333-3333-4333-8333-333333333333"
+  },
+  "timeline": { "question": "resume" }
+}
+```
+
+| Question | What to check |
+| --- | --- |
+| `resume` | Newest recordings first. Distinguish who owns acceptance from who can take the next step. |
+| `explain` | Oldest first. Check which earlier constraints survive a change. |
+| `impact` | Supply `focusId` to bring incoming references forward. Check the exact versions on adopted uses. |
+| `learn` | Examples and explicit disagreements come first. Verify applicability before reusing a conclusion. |
+| `handoff` | Compare a saved implementation and its checks with the receiving worktrees. Supply `receiver` when checking a candidate. |
+
+Select 1–32 local references using `detailRefs` or the incident continuation. A nonempty explicit list replaces the continuation. The reader authorizes the full selection and required dependencies before pagination. Read messages separately. `timeline.entries` contains each selected identity at most once. Any question can take a selected `focusId`. Incoming links rank before the focus except for `handoff`, which puts the focused entry first. Optional `originalId` takes first place and requires both the entry and its whole original in the corresponding packet field. Use it to verify one key decision in the same call.
+
+Check `omittedRefs` even on success. Request those entries with explicit references and the returned `timeline.contextRevision` as `timeline.expectedRevision`. Include both endpoints to see a link. If the revision changed, refresh the selection. For a tight budget, narrow the selection or read the context without the incident and request a specific original. A separate ordinary read can retrieve a disputed body. Verify the digest before passing its reference to an admitted `prompt.compose` template.
+
+`throughRevision` filters selected recordings by their stored revision. The reader still uses current access, continuation, context, assertion counts, and capture availability. It omits a newer incident body. A cutoff cannot recover a replaced historical body. Use retained versions for historical comparisons. All ordering is local to one context.
+
+### Record an interpretation
+
+An owner may store a finding in a graph atom under an admitted schema. The [public contracts](../../contracts/index.ts) define the optional `TimelineFinding` convention. For example, a local project can distinguish a change in execution from a surviving requirement.
+
+```json
+{
+  "kind": "project-timeline/1",
+  "subject": "generation/performance",
+  "facet": "selection",
+  "summary": "The mod team now profiles features incrementally. The original generator acceptance criteria still apply.",
+  "links": [
+    { "kind": "supersedes", "id": "44444444-4444-4444-8444-444444444444" },
+    { "kind": "serves", "id": "55555555-5555-4555-8555-555555555555" }
+  ]
+}
+```
+
+Use a stable subject for one question. Choose `owner`, `requirement`, `selection`, `state`, `limit`, `next`, `example`, or `finding`. Subject and summary each allow 1,024 UTF-8 bytes of nonblank text. Include up to 16 links, or an empty list. Keep the source, observation time, original wording, exceptions, and recheck conditions in the underlying evidence. Only the compact interpretation is projected. Existing opaque atoms remain available by reference. Relations show up to 16 endpoint citations. Inspect the original for roles and support.
+
+Links describe local claims. `supersedes` requires the same subject and facet and a strictly earlier recording. `serves`, `qualifies`, and `cites` preserve the target. `contradicts` marks both entries disputed. Reciprocal paths are marked cyclic. `adopts` requires the selected target's exact stored digest. A supplied digest must match for any kind. Unresolved links are withheld and flag `needsDetail`. Treat competing selections as unresolved until reviewed. Check original assertions and withdrawals before relying on them. Neither the most recent timestamp nor a reported link grants permission.
+
+Record a portfolio transfer with a `moved-from` link on the receiving finding. Select the earlier local record and every surviving obligation together. The following IDs illustrate a transfer from a pack to a mod. Replace them and the digest with the actual local references. The destination can change without completing the original work.
+
+```json
+{
+  "kind": "moved-from",
+  "id": "44444444-4444-4444-8444-444444444444",
+  "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "from": { "project": "Terrain pack", "portfolio": "pack", "slot": "20" },
+  "to": { "project": "World generator", "portfolio": "mod", "slot": "1" },
+  "survives": ["55555555-5555-4555-8555-555555555555"]
+}
+```
+
+Each endpoint needs three nonblank strings of at most 128 UTF-8 bytes each. The endpoints must differ. Supply 1–8 distinct selected references for surviving work, excluding both the reporting record and the earlier record. A stale digest or missing obligation withholds the entire move and marks the reporting entry for detail. Record any narrower supersession separately. Resolve competing claims with the owner.
+
+For a cross-project handoff, verify the source separately with authorized access, then review the locally admitted version and its scope. A change requires a fresh comparison. The tool never discovers foreign records or updates the receiving project's guidance. Keep any unresolved reliance visible to the owner.
+
+### Compare implementation evidence
+
+A cache fix passes on one branch. A second branch uses a different cache and takes only the regression test. What can the next agent rely on? Ask about the receiving branch with `workspace.read`. Supply the attached target and the following `timeline` value. Replace the example path and revisions. Select the handoff, findings, checks, and any contrary evidence through the continuation or explicit `detailRefs`.
+
+```json
+{
+  "question": "handoff",
+  "receiver": {
+    "name": "exporter",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "checkouts": [
+      { "location": "/work/exporter", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    ]
+  }
+}
+```
+
+The receiver names the combined candidate and one to four distinct checkouts. Use normalized absolute paths and full lowercase Git object names (40 hex characters) or `sha256:` digests (64 hex characters). Include local edits in the identity of a dirty tree. For several inputs, pin the assembled candidate as well as each checkout. Moment compares the supplied identities without opening a repository. The order of checkouts has no effect.
+
+Look for `timeline.selectedHeads` and `entries[].handoff`. With several heads, supply a selected head's `focusId` before relying on its results. Zero recognized heads can mean a missing or malformed record. An omitted head still needs retrieval. Check `match` for `matches`, `different`, or `uncompared`. Inspect `failed`, `unverified`, and `nextTest` before continuing. Check [guidance pins](guidance.md#check-guidance-for-a-worktree) separately in the receiving worktree.
+
+Each transfer pairs a donor finding with a decision and reason. A missing receiving test leaves the change `pending`. An explicit rejection is `declined`. A selected check on another version, for another finding, or out of order is a `mismatch`. Conflicting selected results can make the transfer `contested`. Missing pins, withdrawn support, an unmatched receiver, or an ambiguous head can leave it `unresolved`. A supported check reports `passed`, `failed`, or `inconclusive` for that test alone. These are reported observations. Verify the original result before a consequential decision. No search for unselected counterexamples, test execution, adoption, or merge occurs.
+
+#### Save a handoff
+
+Use an admitted object schema in one context. A permitted owner can publish a schema with `schema.publish` through the authenticated client. An agent with only the continuity tools needs an existing schema. Each atom below uses `graph.transact` with `record.put` and an independent `assertion.put`. Retrieve the stored record ID and digest with `graph.query` before referring to it. Use distinct increasing revisions for the finding, its check, and the head. The [typed fields](../../contracts/index.ts) and [examples](../../contracts/examples.ts) use these conventions.
+
+1. Record an `implementation-finding/1` with the source implementation name and version and the narrow observation. Keep the original evidence with its assertion.
+2. When the receiving test has run, record an `implementation-check/1` with the exact receiver, finding pin, test, outcome, and result digest. Include the same result digest in the active assertion's `evidence.artifactDigests`. Retain the underlying report separately. Select contrary results as well.
+3. Write an `implementation-handoff/1` with the objective, constraints, decisions, failed approaches, unverified work, next test, guidance pins, and transfers. Choose `consider`, `adapt`, `port`, `test-only`, or `decline` for each finding. Only the three implementation choices can attach a check. Keep an unsupported choice pending.
+4. Update the incident continuation with the selected references while preserving unrelated obligations. Read the handoff back. Keep unresolved or conflicting findings visible when replacing that selection.
+
+Use at most six entries in each notes list, eight distinct guidance sources, and eight distinct findings. Names take up to 128 UTF-8 bytes, paths 1,024, and each note, reason, objective, test, or summary 512. Use an empty array for an empty list. Extra fields or a malformed shape leave an atom opaque. These local conventions add no new authority. Application limits and the packet budget still apply.
 
 ## Running the implemented surfaces
 
@@ -207,3 +354,15 @@ Review the preview before applying. These roots are examples for the standard lo
 Recreate each affected Moment bridge through the client's supported MCP reconnection, or close and reopen the TUI. The first domain call starts the matching shared service on demand. Verify the discovered catalog and an actual authorized read, such as attaching to known work and reading its continuation. A reload acknowledgment or a tool list alone does not prove a successful domain read. Existing work, saved policy, and credentials remain in the selected store; never reinitialize that store to resolve a version mismatch.
 
 Native memory hooks have their own launcher, retained client snapshot, and trust requirements. MCP registration does not install or refresh those hooks. Follow [session memory](integration.md#session-conversational-memory) when hooks are part of the selected rollout. Source checkout and exact-archive qualification remain in [release procedures](../development/releasing.md).
+
+### Diagnosing incomplete continuity
+
+Run `moment managed status`. For structured evidence use `moment managed status --json` and inspect `value.host.diagnostics`. If the service is stopped or the selected home seems wrong, check `moment status --details`. These two unqualified commands never start the service.
+
+A `pendingEvents` value of `null` means the count is unavailable. Read the diagnostic and preserve uncertain publication state. A zero count describes the current queue only. It cannot establish that a previous hook was saved or that Codex received its response. If a writer stays busy, identify the matching writer and outstanding publication before considering recovery. Do not delete the lock, reset the counter, or repeat the user operation.
+
+Held events occupy intake slots even if every admitted assessment succeeded. An explicitly null optional transcript path means no transcript selection. The original event retains its identity. Other malformed fields still fail. An unavailable checkout during optional guidance discovery leaves that scope unobserved. It grants no alternative checkout or execution rights.
+
+At startup, a private prepared memory-input journal can be retired only when its delivery, session and entire input digest match a committed observation. A successful admission can still have an unfinished assessment. Preserve changed or unconfirmed requests for reconciliation. Never resubmit the user's operation to repair continuity.
+
+A memory read may omit working sets or details. Inspect omission IDs, select a specific working set, or request a larger response within the advertised limit. If a focus field is too large, shorten that field using the reported UTF-8 byte count. At capacity, select the existing purpose or explicitly release an eligible dormant one. A label does not establish current authority.

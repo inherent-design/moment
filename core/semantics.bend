@@ -1000,6 +1000,12 @@ def guidance_review_bytes(values: +List<Budget.Count>) -> Bool:
 def guidance_current(present: Bool, active: Bool, definition: String, captured_definition: String, observation: String, latest: String, capture: String) -> Bool:
   Guide.current(present, active, definition, captured_definition, observation, latest, capture)
 
+def guidance_compare(present: Bool, current: Bool, observed: Bool, locator: Bool, definition: Bool, actual: String, expected: String) -> String:
+  Guide.compare(present, current, observed, locator, definition, actual, expected)
+
+def implementation_transfer(available: Bool, declined: Bool, checked: Bool, applicable: Bool, contrary: Bool, outcome: String) -> String:
+  Guide.transfer(available, declined, checked, applicable, contrary, outcome)
+
 def guidance_basis(present: Bool, actual: String, expected: String) -> Guide.Basis:
   Guide.basis(present, actual, expected)
 

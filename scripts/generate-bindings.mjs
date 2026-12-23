@@ -47,12 +47,12 @@ const summaries = {
   'context.close': 'Close a context and stop admission of new work.',
   'incident.create': 'Retain purpose and continuation in its actual initial state, including historical or deferred work. Non-open creation requires evidence and current create plus update authority; completed requires accessible source evidence. Admission does not activate a native goal or replay past work.',
   'incident.get': 'Read one admitted incident at a selected revision.',
-  'incident.list': 'List admitted incidents, filtering before pagination.',
+  'incident.list': 'List admitted incidents after visibility checks. Use view=summary for bounded labels and read the exact purpose with incident.get. Keep the same view and selection when paging.',
   'incident.update': 'Revise purpose, state or continuation references with evidence; coordinate updates to a shared continuation with its current writer. Replace superseded checkpoint pointers with the current basis while retaining original scope and historical evidence.',
   'guidance.register': 'Register, revise or withdraw a source association as the local operator. Metadata grants no host access or instruction authority. Canonical content remains with its owner.',
   'guidance.refresh': 'Explicitly capture a registered canonical source through configured read access, retaining whole/selected identities and unavailable states. This write invokes no model.',
   'guidance.review': 'Queue one bounded Luna candidate assessment from ready registered captures for the stated task/location. Requires current execution/profile/grant authority and resource capacity. Native agents retain goal writing, adoption and activation.',
-  'guidance.read': 'Read registered candidates, captures or an assessment with current authority, exact quotation ranges, freshness qualifications and explicit omissions. Reading never refreshes sources, invokes a model or adopts instructions. Use location for discovery, then selected IDs/ranges for detail.',
+  'guidance.read': 'Discover guidance by context and location. Use compare:{} for metadata only, closest scope first. Compare caller-observed file paths and whole digests with compare.observedFiles. Check historical status and omissions. Read selected capture IDs or ranges. No refresh, adoption or inference. Missing access grants no new roots.',
   'graph.query': 'Retrieve selected records with their independent support.',
   'graph.transact': 'Commit schema-valid immutable records or attributable support changes at an observed revision. Changed record content requires a new ID.',
   'transition.propose': 'Retain a checked proposal without applying its changes.',
@@ -62,19 +62,58 @@ const summaries = {
   'messages.ack': 'Acknowledge durable message receipt; acknowledgment does not accept work, activate a goal or grant authority.',
   'events.read': 'Read admitted events, optionally waiting for relevant changes. Event delivery does not dispatch native agents or invoke a model.',
   'prompt.compose': 'Render an existing admitted template with authorized evidence into a bounded prompt. Rendering neither invokes a model nor creates a workflow.',
-  'bindings.discover': 'Inspect metadata for a selected operation using operationId. MCP already supplies callable tool schemas; unfiltered discovery returns the full catalog for integration work.',
-  'workspace.attach': 'Find existing central work from a project location or explicit selectors. For needs_selection, choose a returned candidate and call workspace.attach again with its contextId and incidentId. An attached result supplies the routing IDs for workspace.read. Attachment creates no work or authority; preserve active goals.',
-  'workspace.read': 'Retrieve bounded purpose, evidence and continuation. Build target with only systemId, contextId and optional projectId/incidentId from an attached result; keep principalId, grant and catalog outside target. Complete workspace.attach selection first when only candidates are available. includeMessages is optional and additionally requires messages.read authority. Request selected references instead of whole histories. Explicit details retain caller order, then continuation follows writer order. Whole items fit alongside known omission references; partial results remain recoverable.',
+  'bindings.discover': 'Inspect an installed operation using operationId. Without a selection, follow nextCursor for more bindings. The active profile lists its tools in exposedOperations.',
+  'workspace.attach': 'Find existing central work from a project location or explicit selectors. For needs_selection, labels are previews. Page with the same contextId and nextCursor as incidentCursor. Select a returned candidate by contextId and incidentId, then verify the purpose. An attached result supplies the routing IDs for workspace.read. Attachment creates no work or authority; preserve active goals.',
+  'workspace.read': 'Retrieve bounded purpose, evidence and continuation. For a compact timeline, set timeline.question to resume, explain, impact, learn or handoff with up to 32 detailRefs or an incident continuation. For handoff supply timeline.receiver with exact revisions and checkouts. Use timeline.originalId for one selected body or ordinary detailRefs without timeline. Build target with only systemId, contextId and optional projectId/incidentId from an attached result; keep principalId, grant and catalog outside target. Complete workspace.attach selection first when only candidates are available. includeMessages is optional and additionally requires messages.read authority. Pass knownDirectiveDigest only when you retain the exact instructions text for that digest. A match returns reusedDigest in place of text. Explicit details retain caller order, then continuation follows writer order. Budget for metadata and omissions (maximumBytes up to 65536). Whole items fit alongside known omission references; partial results remain recoverable.',
   'service.stop': 'Request graceful retirement of the exact current service instance.',
-  'memory.read': 'Read source-attributed session memory, selected working set and processing coverage. Work/guidance bindings are served under current authority with historical/unavailable qualification; they contain references rather than copied source bodies. Reading invokes no checker. Optional metadata/body omissions remain recoverable; latest-session processing is distinct from active retention.',
+  'memory.read': 'Read selected memory and intake coverage without inference. Use includeWorkingSets, check omissions and assessmentContext, and recover originals by sourceIds. compareWork checks an exact visible target without attaching or writing. Increase maximumBytes up to 262144 to recover detail.',
   'memory.assessments.read': 'Inspect bounded session-local assessment evidence, including incoming source IDs when omitted from the cache. Page summaries, or select an assessment and its exact basis/profile/outcome. Explicit component ranges recover larger evidence with independent digests. Legacy or retired detail stays qualified. Reading invokes no model and does not select focus or change enrollment.',
-  'memory.focus': 'At a clear user redirect or canonical goal/handoff change, select or reuse purposeful working memory; preserve a compact return point for the previous purpose. Ordinary asides normally keep current focus. Read memory.read with includeWorkingSets first; bind original redirecting source IDs when intake already targeted the older set. Select, update or release session-local working memory using expectedFocusRevision and an exact retry key. Reuse purposeKey and a compact return point. Optionally bind an existing work target and inspected guidance source/capture selections with exact digests, applicability and material omissions. Binding validates current access/bytes; it proves no inspection, adoption or new authority. A new set starts empty unless explicitly seeded. This changes no enrollment or native goal, invokes no model and cannot retarget a late assessment.',
+  'memory.focus': 'On a purpose change read memory.read with includeWorkingSets, then reuse purposeKey or select a new empty set. Keep ordinary asides in scope. Preserve a short returnPoint and redirecting basisSourceIds. Omitted bindings persist. Replace work or inspected guidance explicitly, or clear with work:null or guidance:[]. UTF-8 maxima for purposeKey, label, purpose, returnPoint are 256, 512, 4096, 2048 bytes. No enrollment, goal change or inference.',
   'memory.configure': 'Opt this actual native session into or out of automatic memory without project adoption. Requires the local owner credential. Use the subscription revision, independently of cache revision. Configuration invokes no checker; memory.read reports current intake/provider coverage and host-observation state. A reusable trusted host integration is required.',
   'memory.observe': 'Owner-local hook intake: retain exact submitted evidence and queue one bounded checker input. Not a model tool.',
   'memory.rebuild': 'Owner-local bounded reconstruction from explicit source IDs or selected history captures, preserving original session identity and exchange attribution. Not a model tool.',
   'memory.cancel': 'Owner-local cancellation of a selected queued input; possible dispatch remains uncertain until observed.',
   'memory.reconcile': 'Owner-local reconciliation of a retained uncertain checker dispatch using explicit evidence or observed output.',
 };
+
+// MCP uses this mode for both tool hints and recovery after an oversized
+// response. Some writes have no context revision or use a separate ledger.
+function operationSemantics(id, requiresRevision, implemented) {
+  if (id === 'bindings.discover') return {
+    mode: 'read', effects: [], retryIdentity: 'none',
+    preconditions: ['Offline discovery cannot establish permission.'],
+  };
+  const memory = id.startsWith('memory.');
+  const write = requiresRevision || (memory && !id.endsWith('.read')) ||
+    ['host.produce','host.observe','housekeeping.enroll'].includes(id);
+  const mode = id === 'context.create' ? 'bootstrap' : id === 'service.stop' ? 'control' : write ? 'write' : 'read';
+  const effects = [mode === 'control' ? 'service-control' : mode === 'read' ? 'read-store' : 'write-store'];
+  if (id === 'host.produce') effects.push('launch-original-native-command');
+  if (id === 'guidance.refresh') effects.push('read-host-source');
+  if (['execution.request','transition.commit','memory.observe','memory.rebuild','guidance.review','execution.reconcile'].includes(id))
+    effects.push('queue-effect');
+  if (['execution.cancel','memory.cancel'].includes(id)) effects.push('request-cancel');
+
+  let retryIdentity = 'none';
+  const preconditions = ['Requires the selected credential and current policy.'];
+  if (memory) preconditions.push('Owner only. Session IDs grant no access. Preserve attribution and pending coverage.');
+  if (mode === 'control') retryIdentity = 'service-instance';
+  else if (mode === 'bootstrap') retryIdentity = 'bootstrap-key';
+  else if (id === 'memory.configure' || id === 'memory.focus') {
+    retryIdentity = 'session-revision-key';
+    preconditions.push(id === 'memory.focus'
+      ? 'Use the observed expectedFocusRevision, independently of subscription, set and cache-content revisions. Preserve exact uncertain requests. Replay returns the original receipt without restoring old focus.'
+      : 'Use the observed subscription revision and retain the exact session, key and input on retry. Session locators grant no authority.');
+  } else if (id === 'memory.observe' || id === 'memory.rebuild') {
+    retryIdentity = 'session-delivery-key';
+    preconditions.push('Retain the exact delivery identity and input on retry. Identical text in a distinct submission remains distinct evidence.');
+  } else if (requiresRevision) {
+    const ledger = id === 'housekeeping.acquire' || id === 'housekeeping.release';
+    retryIdentity = ledger ? 'coordination-revision-key' : 'context-revision-key';
+    preconditions.push('Use the observed '+(ledger ? 'coordination' : 'context')+' revision and retain the same key and input on exact retry.');
+  }
+  return {mode, effects, retryIdentity, preconditions: implemented ? preconditions : ['Declared only; no installed handler.']};
+}
 
 export function generateBindings() {
   const semanticBuild=verifySemanticBuild(root);
@@ -109,14 +148,14 @@ export function generateBindings() {
   const operations = [...methods].sort(([a], [b]) => a.localeCompare(b, 'en')).map(([id, schemas]) => {
     const name = `moment_${id.replaceAll('.', '_')}`;
     if (names.has(name)) throw new Error(`Tool name collision: ${name}`);names.add(name);
-    const implemented = registered.has(id), memoryWrite=id.startsWith('memory.') && !id.endsWith('.read'), mutation = schemas.input.required?.includes('expectedRevision');
-    const mode = id === 'context.create' ? 'bootstrap' : id === 'service.stop' ? 'control' : mutation || memoryWrite || id==='host.produce' || id==='host.observe' ? 'write' : 'read';
+    const implemented = registered.has(id);
+    const {mode,effects,retryIdentity,preconditions} = operationSemantics(id,schemas.requiresRevision,implemented);
     const owner=managedMethods.includes(id)?(id==='bindings.discover'?'runtime/bindings.mjs':'runtime/managed.mjs'):serviceMethods.includes(id)?'runtime/server.mjs':'runtime/kernel.mjs';
     const domain={execution:'runtime/executions.mjs',capability:'runtime/executions.mjs',schedule:'runtime/scheduler.mjs',events:'runtime/events.mjs',messages:'runtime/awareness.mjs',prompt:'runtime/awareness.mjs',graph:'runtime/graph.mjs',captures:'runtime/captures.mjs',housekeeping:id==='housekeeping.verify'?'runtime/housekeeping-verifier.mjs':['housekeeping.enroll','housekeeping.status','housekeeping.acquire','housekeeping.release'].includes(id)?'runtime/housekeeping-runtime.mjs':'runtime/housekeeping-records.mjs',memory:'runtime/session-memory.mjs',guidance:'runtime/guidance.mjs',managed:'runtime/managed-work.mjs',session:'runtime/managed-host.mjs',checkout:'runtime/managed-work.mjs',work:'runtime/managed-work.mjs',participation:'runtime/managed-work.mjs',stream:'runtime/managed-work.mjs',host:id==='host.produce'?'runtime/managed-producer.mjs':'runtime/managed-host.mjs',artifact:['artifact.bind','artifact.resolve'].includes(id)?'runtime/managed-artifacts.mjs':undefined}[id.split('.')[0]];
     // Installed operations share the source-checked semantic boundary, even
     // when a selected handler only reads metadata from that installed build.
     const semanticSources=implemented?[...semanticBuild.sources.filter(s=>s.path.startsWith('core/')||['runtime/semantic-core.mjs','runtime/semantic-manifest.mjs','runtime/json.mjs'].includes(s.path)).map(s=>s.path),'runtime/generated/semantics.mjs','runtime/generated/semantics.json']:[];
-    const operationSources=[...new Set(['contracts/index.ts',...(id==='captures.read'?['contracts/captures.ts','contracts/cohorts.ts','runtime/capture-cohorts.mjs']:[]),...(id.startsWith('housekeeping.')?['contracts/housekeeping.ts','contracts/captures.ts','runtime/captures.mjs']:[]),'runtime/operations.mjs','runtime/input-schemas.mjs','runtime/validation.mjs','runtime/directives.mjs',owner,...(['managed.','session.','checkout.','work.','participation.','stream.','host.'].some(prefix=>id.startsWith(prefix))||id==='incident.reopen'||id==='workspace.register'||['artifact.bind','artifact.resolve'].includes(id)?['contracts/managed-work.ts','runtime/managed-work.mjs']:[]),...(domain?[domain]:[]),...semanticSources])].sort().map(source);
+    const operationSources=[...new Set(['contracts/index.ts',...(id==='workspace.read'?['runtime/workspace-timeline.mjs','runtime/implementation-handoff.mjs']:[]),...(id==='captures.read'?['contracts/captures.ts','contracts/cohorts.ts','runtime/capture-cohorts.mjs']:[]),...(id.startsWith('housekeeping.')?['contracts/housekeeping.ts','contracts/captures.ts','runtime/captures.mjs']:[]),'runtime/operations.mjs','runtime/input-schemas.mjs','runtime/validation.mjs','runtime/directives.mjs',owner,...(['managed.','session.','checkout.','work.','participation.','stream.','host.'].some(prefix=>id.startsWith(prefix))||id==='incident.reopen'||id==='workspace.register'||['artifact.bind','artifact.resolve'].includes(id)?['contracts/managed-work.ts','runtime/managed-work.mjs']:[]),...(domain?[domain]:[]),...semanticSources])].sort().map(source);
     // The checked TS shape and the existing admitted refinements both apply.
     // Keep their local-reference namespaces separate in a self-contained document.
     const input = pruneSchema(implemented ? { ...schemas.input, type: 'object', allOf: [{ $ref: '#/$defs/admitted' }], $defs: { ...schemas.input.$defs, admitted: inputSchemas[id], ...defs } } : schemas.input);
@@ -124,10 +163,8 @@ export function generateBindings() {
     return {
       id, version: '1', availability: implemented ? 'implemented' : 'declared', mode,
       inputSchema: named('input', input), outputSchema: named('output', schemas.output),
-      effects: mode === 'control' ? ['service-control'] : mode === 'read' ? ['read-store'] : ['write-store', ...(id==='host.produce'?['launch-original-native-command']:[]),...(id==='guidance.refresh'?['read-host-source']:[]), ...(['execution.request','transition.commit','memory.observe','memory.rebuild','guidance.review','execution.reconcile'].includes(id) ? ['queue-effect'] : []), ...(['execution.cancel','memory.cancel'].includes(id) ? ['request-cancel'] : [])],
-      retryIdentity: mode === 'control' ? 'service-instance' : mode === 'bootstrap' ? 'bootstrap-key' : ['memory.configure','memory.focus'].includes(id)?'session-revision-key':['memory.observe','memory.rebuild'].includes(id) ? 'session-delivery-key' : mutation ? 'context-revision-key' : 'none',
+      effects, retryIdentity, preconditions,
       summary: summaries[id] ?? `${id}: ${mode === 'read' ? 'read selected admitted state' : 'apply a governed change'} using the exact typed input.`,
-      preconditions: implemented ? ['Authenticate with the selected credential; availability grants no authority.', ...(id.startsWith('memory.') ? ['Owner-local session memory; native session IDs grant no access. Retain original source attribution and pending coverage.'] : []), ...(id==='memory.focus'?['Use the observed expectedFocusRevision, independently of subscription, set and cache-content revisions. Preserve exact uncertain requests; replay returns the original receipt without restoring old focus.']:id==='memory.configure'?['Use the observed subscription revision and retain the exact session, key and input on retry. Session locators grant no authority.']:['memory.observe','memory.rebuild'].includes(id) ? ['Retain the exact delivery identity and input on retry; identical text in a distinct submission remains distinct evidence.'] : mutation ? ['Use the observed context revision and retain the same key and input on exact retry.'] : [])] : ['Declared only; no installed handler.'],
       directives: [directive], sources:operationSources,
       // Internal projection data is stripped from public OperationBinding records.
       mcpName: name, envelopeSchema: { ...schemas.envelope, properties: { ...schemas.envelope.properties, operation: { const: id } } },

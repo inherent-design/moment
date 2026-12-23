@@ -1,10 +1,11 @@
 import net from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { readCredential } from './credentials.mjs';
 import { parseJson } from './wire.mjs';
 import { canonical } from './json.mjs';
 import { validateBoundary, catalogIdentity } from './bindings.mjs';
+import { managedMethods } from './operations.mjs';
 
 function unknown(original,transport) {
   const error=new Error('RPC outcome unknown; reconcile using the retained exact request before retrying');
@@ -48,9 +49,35 @@ export function request(root,method,params,{ token,credentialFile=process.env.MO
   });
 }
 
-/** Programmatic Result-based client matching the declared MomentClient interface. */
+async function adapterCall(root,method,input,{token,credentialFile=process.env.MOMENT_CREDENTIAL_FILE,timeoutMillis,id}) {
+  // Capture input and credential selection before the asynchronous import.
+  // Local adapter operations can span multiple authenticated socket reads.
+  let snapshot;
+  try {
+    const encoded=canonical(input);
+    if(Buffer.byteLength(encoded)>1048576)throw new Error();
+    snapshot=parseJson(encoded);
+  } catch {
+    return {ok:false,error:{code:'INVALID_ARGUMENT',message:'Invalid or oversized adapter input',retry:'never',details:null}};
+  }
+  if(method!=='bindings.discover') {
+    if(typeof root!=='string'||!isAbsolute(root))
+      return {ok:false,error:{code:'INVALID_ARGUMENT',message:'Select an absolute Moment home for this adapter call',retry:'never',details:null}};
+    try {
+      if(token===undefined)token=readCredential(credentialFile??join(root,'runtime','owner.json')).token;
+      if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))throw new Error();
+    } catch {
+      return {ok:false,error:{code:'UNAUTHENTICATED',message:'Selected credential is unavailable',retry:'never',details:null}};
+    }
+  }
+  const {callConnected}=await import('./managed.mjs');
+  return callConnected(root,{token,timeoutMillis,id},method,snapshot);
+}
+
+/** Result client for native RPCs and local adapter operations. */
 export function createClient(root,options={}) {
   return { async call(method,input) {
+    if(managedMethods.includes(method))return adapterCall(root,method,input,options);
     try {
       const reply=await request(root,method,input,options);
       if (reply.result?.ok===true && Object.hasOwn(reply.result,'value')) return reply.result;

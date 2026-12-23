@@ -19,7 +19,7 @@ export function checkAxioms(output,claims) {
 export function checkCorrespondence(output) {
  const truth=value=>value==='true'?true:value==='false'?false:value==='unknown'?'unknown':(()=>{throw Error('Unknown model truth');})();
  const rows=output.split('\n').filter(line=>line.startsWith('case|'));
- const managedExpected={managedProfile:406,managedNamespace:69,managedEnrollment:192,managedAttachment:36,managedParticipation:16,managedHead:16,managedFinalization:16,managedReview:56,managedEdge:10,managedCollectible:64,managedReopen:64,managedAdmission:64,managedHandoff:32,compositionFresh:36};
+ const managedExpected={managedProfile:406,managedNamespace:69,managedEnrollment:192,managedAttachment:36,managedParticipation:16,managedHead:16,managedFinalization:16,managedReview:56,managedEdge:10,managedCollectible:64,managedReopen:64,managedAdmission:64,managedHandoff:32,compositionFresh:36,guiFileCompare:64,transfer:128};
  assert.equal(rows.length,165360 + 4*1024 + 16 + 4*5 + 14*8 + 6 + 2*8*36 + 396 + Object.values(managedExpected).reduce((a,b)=>a+b,0),'The complete declared finite correspondence set must be present');
  const counts={},seen=new Set(),choose=(values,mask)=>values.filter((_value,i)=>Number(mask)&2**i);
  const when={kind:'equal',left:{kind:'literal',value:true},right:{kind:'literal',value:true}},rules=[
@@ -385,6 +385,8 @@ export function checkCorrespondence(output) {
    const [present,active,sameDefinition,observation,code]=parts,capture={ref:ref('capture'),value:{definitionDigest:truth(sameDefinition)?'d':'other'}},latest={...ref('capture'),...(Number(code)===1?{id:'other'}:Number(code)===2?{systemId:'foreign'}:Number(code)===3?{contextId:'foreign'}:{})};
    actual=String(core.guidanceCurrent(truth(present)?{value:{active:truth(active),definitionDigest:'d',latest:{state:observation,capture:latest}}}:undefined,capture));
   }
+  else if(kind==='guiFileCompare')actual=core.compareGuidance(...parts.slice(0,5).map(truth),'d',truth(parts[5])?'d':'other');
+  else if(kind==='transfer')actual=core.implementationTransfer(...parts.slice(0,5).map(truth),parts[5]);
   else if(kind==='guiBasis')actual=core.guidanceBasis(truth(parts[0])?{digest:'d'}:undefined,truth(parts[1])?'d':'other');
   else if(kind==='guiPolicy') {
    const code=Number(parts[0]),actualRef={...ref('policy'),...(code===1?{id:'other'}:code===2?{systemId:'foreign'}:code===3?{contextId:'foreign'}:{})};actual=String(core.guidancePolicy(actualRef,ref('policy'),'d',truth(parts[1])?'d':'other'));

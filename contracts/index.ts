@@ -145,6 +145,19 @@ export interface StoredIncident extends Stored<Incident> {
   evidence?: Evidence;
 }
 
+/** A routing label for a selected incident. Use its reference to read the actual purpose. */
+export interface IncidentSummary {
+  ref: Ref;
+  digest: Digest;
+  status: Incident["status"];
+  label: string;
+  labelTruncated: boolean;
+}
+export interface IncidentSummaryPage extends Page<IncidentSummary> {
+  view: "summary";
+  contextId: Id;
+}
+
 export type IncidentCreation =
   | { incident: Incident & { status: "open" }; evidence?: Evidence }
   | { incident: Incident & { status: "resting" | "completed" | "cancelled" }; evidence: Evidence };
@@ -420,6 +433,7 @@ export type SurfaceOperation = Method | keyof ManagedMethods;
 export type SurfaceInput<M extends SurfaceOperation> = M extends Method ? Input<M> : M extends keyof ManagedMethods ? ManagedMethods[M]["input"] : never;
 export type SurfaceOutput<M extends SurfaceOperation> = M extends Method ? Output<M> : M extends keyof ManagedMethods ? ManagedMethods[M]["output"] : never;
 export interface ManagedClient {
+  call(operation: "workspace.read", input: SurfaceInput<"workspace.read"> & {knownDirectiveDigest?: never}): Promise<Result<ContextPacket & {instructions: {text:string; directives:DirectiveBinding[]}}>>;
   call<M extends SurfaceOperation>(operation: M, input: SurfaceInput<M>): Promise<Result<SurfaceOutput<M>>>;
 }
 export interface DirectiveBinding {
@@ -435,8 +449,8 @@ export interface OperationBinding {
   mode: "read" | "write" | "bootstrap" | "control";
   inputSchema: { ref: SchemaRef; document: Json };
   outputSchema: { ref: SchemaRef; document: Json };
-  effects: ("read-store" | "write-store" | "queue-effect" | "request-cancel" | "service-control")[];
-  retryIdentity: "none" | "context-revision-key" | "bootstrap-key" | "service-instance" | "session-delivery-key" | "session-revision-key";
+  effects: ("read-store" | "write-store" | "queue-effect" | "request-cancel" | "service-control" | "read-host-source" | "launch-original-native-command")[];
+  retryIdentity: "none" | "context-revision-key" | "coordination-revision-key" | "bootstrap-key" | "service-instance" | "session-delivery-key" | "session-revision-key";
   summary: string;
   preconditions: string[];
   directives: DirectiveBinding[];
@@ -462,10 +476,12 @@ export type BindingSummary = Omit<OperationBinding, "inputSchema" | "outputSchem
 };
 export type AgentRecord = { formatVersion: 1; kind: "operation" } & (OperationBinding | BindingSummary);
 export interface StatusReport {
+  scope: "context";
   health: ServiceHealth;
   contexts: Context[];
   incidents: StoredIncident[];
   issues: Fault[];
+  page?: { snapshotRevision: Revision; nextCursor?: Cursor };
 }
 export interface StopReport {
   accepted: boolean;
@@ -473,13 +489,24 @@ export interface StopReport {
   retired: boolean;
   health: ServiceHealth;
 }
-export type StatusEnvelope = Result<StatusReport>;
+export type StatusEnvelope = Result<StatusReport | { scope: "service"; health: ServiceHealth }>;
 export type StopEnvelope = Result<StopReport>;
+export type ServiceActionEnvelope = Result<
+  | { action: "start"; health: ServiceHealth }
+  | { action: "restart"; previousInstanceId: Id; health: ServiceHealth }
+>;
+export type VersionEnvelope = Result<CatalogIdentity>;
+export type ToolPlanEnvelope = Result<{
+  applied: false;
+  config: { mcp_servers: Record<string, { enabled: false }> };
+}>;
 export interface WorkspaceSelection {
   projectId?: Id;
   location?: string;
   contextId?: Id;
   incidentId?: Id;
+  /** Resume only an explicitly selected context's visible work, never auto-select the final row. */
+  incidentCursor?: Cursor;
 }
 /** Routing references only. Every subsequent operation rechecks actual credential authority. */
 export interface AttachmentTarget {
@@ -496,8 +523,115 @@ export interface Attachment extends AttachmentTarget {
 export type AttachmentResult =
   | { kind: "attached"; attachment: Attachment }
   | { kind: "needs_selection"; reason: "no_context" | "ambiguous_project" | "ambiguous_context" | "ambiguous_incident";
-      candidates: { contextId: Id; incidentId?: Id; projectId?: Id; label: string }[]; more: boolean };
+      candidates: { contextId: Id; incidentId?: Id; projectId?: Id; label: string; labelTruncated?: boolean; status?: Incident["status"] }[];
+      more: boolean; nextCursor?: Cursor; snapshotRevision?: Revision };
+/** A read-only selection of currently visible references. No implicit peer reads. */
+/** Pin the complete candidate with a full Git object name or sha256 digest.
+ * A dirty checkout needs a digest that includes its uncommitted inputs. */
+export interface ImplementationIdentity { name: string; revision: string }
+export interface ImplementationReceiver extends ImplementationIdentity {
+  checkouts: { location: string; revision: string }[];
+}
+export interface ImplementationPin { id: Id; digest: Digest }
+export interface ImplementationFinding {
+  kind: "implementation-finding/1";
+  implementation: ImplementationIdentity;
+  summary: string;
+}
+export interface ImplementationCheck {
+  kind: "implementation-check/1";
+  receiver: ImplementationReceiver;
+  finding: ImplementationPin;
+  test: string;
+  resultDigest: Digest;
+  outcome: "pass" | "fail" | "inconclusive";
+}
+export interface ImplementationTransfer {
+  finding: ImplementationPin;
+  decision: "consider" | "adapt" | "port" | "test-only" | "decline";
+  reason: string;
+  check?: ImplementationPin;
+}
+export interface ImplementationHandoff {
+  kind: "implementation-handoff/1";
+  receiver: ImplementationReceiver;
+  objective: string;
+  constraints: string[];
+  decisions: string[];
+  failed: string[];
+  unverified: string[];
+  nextTest: string;
+  guidance: { sourceId: Id; definitionDigest: Digest; wholeDigest: Digest }[];
+  transfers: ImplementationTransfer[];
+}
+export interface ProjectedHandoff extends Omit<ImplementationHandoff, "kind" | "transfers"> {
+  match: "uncompared" | "matches" | "different";
+  ambiguous: boolean;
+  transfers: (Pick<ImplementationTransfer, "decision" | "reason"> & {
+    finding?: ImplementationPin & Omit<ImplementationFinding, "kind">;
+    check?: ImplementationPin & Pick<ImplementationCheck, "receiver" | "test" | "outcome" | "resultDigest"> & { supported: boolean };
+    state: "pending" | "declined" | "unresolved" | "mismatch" | "contested" | "passed" | "failed" | "inconclusive";
+  })[];
+}
+export interface TimelineSelection {
+  question: "resume" | "explain" | "impact" | "learn" | "handoff";
+  receiver?: ImplementationReceiver;
+  focusId?: Id;
+  originalId?: Id;
+  throughRevision?: Revision;
+  expectedRevision?: Revision;
+}
+export interface PortfolioSlot { project: string; portfolio: string; slot: string }
+export type TimelineLink = {
+  kind: "moved-from";
+  id: Id;
+  digest: Digest;
+  from: PortfolioSlot;
+  to: PortfolioSlot;
+  survives: Id[];
+} | {
+  /** Required for adoption. A supplied digest must match the selected target. */
+  digest?: Digest;
+  kind: "supersedes" | "serves" | "qualifies" | "cites" | "adopts" | "contradicts";
+  id: Id;
+};
+/** Optional local atom convention. Owners publish under their own admitted schema. */
+export interface TimelineFinding {
+  kind: "project-timeline/1";
+  subject: string;
+  facet: "owner" | "requirement" | "selection" | "state" | "limit" | "next" | "example" | "finding";
+  summary: string;
+  links: TimelineLink[];
+}
+export interface TimelineEntry {
+  handoff?: ProjectedHandoff;
+  ref: Ref;
+  digest: Digest;
+  revision: Revision;
+  recordedAt: Instant;
+  recordedBy: Id;
+  kind: "atom" | "relation" | "control" | "incident";
+  facet: string;
+  subject?: string;
+  summary?: string;
+  links: TimelineLink[];
+  currentSupport?: { asserted: number; withdrawn: number };
+  state?: Incident['status'];
+  nextAction?: string;
+  cyclic?: true;
+  disputed?: true;
+  supersededBy: Id[];
+  needsDetail: boolean;
+}
+export interface WorkspaceTimeline {
+  selectedHeads?: number;
+  selection: TimelineSelection;
+  contextRevision: Revision;
+  guidance: string;
+  entries: TimelineEntry[];
+}
 export interface ContextPacket {
+  timeline?: WorkspaceTimeline;
   attachment: Attachment;
   context: Context;
   incident?: StoredIncident;
@@ -507,7 +641,8 @@ export interface ContextPacket {
   controls?: Output<"control.get">[];
   messages: Stored<Message>[];
   omittedRefs: Ref[];
-  instructions: { text: string; directives: DirectiveBinding[] };
+  /** Only reuse a retained copy of the exact installed text named by the caller. */
+  instructions: { text: string; directives: DirectiveBinding[] } | { reusedDigest: Digest; directives: DirectiveBinding[] };
   catalog: CatalogIdentity;
   captureDisposition?: {availability: "unregistered" | "registered" | "unavailable"; reason?: string; generation?: Revision; manifestDigest?: Digest; record?: Ref};
 }
@@ -518,7 +653,7 @@ export interface ManagedMethods extends Pick<ManagedWorkMethods,'workspace.regis
   "captures.read": {input:CaptureReadInput; output:CapturePacket};
   "bindings.discover": { input: { operationId?: SurfaceOperation; cursor?: Cursor; limit?: number }; output: BindingPage };
   "workspace.attach": { input: WorkspaceSelection; output: AttachmentResult };
-  "workspace.read": { input: { target: AttachmentTarget; maximumBytes?: number; limit?: number; detailRefs?: Ref[]; includeMessages?: boolean }; output: ContextPacket };
+  "workspace.read": { input: { target: AttachmentTarget; maximumBytes?: number; limit?: number; detailRefs?: Ref[]; includeMessages?: boolean; timeline?: TimelineSelection; knownDirectiveDigest?: Digest }; output: ContextPacket };
 }
 
 /** Owner-local conversational memory, independent of semantic Context identity. */
@@ -606,7 +741,19 @@ export interface GuidanceAssessment {
   rawDigest: Digest;
   usage: MemoryUsage;
 }
+export interface GuidanceComparison {
+  observedFiles?: { sourceId: Id; path: string; wholeDigest: Digest; definitionDigest?: Digest }[];
+}
+export interface GuidanceMatch {
+  sourceId: Id;
+  location: string;
+  state: "unavailable" | "historical" | "uncompared" | "different-file" | "changed" | "matches";
+  captureId?: Id;
+  wholeDigest?: Digest;
+  selectedDigest?: Digest;
+}
 export interface GuidancePacket {
+  comparison?: { matches: GuidanceMatch[]; unmatchedObservations: number };
   snapshotRevision: Revision;
   profile?: { capability: Ref; grants: Ref[]; limits: Limits; note: string };
   nextCursor?: Cursor;
@@ -801,6 +948,8 @@ export interface MemoryAdmission {
 }
 export interface MemoryWorkerStatus { state: "disabled" | "ready" | "running" | "unavailable" | "unknown"; reason: string; model?: string }
 export interface MemoryRead {
+  /** Compare visible routing fields only. This never attaches or changes work. */
+  compareWork?: AttachmentTarget;
   session: MemorySession;
   sourceIds?: string[];
   maximumBytes?: number;
@@ -808,6 +957,7 @@ export interface MemoryRead {
   includeWorkingSets?: boolean;
 }
 export interface MemoryPacket {
+  workComparison?: "same-target" | "different-target" | "unbound" | "unavailable";
   session: MemorySession;
   subscription: MemorySubscription;
   automation: MemoryAutomationStatus;
@@ -960,7 +1110,7 @@ export interface Methods extends Omit<ManagedWorkMethods,'workspace.register'> {
   "guidance.register": { input: Mutation & { id: Id; definition: GuidanceSourceDefinition; active: boolean }; output: Stored<GuidanceSource> };
   "guidance.refresh": { input: Mutation & { sourceId: Id }; output: Stored<GuidanceSource> };
   "guidance.review": { input: Mutation & { id: Id; incidentId: Id; task: GuidanceTask; sourceIds?: Id[]; capability: Ref; grant: Ref; limits: Limits }; output: Execution };
-  "guidance.read": { input: { contextId: Id; location?: string; sourceIds?: Id[]; captureIds?: Id[]; executionId?: Id; maximumBytes?: number; limit?: number; cursor?: Cursor; representation?: "whole" | "selected"; bodyRange?: { offset: number; byteLength: number } }; output: GuidancePacket };
+  "guidance.read": { input: { contextId: Id; compare?: GuidanceComparison; location?: string; sourceIds?: Id[]; captureIds?: Id[]; executionId?: Id; maximumBytes?: number; limit?: number; cursor?: Cursor; representation?: "whole" | "selected"; bodyRange?: { offset: number; byteLength: number } }; output: GuidancePacket };
   "context.create": {
     input: { idempotencyKey: string; id: Id; label: string; bootstrapProfile: string; limits: Limits };
     output: Context;
@@ -980,7 +1130,7 @@ export interface Methods extends Omit<ManagedWorkMethods,'workspace.register'> {
   "schema.get": { input: Read & { schema: SchemaRef }; output: Json };
   "incident.create": { input: Mutation & { id: Id } & IncidentCreation; output: StoredIncident };
   "incident.get": { input: Read & { incidentId: Id }; output: StoredIncident };
-  "incident.list": { input: Read & { statuses?: Incident["status"][]; limit: number; cursor?: Cursor }; output: Page<StoredIncident> };
+  "incident.list": { input: Read & { statuses?: Incident["status"][]; limit: number; cursor?: Cursor; view?: "summary" }; output: Page<StoredIncident> | IncidentSummaryPage };
   "incident.update": {
     input: Mutation & { incidentId: Id; incident: Incident; evidence: Evidence };
     output: StoredIncident;
@@ -1068,6 +1218,8 @@ export type Request = {
 
 /** A connected client supplies transport authentication; caller identity is not a param. */
 export interface MomentClient {
+  call(method: "incident.list", input: Input<"incident.list"> & { view: "summary" }): Promise<Result<IncidentSummaryPage>>;
+  call(method: "incident.list", input: Input<"incident.list"> & { view?: never }): Promise<Result<Page<StoredIncident>>>;
   call<M extends Method>(method: M, input: Input<M>): Promise<Result<Output<M>>>;
 }
 

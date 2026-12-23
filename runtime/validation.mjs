@@ -1,3 +1,4 @@
+import {checkFocusBytes} from './focus-budget.mjs';
 import Ajv from 'ajv/dist/2020.js';
 import { canonical, fail } from './json.mjs';
 import generated from './generated/bindings.json' with { type: 'json' };
@@ -29,6 +30,7 @@ export function validateInput(method, input) {
   let encoded;
   try { encoded = canonical(input); } catch { fail('INVALID_ARGUMENT', 'Input must be finite canonical JSON'); }
   if (Buffer.byteLength(encoded) > 1048576) fail('LIMIT_EXCEEDED', 'Input exceeds frame bound');
+  if(method==='memory.focus')checkFocusBytes(input?.action);
   if (!validators.get(method)(input)) fail('INVALID_ARGUMENT', `Invalid ${method} input`);
   if (input.selector?.relationRole && !input.selector.relatedTo) fail('INVALID_ARGUMENT', 'A relation role requires a related reference');
   if (input.view?.selector?.relationRole && !input.view.selector.relatedTo) fail('INVALID_ARGUMENT', 'A relation role requires a related reference');

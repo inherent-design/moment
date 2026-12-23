@@ -12,6 +12,7 @@ export function memoryStatus(packet) {
   if(packet.assessmentContext)lines.push('Assessment context '+packet.assessmentContext.state+': '+packet.assessmentContext.reason);
   if(packet.focus)lines.push(`Active working set ${packet.focus.workingSetId}; focus revision ${packet.focus.revision}. Selected ${packet.workingSet.id}; set revision ${packet.workingSet.revision}: ${packet.workingSet.label}.`);
   if(packet.limits)lines.push(`Retained working sets ${packet.limits.workingSets.retained}/${packet.limits.workingSets.maximum}; selected original entries ${packet.limits.selectedEntries.retained}/${packet.limits.selectedEntries.maximum}. Capacity does not trigger automatic eviction.`);
+  if(packet.workComparison)lines.push(`Work comparison ${packet.workComparison}. Check applicability before keeping, replacing, or clearing a binding. No work changed.`);
   const work=packet.bindings?.work;
   if(work){
     lines.push(`Referenced work: context ${work.target.contextId}${work.target.incidentId?'; incident '+work.target.incidentId:''} (${work.contextState}${work.incidentStatus?'; '+work.incidentStatus:''}).`);
@@ -55,7 +56,7 @@ export function memoryMap(packet,maximumBytes) {
   const details=[];
   const detail=(object,key,value,name)=>{if(value!==undefined){details.push({object,key,value,name});map.omitted.fields.push(name);}};
   if(packet.workingSet){
-    for(const key of ['purposeKey','label','purpose','returnPoint','basisSourceIds'])detail(()=>map.workingSet,key,packet.workingSet[key],'workingSet.'+key);
+    for(const key of ['purposeKey','label','returnPoint','purpose','basisSourceIds'])detail(()=>map.workingSet,key,packet.workingSet[key],'workingSet.'+key);
   }
   if(packet.lastAssessment){detail(()=>map.lastAssessment,'incomingSourceIds',packet.lastAssessment.incomingSourceIds,'lastAssessment.incomingSourceIds');detail(()=>map.lastAssessment,'explanation',packet.lastAssessment.explanation,'lastAssessment.explanation');}
   if(packet.activeAssessment)detail(()=>map.activeAssessment,'incomingSourceIds',packet.activeAssessment.incomingSourceIds,'activeAssessment.incomingSourceIds');
@@ -69,19 +70,43 @@ export function memoryMap(packet,maximumBytes) {
     if(fits())return true;
     if(had)object[key]=prior;else delete object[key];map.omitted.fields.splice(index,0,name);return false;
   };
-  for(const item of fields)add(item);
+  // A changed selection needs its current return point and a route back to
+  // the incoming request before counters or duplicate assessment metadata.
+  const changed=packet.assessmentContext?.state==='changed';
+  const selected=key=>packet[key]&&packet[key].dispatchId===packet.assessmentContext?.assessmentId&&
+    packet[key].workingSetId===packet.workingSet?.id;
+  const descriptor=['lastAssessment','activeAssessment'].find(selected);
+  const later=new Set(changed?['limits',...['activeAssessment','lastAssessment'].filter(key=>key!==descriptor)]:[]);
+  const early=changed?details.filter(item=>(item.name==='workingSet.returnPoint'||item.name===descriptor+'.incomingSourceIds')&&
+    Buffer.byteLength(canonical(item.value))<=512):[];
+  for(const item of fields)if(!later.has(item.name))add(item);
+  for(const item of early)add(item);
+  for(const item of fields)if(later.has(item.name))add(item);
   // Reserve all omitted counts before adding whole references, descriptions or bodies.
   const retained=[];
   for(const [index,entry] of packet.entries.entries()){
     map.entries.push({sourceId:entry.sourceId});map.omitted.selectedEntries--;
     if(fits())retained.push({entry,index});else{map.entries.pop();map.omitted.selectedEntries++;}
   }
-  for(const item of details)add(item);
-  for(let index=0;index<retained.length;index++){
+  // Preserve whole short descriptions before a long diary or explanation.
+  // Never detach an interpretation from a withheld context qualification.
+  const qualified=!omittedFields.has('/assessmentContext')&&(!packet.assessmentContext||!!map.assessmentContext);
+  const deferred=[];
+  for(const item of details){
+    if(early.includes(item))continue;
+    // The session's last result can describe a different set or an earlier return
+    // point. Keep its ID and incoming originals, but leave stale advice in history.
+    if(item.name==='lastAssessment.explanation'&&(!qualified||
+      map.assessmentContext?.state!=='current'||!selected('lastAssessment')))continue;
+    if(Buffer.byteLength(canonical(item.value))>512)deferred.push(item);
+    else add(item);
+  }
+  for(let index=0;qualified&&index<retained.length;index++){
     const prior=map.entries[index],{entry,index:originalIndex}=retained[index],complete=!omittedFields.has('/entries/'+originalIndex+'/note');
     map.entries[index]=entry;if(complete)map.omitted.entryDescriptions--;
     if(!fits()){map.entries[index]=prior;if(complete)map.omitted.entryDescriptions++;}
   }
+  for(const item of deferred)add(item);
   for(const source of packet.sources){
     map.sources.push(source);map.omitted.sourceBodies--;
     if(!fits()){map.sources.pop();map.omitted.sourceBodies++;}

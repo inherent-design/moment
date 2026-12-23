@@ -11,3 +11,11 @@ Fold completed review findings into their owners. Remove redundant review summar
 Use descriptive headings, unwrapped Markdown paragraphs, complete sentences, and tables for actual comparisons. Explain the subject before implementation details. Avoid marketing language, arbitrary review counts, confidence theater, and mandatory planning rituals. Add a document only when it owns a distinct useful concern. Run `pnpm check` after changes and inspect the resulting diff.
 
 The organization follows the relevant practices reviewed in the local Skyweave and inherent.design repositories. Their project-specific permissions, approval counts, release commands, branding, and gameplay or business requirements are not inherited by Moment. Fresh clones must be usable without those sibling repositories or the author's personal store.
+
+## Check a change through its readers
+
+Before committing, name the decision that changes for the caller. Follow it from the contract through the runtime to the exposed tool, examples, and affected tests. Check a failure as well as a successful result. If the CLI reports that a hook event was saved, for example, a reader should be able to tell separately whether live delivery succeeded and whether repeating the action is safe.
+
+For a handoff, select the project and checkout receiving the work. Follow the [guidance source](../reference/guidance.md#source-backed-candidate-service) and check its version before relying on it. The [project timeline](../reference/managed-integration.md#read-a-project-timeline) can identify recorded uses. Check actual callers for dependencies missing from that history. If a remembered example and current behavior disagree, identify which release each describes and keep the unresolved difference visible.
+
+Before release, start from the README and try a documented task using the candidate package. Compare the human result with the machine response, verify recovery advice, and check generated bindings and package contents through [release verification](verification.md). Record which steps used a checkout, an installed package, or a live host. Keep an untested claim out of the release instructions.

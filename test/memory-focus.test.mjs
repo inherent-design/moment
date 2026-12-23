@@ -146,3 +146,11 @@ test('two actual focus writers admit one observed revision and retain a single a
   const results=await Promise.all([run('a'),run('b')]);assert.equal(results.filter(x=>x.value).length,1);assert.equal(results.filter(x=>x.error==='REVISION_CONFLICT').length,1);
   const current=memory.read({session,includeWorkingSets:true});assert.equal(current.focus.revision,1);assert.equal(current.workingSets.length,2);assert.equal(current.workingSets.filter(x=>x.active).length,1);assert.equal(current.subscription.enabled,false);
 });
+
+test('focus exposes UTF-8 field budgets without echoing content or changing revision',t=>{
+ const {memory,session}=fixture(t);
+ const value='é'.repeat(1024);
+ assert.throws(()=>select(memory,session,0,'review',{returnPoint:value+'a'}),e=>e.code==='INVALID_ARGUMENT'&&e.details?.field==='action.returnPoint'&&e.details.actualBytes===2049&&e.details.maximumBytes===2048&&!e.message.includes('é'));
+ select(memory,session,0,'review',{returnPoint:value});
+ assert.equal(memory.read({session}).workingSet.returnPoint,value);
+});

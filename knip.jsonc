@@ -22,9 +22,13 @@
     "verification/housekeeping-pressure.mjs",
     "verification/managed-package-smoke.mjs",
     "scripts/codex-isolated-probe.mjs",
+    "scripts/codex-fork-check.mjs",
     "scripts/codex-managed-hooks-probe.mjs",
     "scripts/codex-native-check.mjs",
     "scripts/codex-mcp-native-check.mjs",
+    "scripts/codex-mcp-scope-check.mjs",
+    "verification/scope-catalog.mjs",
+    "verification/hook-intake-burst.mjs",
     // Opt-in owned-native/empirical consumers, invoked explicitly with private inputs.
     "verification/memory-continuation.mjs",
     "verification/memory-native-recovery.mjs",

@@ -317,6 +317,12 @@ test('foreground operator connects immutable inspection, native work, publicatio
  const result=await applyCaptureCohort(f.root,plan,f.domain);assert.equal(result.state,'complete');assert.equal(result.confirmed,1);assert.equal(result.remaining,0);
  const current=await retainedCapture(f.root,f.target,f.domain);assert.equal(current.manifest.formatVersion,4);assert.equal(current.manifest.cohorts[0].state,'complete');assert.equal(current.manifest.cohorts[0].snapshotDigest,plan.snapshot.snapshotDigest);
  const packet=await captureRead(f.root,{target:f.target,cohort:{operationId:plan.id,limit:1},maximumBytes:65536},f.domain);assert.equal(packet.cohort.members.length,1);assert.equal(packet.cohort.members[0].availability,'intentionally-retired');assert.equal(packet.cohort.progress.state,'effects-complete');
+ const {service,progress:{metrics,resourceProfile}}=packet.cohort;
+ assert.deepEqual(service.accounting,{profileDigest:resourceProfile.digest,
+  nativeMillisLeft:plan.limits.maximumActiveMillis-metrics.chargedActiveMillis,
+  controllerMillisLeft:plan.limits.maximumActiveMillis-service.dispatch.chargedMillis,
+  readBytesLeft:plan.limits.maximumReadBytes-metrics.chargedReadBytes,
+  writeBytesLeft:plan.limits.maximumWriteBytes-metrics.chargedWriteBytes,reserveMillis:plan.limits.recoveryReserveMillis});
 });
 
 test('a lost committed effect or availability reply reconciles publication without repeating native loss', {skip:process.platform!=='darwin'},async t=>{
@@ -351,7 +357,7 @@ test('a process exit before native initialization remains charged and exposes bo
  const f=await domainFixture(t),inspected=await inspectCaptureCohort(f.root,{formatVersion:6,operation:'inspect',id:randomUUID(),target:f.target,policyFile:f.policyFile,custodyFile:f.custodyFile},f.domain);admitSnapshot(f,inspected.snapshot);
  const plan=await planCaptureCohort(f.root,{formatVersion:6,id:randomUUID(),operation:'retire',target:f.target,snapshotFile:inspected.snapshotFile,snapshotDigest:inspected.snapshot.snapshotDigest,policyFile:f.policyFile,custodyFile:f.custodyFile},f.domain),original=readFileSync(new URL('../runtime/capture-cohort-effects.py',import.meta.url),'utf8'),anchor="        selected_ids = plan.get('request', {}).get('members')",adapter=join(f.root,'before-initialization.py');assert.ok(original.includes(anchor));writeFileSync(adapter,original.replace(anchor,'        os._exit(77)\n'+anchor));
  await assert.rejects(applyCaptureCohort(f.root,plan,f.domain,{backend:(input,options)=>nativeCohort(input,{...options,effectsAdapter:adapter})}),{code:'OUTCOME_UNKNOWN'});
- const packet=await captureRead(f.root,{target:f.target,cohort:{operationId:plan.id},maximumBytes:65536},f.domain);assert.equal(packet.cohort.progress,undefined);assert.equal(packet.cohort.service.dispatch.attempts,1);assert.equal(packet.cohort.service.dispatch.observedStarts,1);assert.ok(packet.cohort.service.dispatch.chargedMillis>0);assert.equal(packet.cohort.service.native.recordedPhase,'terminal-uncertain');assert.match(packet.cohort.omissions.join(' '),/no completion|incomplete/);assert.equal(packet.cohort.members[0].availability,'present-unverified');
+ const packet=await captureRead(f.root,{target:f.target,cohort:{operationId:plan.id},maximumBytes:65536},f.domain);assert.equal(packet.cohort.progress,undefined);assert.equal(packet.cohort.service.accounting,undefined);assert.equal(packet.cohort.service.dispatch.attempts,1);assert.equal(packet.cohort.service.dispatch.observedStarts,1);assert.ok(packet.cohort.service.dispatch.chargedMillis>0);assert.equal(packet.cohort.service.native.recordedPhase,'terminal-uncertain');assert.match(packet.cohort.omissions.join(' '),/no completion|incomplete/);assert.equal(packet.cohort.members[0].availability,'present-unverified');
  await assert.rejects(applyCaptureCohort(f.root,plan,f.domain,{reconcile:true}),error=>error.code==='CAPABILITY_UNAVAILABLE'&&error.details?.reason==='COHORT_NATIVE_STATE_UNAVAILABLE');assert.equal(readFileSync(join(f.root,'coordination/owned/old/member'),'utf8'),'owned');
 });
 

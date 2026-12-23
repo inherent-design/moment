@@ -1,6 +1,16 @@
 import {fileURLToPath} from 'node:url';
 import {isAbsolute} from 'node:path';
 import {digest,fail} from './json.mjs';
+import {readPrivateJson} from './private-files.mjs';
+
+export function readManagedHostConfig(path){
+ let value;
+ try{value=readPrivateJson(path,65536);}catch(error){if(error.code==='ENOENT')return;throw error;}
+ if(value?.formatVersion!==1||Object.keys(value).some(k=>!['formatVersion','hostId','contextId','runtimeId','contractDigest','codexHome','enabled','policyDigest'].includes(k))||
+    typeof value.enabled!=='boolean'||typeof value.codexHome!=='string'||typeof value.contextId!=='string'||!value.contextId)
+  fail('UNSUPPORTED_VERSION','Managed host configuration is unsupported. Preserve its original bytes.');
+ return value;
+}
 
 export const managedHookEvents=Object.freeze(['SessionStart','UserPromptSubmit','SessionEnd','SubagentStart','SubagentStop','PreToolUse','PostToolUse','Stop','Interrupt']);
 export const managedHookContractDigest=digest({formatVersion:1,maximumHookSeconds:10,terminalHookSeconds:3,events:managedHookEvents,childIdentity:'host/parent/native-agent',input:'new attributable hook input; no raw tool body',terminal:'qualified actual native operation receipts only'});

@@ -1,23 +1,39 @@
 # Moment
 
-Moment preserves work across agent sessions: the goal, current findings, supporting evidence, and the next useful action. Its local service provides a CLI, typed client, and MCP integration backed by SQLite.
+Moment lets an agent pick up work where another session left it. What changed? Which test showed it? What still needs a decision? An incident keeps the purpose, evidence, and next useful action together in a local SQLite store.
 
-Agents choose what to read and which work to pursue. Moment checks current permissions, records durable changes, and makes continuation and recovery evidence available. It does not automatically start model work, enable memory, or delete obsolete captures.
+Use Moment from the command line, a [typed client](docs/reference/protocol.md#use-the-javascript-client), or an agent over MCP. Agents choose what to read and which work to pursue. Moment checks permissions and keeps the evidence behind each handoff.
 
 ## Install
 
-Moment is a preview for macOS and Linux. Use the Node.js and pnpm versions pinned in [mise.toml](mise.toml). Windows service operation is not qualified; capture cloning and file effects have additional Darwin requirements.
+Moment is a preview for macOS and Linux. Use Node.js 26.13.0 and pnpm 12.18.0, the versions in [mise.toml](mise.toml). The service hasn't been qualified on Windows. Some capture operations require macOS.
 
 ```sh
 pnpm add --global @inherent.design/moment@preview
-moment --help
-moment agents workspace.read
+moment version
 moment status
+moment --help
 ```
 
-`agents` lists installed operations and their input schemas. `status` inspects service health without starting it. Package installation alone does not connect Codex, enable session memory, or replace a separately installed checkout launcher.
+On a fresh installation, expect **Moment is stopped**. These checks leave an empty home alone. You can [connect Codex](#connect-codex) now or run `moment start` to initialize the store and start the service yourself. Installing the package leaves existing launchers, client settings, and session memory preferences alone.
 
 The default store is `~/.local/share/moment/`, with `~/.moment/` as its user-facing alias. Both refer to the same data. Use an explicit absolute `MOMENT_HOME` only when selecting a different store; see [storage](docs/reference/storage.md).
+
+## Check a running installation
+
+| To check | Run |
+| --- | --- |
+| Service health without starting it | `moment status` |
+| Selected home, instance, and installed and loaded catalogs | `moment status --details` |
+| Hook intake on the configured host | `moment managed status` |
+| Active and resting work on a running service | `moment list --context ID` |
+| One full purpose and its continuation | `moment show INCIDENT --context ID` |
+
+If a hook reports a problem, continue your conversation. Check the [intake diagnostics](docs/reference/managed-integration.md#diagnosing-incomplete-continuity) before taking action. Repeating a user operation can duplicate its effects. A fresh, unmanaged installation has no hook intake to report.
+
+**Upgrading a script?** `moment status --json` now reports service health. For the previous work details, select `moment status --context ID --json`. For short, paged summaries, use `moment list --context ID --json`. See [the command reference](docs/reference/managed-integration.md#human-commands-and-installer) for the response fields.
+
+Use `moment start` to request readiness, `moment stop` for a graceful stop, or `moment restart` to replace a ready instance. These affect other callers using the same service. Use `moment help COMMAND` to check the conditions first.
 
 ## Connect Codex
 
@@ -27,23 +43,31 @@ With Codex available on `PATH`, preview the MCP registration for your actual con
 moment connect --codex-home "$HOME/.codex" --moment-home "$HOME/.local/share/moment"
 ```
 
-Preview changes no files. After reviewing the proposed entry, repeat the command with `--apply` to save it. The installer requires the pinned Node.js runtime and preserves unrelated Codex configuration. Reconnect the Moment MCP server in the client, or reopen the TUI, to create a bridge using the saved configuration. The first domain call starts or connects to the matching shared service; closing the bridge leaves that service running.
+The preview leaves your configuration untouched. Check the launcher and store, then repeat the command with `--apply` to save the entry. The installer requires the pinned Node.js runtime and preserves unrelated Codex configuration. Reconnect the Moment MCP server in the client, or reopen the TUI. The first domain call starts or connects to the matching shared service. Closing the bridge leaves that service running.
 
 A saved configuration, a loaded tool catalog, and a successful domain read are separate checks. For an existing installation, follow [updating Moment](docs/reference/managed-integration.md#updating-moment): installing a package does not replace an older running service or an MCP entry pinned to another path.
 
-Session memory is optional and new sessions default off. Its shared native hooks must be installed, trusted, and loaded separately; enabling a subscription does not establish that capture works. See [session memory](docs/reference/integration.md#session-conversational-memory).
+Standalone [session memory](docs/reference/integration.md#session-conversational-memory) starts off. A managed host can enable it when an eligible session attaches, subject to its policy and session opt-outs. Install, trust, and load the appropriate hooks. After an ordinary message, check `moment memory status --json` in that session for observed intake. [Diagnose incomplete continuity](docs/reference/managed-integration.md#diagnosing-incomplete-continuity) if the event is missing.
 
 ## Inspect and continue work
 
-Ask the agent to attach to the selected workspace, read its current incident and continuation, and retain a useful return point when handing work off. Reading a record does not activate its goal. The [managed integration](docs/reference/managed-integration.md#running-the-implemented-surfaces) explains attachment, credentials, and selective recovery.
+From the checkout you want to work on, try asking the agent for a read-only handoff.
 
-For operator use, inspect an incident with its actual IDs:
+> Use Moment to find the work associated with this checkout. If there's a choice, show me the options. Tell me what was verified, what's still uncertain, and where to resume. Include the context and incident IDs. Don't start the work.
+
+An empty store or an unassociated checkout can have no match. For a first handoff, choose a real task and ask the agent to save its purpose, completion criteria, and next check in a new context and incident. Keep the returned IDs. Creating a record and associating a directory are separate operations. See [attachment and selection](docs/reference/managed-integration.md#attachment-and-selected-context).
+
+When ownership or requirements change, ask for a [project timeline](docs/reference/managed-integration.md#read-a-project-timeline). Check that the loaded `workspace.read` schema offers `timeline`. Use `resume` for a handoff or `explain` to inspect the sequence of decisions. Check disputed originals before relying on a summary.
+
+If you're bringing a fix across branches, ask the agent to [check the implementation handoff](docs/reference/managed-integration.md#compare-implementation-evidence) against your checkout. A test that passed on the source branch can still be pending on yours. To find the local rules for that change, start with [guidance for this worktree](docs/reference/guidance.md#check-guidance-for-a-worktree). Both reads use records the project has chosen to keep.
+
+To inspect an incident directly, supply its actual IDs.
 
 ```sh
 moment show INCIDENT --context CONTEXT --json
 ```
 
-`INCIDENT` and `CONTEXT` are placeholders for existing UUIDs. The command reads retained work; it does not resume an agent. `moment agents workspace.read` exposes the structured read schema for programmatic use. The typed client is exported from `@inherent.design/moment/client`, with types from `@inherent.design/moment/contracts`.
+`INCIDENT` and `CONTEXT` are placeholders for existing UUIDs. The command can start the service. It reads retained work without resuming an agent. Omit `--json` for a human-readable answer. For programmatic use, `moment agents workspace.read` prints the full schema as newline-delimited JSON.
 
 To run a service explicitly in the foreground, use `moment serve`. In another terminal, `moment describe` reports that running service's methods. `moment call <method> --file request.json` submits strict JSON through the authenticated socket; `--file -` reads stdin. Keep the exact request when a response is uncertain and reconcile it before retrying. See [protocol and retry handling](docs/reference/protocol.md).
 
@@ -51,7 +75,7 @@ To run a service explicitly in the foreground, use `moment serve`. In another te
 
 Moment records findings, independent claims, and whether supporting bytes remain available. A retained finding need not promise that every historical environment can be launched again. Capture retirement requires an explicit scope, current authority, consumer and keeper checks, acknowledged loss or tested recovery, and a settled operation receipt.
 
-The foreground retirement route selects at most 64 files per operation. That is a safety limit, not a bulk-throughput promise. Large operations can be slow or stop for changed authority; use the supported same-plan recovery path when required. There is no general orphan purge or host-wide free-space guarantee. Separately enrolled [housekeeping](docs/reference/housekeeping.md) can prepare and execute bounded maintenance; absent configuration remains disabled. See [capture preservation and limits](docs/reference/captures.md).
+The indexed foreground cohort operator streams a fixed selection through bounded chunks. A chunk limit does not cap the whole selection. Large operations can yield or stop when authority changes. Preserve the original operation and follow the documented recovery path. There is no general orphan purge or host-wide free-space guarantee. Separately enrolled [housekeeping](docs/reference/housekeeping.md) can prepare and execute bounded maintenance; absent configuration remains disabled. See [capture preservation and limits](docs/reference/captures.md).
 
 ## Coordinate experiments
 

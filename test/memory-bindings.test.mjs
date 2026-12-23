@@ -154,3 +154,31 @@ test('project binding requires both central associations and rechecks them on su
   const packet=await f.call('memory.read',{session:f.session});assert.equal(packet.bindings.work,undefined);assert.deepEqual(packet.bindings.omitted,[{kind:'work',reason:'unavailable'}]);
   assert.equal((await f.focus({work})).error.code,'NOT_FOUND');
 });
+
+test('reusing a purpose compares only currently visible work and preserves deliberate clears',async t=>{
+ const f=await fixture(t);
+ const compare=compareWork=>f.call('memory.read',{session:f.session,compareWork});
+ assert.equal((await compare(f.work)).workComparison,'unbound');
+ assert.equal((await f.focus({work:f.work,guidance:[f.binding]})).ok,true);
+ const before=await f.call('memory.read',{session:f.session});
+ assert.equal((await compare(f.work)).workComparison,'same-target');
+ const other={...f.work,incidentId:randomUUID()};
+ const different=await compare(other);
+ assert.equal(different.workComparison,'different-target');
+ assert.ok(memoryStatus(different).some(s=>s.includes('different-target')));
+ assert.ok(!JSON.stringify(different).includes(other.incidentId));
+ assert.deepEqual(await f.call('memory.read',{session:f.session}),before);
+ assert.equal((await f.focus({returnPoint:'Review the other project first'})).ok,true);
+ assert.equal((await compare(other)).workComparison,'different-target');
+ await f.restrict(['incident.get']);
+ for(const target of [other,f.work]){
+   const denied=await compare(target);
+   assert.equal(denied.workComparison,'unavailable');
+   assert.ok(!JSON.stringify(denied).includes(f.incidentId));
+ }
+ assert.equal((await f.focus({work:null})).ok,true);
+ const cleared=await compare(other);
+ assert.equal(cleared.workComparison,'unbound');assert.equal(cleared.bindings.guidance.length,1);
+ assert.equal((await f.focus({guidance:[]})).ok,true);
+ assert.equal((await compare(other)).bindings,undefined);
+});

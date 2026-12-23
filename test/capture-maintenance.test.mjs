@@ -143,6 +143,8 @@ test('an incomplete receipt cannot settle cooperative custody or claim a finishe
 
 test('world/state/pin classes, metadata differences, symlinks and hardlinks are concrete deferrals',nativeOptions,async t=>{
   const f=await fixture(t);let plan=await planCaptureMaintenance(f.root,{...f.request,pairs:[{sourceId:'world',targetId:'duplicate'}]},f.domain);assert.equal(plan.items.length,0);assert.match(plan.deferred[0].reason,/Protected/);
+  // Specify the comparison mode even when the caller creates both fixtures private.
+  chmodSync(f.replacement,0o644);
   chmodSync(f.source,0o600);plan=await planCaptureMaintenance(f.root,f.request,f.domain);assert.equal(plan.items.length,0);assert.match(plan.deferred[0].reason,/metadata/);chmodSync(f.source,0o644);
   linkSync(f.replacement,join(f.dir,'same-inode.jar'));plan=await planCaptureMaintenance(f.root,f.request,f.domain);assert.equal(plan.items.length,0);assert.match(plan.deferred[0].reason,/independent regular/);
   const linked=join(f.dir,'link.jar');symlinkSync(f.source,linked);await assert.rejects(nativeCapture('inspect',{paths:[linked],roots:[f.dir],protectedPaths:[],maximumBytes:1048576}),{code:'CAPABILITY_UNAVAILABLE'});

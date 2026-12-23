@@ -112,7 +112,9 @@ test('a normalized filesystem root associates and captures descendants without a
  assert.equal(captured.ok,true,JSON.stringify(captured));assert.equal(captured.value.value.latest.state,'ready');
  assert.equal(f.call('guidance.read',{contextId:f.contextId,captureIds:[captured.value.value.latest.capture.id]}).value.captures[0].text,'Root association.');
  assert.equal(f.write('guidance.register',{id:source.id,definition:source.definition,active:true}).ok,true);
- assert.equal(f.call('guidance.read',{contextId:f.contextId,location:root+'-neighbor'}).value.sources.length,0);
+ const empty=f.call('guidance.read',{contextId:f.contextId,location:root+'-neighbor'}).value;
+ assert.equal(empty.sources.length,0);assert.equal(empty.coverage.matchedSources,0);
+ assert.match(empty.coverage.note,/No visible registered source/);
 });
 
 test('freshness follows actual task, policy and source changes while exact historical captures survive restart',t=>{
@@ -153,4 +155,70 @@ test('unexpected domain failures do not become observations or erase the last va
  assert.equal(f.write('guidance.refresh',{sourceId:source.id}).error.code,'NOT_FOUND');
  assert.deepEqual(f.store.read(f.contextId).controlState.guidanceSources[source.id].value.latest,captured);
  assert.equal(f.call('guidance.read',{contextId:f.contextId,captureIds:[captured.capture.id]}).value.captures[0].freshness,'current-observation');
+});
+
+test('guidance comparison ranks the nearest association, compares full file identity and never rereads the file or body',t=>{
+ const {f,root}=fixture(t);
+ const shared=registered(f,root,'Company guide');
+ const local=registered(f,root,'Local exception\nSame line\n',{kind:'lines',first:2,last:2});
+ const checkout=join(root,'checkout'),sibling=join(root,'checkout-other'),location=join(checkout,'module');
+ const definition={...local.definition,locations:[checkout]};
+ assert.equal(f.write('guidance.register',{id:local.id,definition,active:true}).ok,true);
+ for(const sourceId of [shared.id,local.id])assert.equal(f.write('guidance.refresh',{sourceId}).ok,true);
+ const read=(x={})=>f.call('guidance.read',{contextId:f.contextId,location,compare:{},...x});
+ const first=read({limit:1}).value;
+ assert.ok(first.nextCursor);assert.equal(first.coverage.matchedSources,2);
+ const [candidate]=first.comparison.matches;
+ assert.equal(candidate.location,checkout);assert.equal(candidate.sourceId,local.id);assert.equal(candidate.state,'uncompared');
+ assert.notEqual(candidate.wholeDigest,candidate.selectedDigest);assert.deepEqual(first.captures,[]);
+ const observation={sourceId:local.id,path:local.path,wholeDigest:candidate.wholeDigest,definitionDigest:first.sources[0].value.definitionDigest};
+ const compare=(file,extra={})=>read({compare:{observedFiles:[file]},...extra});
+ assert.equal(read({cursor:first.nextCursor}).value.comparison.matches[0].sourceId,shared.id);
+ assert.equal(compare(observation,{cursor:first.nextCursor}).error.code,'INVALID_ARGUMENT');
+ const exact=f.call('guidance.read',{contextId:f.contextId,captureIds:[candidate.captureId]}).value.captures[0];
+ assert.equal(exact.text,'Same line\n');
+ writeFileSync(local.path,'Updated exception\nSame line\n');
+ const revision=f.store.read(f.contextId).context.revision;
+ const state=file=>compare(file).value.comparison.matches[0].state;
+ const get=f.kernel.guidance.bodies.get;
+ f.kernel.guidance.bodies.get=()=>assert.fail('unexpected stored body access');
+ assert.equal(state(observation),'matches','compares a supplied observation, never claiming a live disk check');
+ assert.equal(state({...observation,wholeDigest:candidate.selectedDigest}),'changed');
+ assert.equal(state({...observation,path:shared.path}),'different-file');
+ assert.equal(state({...observation,definitionDigest:candidate.selectedDigest}),'changed');
+ const elsewhere=compare(observation,{location:sibling}).value;
+ assert.deepEqual(elsewhere.comparison.matches.map(x=>x.sourceId),[shared.id]);
+ assert.equal(elsewhere.comparison.unmatchedObservations,1);
+ assert.equal(compare(observation,{sourceIds:[local.id],location:sibling}).value.sources.length,0);
+ assert.equal(read({compare:{observedFiles:[observation,observation]}}).error.code,'INVALID_ARGUMENT');
+ assert.equal(compare({...observation,path:'../guide'}).error.code,'INVALID_ARGUMENT');
+ for(const bad of [{captureIds:[candidate.captureId]},{executionId:randomUUID()},{representation:'selected'},{bodyRange:{offset:0,byteLength:1}}])
+   assert.equal(read(bad).error.code,'INVALID_ARGUMENT');
+ assert.equal(f.call('guidance.read',{contextId:f.contextId,compare:{}}).error.code,'INVALID_ARGUMENT');
+ assert.equal(f.store.read(f.contextId).context.revision,revision);
+ f.kernel.guidance.bodies.get=get;
+ f.write('guidance.refresh',{sourceId:local.id});
+ const updated=compare(observation).value.comparison.matches[0];
+ assert.equal(updated.state,'changed');assert.equal(updated.selectedDigest,candidate.selectedDigest);
+ assert.notEqual(updated.wholeDigest,candidate.wholeDigest);
+ assert.equal(read({cursor:first.nextCursor}).error.code,'INVALID_ARGUMENT');
+ rmSync(local.path);f.write('guidance.refresh',{sourceId:local.id});
+ assert.equal(state(observation),'historical');
+ f.write('guidance.register',{id:local.id,definition,active:false});
+ assert.equal(read().value.comparison.matches.length,1);
+ assert.equal(compare(observation,{sourceIds:[local.id]}).value.comparison.matches[0].state,'historical');
+});
+
+test('guidance comparison budgets report skipped sources and absent observations without substituting another location',t=>{
+ const {f,root}=fixture(t),a=registered(f,root),b=registered(f,root);
+ const read=opts=>f.call('guidance.read',{contextId:f.contextId,location:root,compare:{},...opts});
+ const small=read({maximumBytes:1024});
+ assert.equal(small.error.code,'LIMIT_EXCEEDED');
+ const first=read({maximumBytes:small.error.details.requiredBytes});
+ assert.equal(first.ok,true,JSON.stringify(first.error));
+ assert.ok(first.value.nextCursor);assert.equal(first.value.omitted[0].reason,'metadata_budget');
+ assert.deepEqual(first.value.comparison.matches,[]);assert.equal(first.value.sources.length,0);
+ const second=read({cursor:first.value.nextCursor}).value;
+ assert.equal(second.sources.length,1);assert.equal(second.comparison.matches[0].state,'unavailable');
+ assert.deepEqual(new Set([first.value.omitted[0].ref.id,second.comparison.matches[0].sourceId]),new Set([a.id,b.id]));
 });

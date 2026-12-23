@@ -1,3 +1,5 @@
+import {workspaceTimeline} from './workspace-timeline.mjs';
+import {workLabel} from './work-summary.mjs';
 import {captureRead,retainedCapture} from './captures.mjs';
 import {publishHousekeeping,readHousekeeping} from './housekeeping-records.mjs';
 import { join } from 'node:path';
@@ -17,25 +19,43 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** Adapter routing is explicit; no connection-global current incident or actor. */
 export function createManaged({root,credentialFile=process.env.MOMENT_CREDENTIAL_FILE,profile='continuity',service=createService({root,credentialFile})}={}) {
-  const exposed=exposedOperations(profile);
   async function session() {
     const ready=await service.ensure();if(!ready.ok) throw Object.assign(new DomainError(ready.error.code,ready.error.message,ready.error.retry),{details:ready.error.details});
     let credential;
     try {credential=readCredential(credentialFile??join(ready.value.home,'runtime/owner.json'));}
     catch {fail('UNAUTHENTICATED','Selected credential is unavailable; no owner fallback');}
-    const client=createClient(ready.value.home,{token:credential.token});
-    const domain=async(method,input)=>{
-      const result=await client.call(method,input);
-      if(!result.ok) throw Object.assign(new DomainError(result.error.code,result.error.message,result.error.retry),{details:result.error.details});
-      return result.value;
-    };
-    const description=await domain('system.describe',{protocolVersion:'0.1'});
-    if(description.catalog?.digest!==catalogIdentity.digest || !description.principalId) fail('UNSUPPORTED_VERSION','Service cannot supply this catalog and authenticated attribution');
-    const home=inspectHome({override:ready.value.home});
-    return {home,domain,description};
+    return connectedSession(ready.value.home,{token:credential.token});
   }
+  return {call:adapter(profile,session),service};
+}
+
+async function connectedSession(root,options) {
+  const home=inspectHome({override:root});
+  if(!home.registry)fail('NOT_FOUND','Select an initialized Moment home');
+  const client=createClient(home.root,options);
+  const domain=async(method,input)=>{
+    const result=await client.call(method,input);
+    if(!result.ok) throw Object.assign(new DomainError(result.error.code,result.error.message,result.error.retry),{details:result.error.details});
+    return result.value;
+  };
+  const description=await domain('system.describe',{protocolVersion:'0.1'});
+  if(description.catalog?.digest!==catalogIdentity.digest || !description.principalId) fail('UNSUPPORTED_VERSION','Service cannot supply this catalog and authenticated attribution');
+  if(description.systemId!==home.registry.systemId)fail('IDENTITY_CONFLICT','The service and selected Moment home disagree');
+  return {home,domain,description};
+}
+
+// The public client requires an existing service. Only the managed host
+// and bridge above may ask the lifecycle port to start one.
+export function callConnected(root,options,operation,input) {
+  return adapter('operator',()=>connectedSession(root,options))(operation,input);
+}
+
+function adapter(profile,session) {
+  const exposed=exposedOperations(profile);
   async function attach(s,input) {
     const {home,domain,description}=s,projects=home.registry.projects;
+    if(input.incidentCursor!==undefined&&(!input.incidentCursor||!input.contextId||input.incidentId))
+      fail('INVALID_ARGUMENT','Continue the work list with its contextId and incidentCursor, without an incidentId');
     const accessible=async id=>{
       try { return await domain('context.get',{contextId:id}); }
       catch(error) { if(['NOT_FOUND','FORBIDDEN','POLICY_INDETERMINATE'].includes(error.code)) return;throw error; }
@@ -73,7 +93,7 @@ export function createManaged({root,credentialFile=process.env.MOMENT_CREDENTIAL
       const associated=projectIds?.filter(id=>(projectById(id)?.contextIds??[]).includes(context.id) && associatedProjectIds(home,context.id).includes(id));
       if(projectIds && !associated?.length) continue;
       const projectId=associated?.length===1?associated[0]:undefined;
-      options.push({contextId:context.id,...(incident?{incidentId:incident.ref.id}:{}),...(projectId?{projectId}:{}),label:incident?.value.purpose??context.label});
+      options.push({contextId:context.id,...(incident?{incidentId:incident.ref.id}:{}),...(projectId?{projectId}:{}),...workLabel(incident?.value.purpose??context.label)});
     }
     if(input.incidentId && !options.length) notFound();
     const selection=(reason,candidates)=>({kind:'needs_selection',reason,candidates:candidates.slice(0,20),more:candidates.length>20});
@@ -82,11 +102,15 @@ export function createManaged({root,credentialFile=process.env.MOMENT_CREDENTIAL
     if(options.length>1) return selection(projectIds?.length>1?'ambiguous_project':'ambiguous_context',options);
     const selected=options[0];
     if(!selected.incidentId) {
-      const incidents=await domain('incident.list',{contextId:selected.contextId,statuses:['open','resting'],limit:21});
-      if(incidents.items.length>1 || incidents.nextCursor) return selection('ambiguous_incident',incidents.items.map(item=>({...selected,incidentId:item.ref.id,label:item.value.purpose})));
+      const incidents=await domain('incident.list',{contextId:selected.contextId,statuses:['open','resting'],view:'summary',limit:20,...(input.incidentCursor?{cursor:input.incidentCursor}:{})});
+      if(input.incidentCursor || incidents.items.length>1 || incidents.nextCursor) return {
+        kind:'needs_selection',reason:'ambiguous_incident',snapshotRevision:incidents.snapshotRevision,
+        candidates:incidents.items.map(({ref,status,label,labelTruncated})=>({...selected,incidentId:ref.id,status,label,labelTruncated})),
+        more:!!incidents.nextCursor,...(incidents.nextCursor?{nextCursor:incidents.nextCursor}:{})
+      };
       if(incidents.items.length===1) selected.incidentId=incidents.items[0].ref.id;
     }
-    const {label,...target}=selected;
+    const {label,labelTruncated,...target}=selected;
     return {kind:'attached',attachment:{...target,systemId:description.systemId,principalId:description.principalId,...(description.grants?.[target.contextId]?{grant:description.grants[target.contextId]}:{}),catalog:catalogIdentity}};
   }
   async function read(s,input) {
@@ -96,12 +120,17 @@ export function createManaged({root,credentialFile=process.env.MOMENT_CREDENTIAL
     if(target.projectId && (!home.registry.projects.some(p=>p.id===target.projectId && p.contextIds?.includes(target.contextId)) || !associatedProjectIds(home,target.contextId).includes(target.projectId))) notFound();
     const incident=target.incidentId?await domain('incident.get',{contextId:target.contextId,incidentId:target.incidentId}):undefined;
     const attachment={...target,principalId:description.principalId,...(description.grants?.[target.contextId]?{grant:description.grants[target.contextId]}:{}),catalog:catalogIdentity};
-    const packet={attachment,context,...(incident?{incident}:{}),records:[],messages:[],omittedRefs:[],instructions:{text:catalog.instructions,directives:bindingMap.get('workspace.read').directives},catalog:catalogIdentity};
+    // This recognizes the one immutable server instruction, never a grant,
+    // a project guideline, an assessment, or a cached workspace selection.
+    const directives=bindingMap.get('workspace.read').directives;
+    const reuse=directives.length===1&&input.knownDirectiveDigest===directives[0].digest;
+    const instructions=reuse?{reusedDigest:input.knownDirectiveDigest,directives}:{text:catalog.instructions,directives};
+    const packet={attachment,context,...(incident?{incident}:{}),records:[],messages:[],omittedRefs:[],instructions,catalog:catalogIdentity};
     if(target.incidentId){try{const retained=await retainedCapture(home.root,{systemId:target.systemId,contextId:target.contextId,incidentId:target.incidentId},domain);if(retained)packet.captureDisposition={availability:'registered',generation:retained.head.generation,manifestDigest:retained.head.digest,record:retained.head.record};}catch(error){if(!(error instanceof DomainError))throw error;packet.captureDisposition={availability:'unavailable',reason:error.code};}}
     const maximumBytes=input.maximumBytes??16384,limit=input.limit??20;
     const size=()=>Buffer.byteLength(canonical(packet));
     const budgetFailure=message=>{
-      failReadBudget(message,{operation:'workspace.read',maximumBytes,requiredBytes:size(),maximumAllowedBytes:65536,recovery:{operation:'workspace.read',target,contextOnlyTarget:{systemId:target.systemId,contextId:target.contextId,...(target.projectId?{projectId:target.projectId}:{})},select:'Use detailRefs for the required reference. If incident metadata itself exceeds the ceiling, use contextOnlyTarget with known detailRefs, or the authorized native incident.get/graph.query/control.get reader. These routes retain their own authority and transport bounds.'}});
+      failReadBudget(size()>65536?'Selected metadata exceeds 65536 bytes. Request the context alone or narrow the selected references.':message+' (minimum '+size()+' bytes, maximum 65536)',{operation:'workspace.read',maximumBytes,requiredBytes:size(),maximumAllowedBytes:65536,recovery:{operation:'workspace.read',target,contextOnlyTarget:{systemId:target.systemId,contextId:target.contextId,...(target.projectId?{projectId:target.projectId}:{})},select:'Use detailRefs for the required reference. If incident metadata itself exceeds the ceiling, use contextOnlyTarget with known detailRefs, or the authorized native incident.get/graph.query/control.get reader. These routes retain their own authority and transport bounds.'}});
     };
     const local=ref=>{if(ref.systemId!==target.systemId || ref.contextId!==target.contextId) notFound();};
     const query=async refs=>{
@@ -134,6 +163,46 @@ export function createManaged({root,credentialFile=process.env.MOMENT_CREDENTIAL
       for(const support of item.support) for(const ref of support.assertion.value.evidence.sources) await readable(ref);
     }
     const explicit=input.detailRefs??[];
+    if(input.timeline){
+      const selection=input.timeline;
+      if(input.includeMessages)fail('INVALID_ARGUMENT','Read messages separately from a timeline');
+      if(selection.expectedRevision!==undefined&&selection.expectedRevision!==context.revision)fail('REVISION_CONFLICT','Timeline context changed. Refresh the selection.','refresh');
+      const refs=explicit.length?explicit:incident?.value.continuation??[];
+      if(!refs.length||refs.length>32)fail('INVALID_ARGUMENT','Select 1 to 32 timeline detailRefs or a bounded incident continuation');
+      const items=[];
+      for(const ref of refs){
+        const resolved=await resolveReference(ref);
+        if(!items.includes(resolved))items.push(resolved);
+      }
+      const timeline=workspaceTimeline(selection,context.revision,items);
+      const entries=timeline.entries;
+      timeline.entries=[];packet.timeline=timeline;
+      // A recording cutoff is not a reconstruction of a prior incident value.
+      if(selection.throughRevision!==undefined&&incident?.revision>selection.throughRevision)delete packet.incident;
+      packet.omittedRefs=entries.map(e=>e.ref);
+      if(selection.originalId){
+        const entry=entries.find(e=>e.ref.id===selection.originalId);
+        if(!entry)notFound();
+        const {field,item}=checked.get(entry.ref.id);
+        packet[field]??=[];packet[field].push(item);
+      }
+      if(size()>maximumBytes)budgetFailure('Timeline metadata and omission references exceed the byte budget');
+      for(const entry of entries){
+        if(timeline.entries.length===limit)break;
+        const prior=packet.omittedRefs;
+        packet.omittedRefs=prior.filter(ref=>ref.id!==entry.ref.id);
+        timeline.entries.push(entry);
+        if(size()>maximumBytes){
+          if(entry.ref.id===selection.originalId)budgetFailure('Requested original and timeline entry exceed the byte budget');
+          if(entry.handoff&&(selection.focusId===entry.ref.id||timeline.selectedHeads===1)&&!selection.originalId)
+            budgetFailure('The implementation handoff exceeds the byte budget. Select the head alone or request a larger maximumBytes');
+          timeline.entries.pop();packet.omittedRefs=prior;
+        }
+      }
+      if((await domain('context.get',{contextId:target.contextId})).revision!==context.revision)
+        fail('REVISION_CONFLICT','Timeline changed during selection. Refresh the context.','refresh');
+      return packet;
+    }
     // Check all explicit access before any byte/record omission, including entries
     // beyond the selected page. Never silently turn denied detail into omission.
     const details=[];
@@ -212,5 +281,5 @@ export function createManaged({root,credentialFile=process.env.MOMENT_CREDENTIAL
       return {ok:false,error:{code:'INTERNAL',message:'Managed operation failed; inspect the selected service without resetting state',retry:'never',details:null}};
     }
   }
-  return {call,service};
+  return call;
 }

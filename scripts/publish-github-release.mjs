@@ -11,10 +11,17 @@ function command(program,args) {
  if(result.error||result.status!==0)throw Error(`${program} failed; inspect publication state before retrying: ${result.stderr??result.error?.message}`);
  return result.stdout;
 }
+function highlights(version) {
+ if(!/^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/.test(version))throw Error('Invalid release version');
+ // A backfill without a matching note still gets the original provenance.
+ try{return readFileSync(resolve(root,'.github','releases',version+'.md'),'utf8').trim();}
+ catch(error){if(error.code==='ENOENT')return '';throw error;}
+}
 export function releaseSpecification(report,registry) {
  if(registry.version!==report.version||registry.dist?.integrity!==report.integrity)throw Error('Public npm version/integrity does not match the qualified release');
- const tag='v'+report.version;
+ const tag='v'+report.version,changes=highlights(report.version);
  return {tag,name:'Moment '+report.version,prerelease:report.version.includes('-'),assets:[report.archive,'dist/package-verification.json'],notes:[
+  ...(changes?[changes,'## Publication details']:[]),
   `Published npm package: \`${report.name}@${report.version}\`.`,
   `Qualified source: \`${report.sourceRevision}\`.`,
   `Archive SHA-256: \`${report.sha256}\`.`,

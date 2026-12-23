@@ -178,21 +178,69 @@ export class Guidance {
     for(const basis of review.basis) {let stored;try{stored=this.k.lookup(snapshot,basis.ref);}catch{}const decision=core.guidanceBasis(stored,basis.digest);if(decision==='GuidanceBasisChanged')reasons.push('Task basis changed: '+basis.ref.id);if(decision==='GuidanceBasisUnavailable')reasons.push('Task basis unavailable: '+basis.ref.id);}
     if(!core.guidancePolicy(snapshot.context.policy,review.policy.ref,this.k.lookup(snapshot,snapshot.context.policy).digest,review.policy.digest))reasons.push('Policy basis changed');return reasons;
   }
+  comparison(snapshot,source,location,observed,access) {
+    const {definition,definitionDigest,latest,lastCapture}=source.value;
+    const pin=latest?.capture??lastCapture;
+    let stored;
+    if(pin) {
+      try{stored=this.capture(snapshot,pin.id,access);}
+      catch(error){if(!(error instanceof DomainError&&error.code==='NOT_FOUND'))throw error;}
+    }
+    const current=!!stored&&core.guidanceCurrent(source,stored);
+    const state=core.compareGuidance(!!stored,current,!!observed,
+      definition.locator.kind==='file'&&observed?.path===definition.locator.path,
+      !observed?.definitionDigest||observed.definitionDigest===definitionDigest,
+      observed?.wholeDigest??'',stored?.value.wholeDigest??'');
+    return {sourceId:source.ref.id,location,state,...(stored?{
+      captureId:stored.ref.id,wholeDigest:stored.value.wholeDigest,selectedDigest:stored.value.capture.contentDigest
+    }:{})};
+  }
   read(snapshot,input,principal,access) {
     const maximumBytes=input.maximumBytes??16384,limit=input.limit??32;
     const selected=(input.captureIds || input.executionId) && !input.sourceIds && !input.location?[]:this.selected(snapshot,input,access);
-    const scope={scope:'guidance.read',contextId:input.contextId,principalId:principal,authority:access.scopeKey,selector:digest({sourceIds:input.sourceIds??null,location:input.location??null})};
+    const selector={sourceIds:input.sourceIds??null,location:input.location??null};
+    const observations=new Map(),locations=new Map();
+    if(input.compare){
+      if(!input.location||input.captureIds||input.executionId||input.bodyRange||input.representation)
+        fail('INVALID_ARGUMENT','A guidance comparison needs a location and reads metadata only. Request bodies and assessments separately.');
+      for(const file of input.compare.observedFiles??[]){
+        if(observations.has(file.sourceId)||file.path.includes('\0')||!isAbsolute(file.path)||resolve(file.path)!==file.path)
+          fail('INVALID_ARGUMENT','Compare each source once with a normalized absolute file path');
+        observations.set(file.sourceId,file);
+      }
+      // Order by the most specific matching association, never by the guide
+      // file's own directory. A shared guide may live outside the checkout.
+      for(const s of selected)locations.set(s.ref.id,s.value.definition.locations
+        .filter(root=>within(root,input.location)).sort((a,b)=>b.length-a.length)[0]);
+      selected.sort((a,b)=>locations.get(b.ref.id).length-locations.get(a.ref.id).length);
+      selector.compare=input.compare;selector.snapshotRevision=snapshot.context.revision;
+    }
+    const scope={scope:'guidance.read',contextId:input.contextId,principalId:principal,authority:access.scopeKey,selector:digest(selector)};
     let after='';
     if(input.cursor) {const cursor=openCursor(input.cursor,this.k.cursorKey);if(Object.entries(scope).some(([k,v])=>cursor[k]!==v) || typeof cursor.after!=='string')fail('INVALID_ARGUMENT','Guidance cursor does not match its current authority and selector');after=cursor.after;}
-    const page=selected.filter(s=>s.ref.id>after);
+    const page=input.compare?selected.slice(after?selected.findIndex(s=>s.ref.id===after)+1:0):selected.filter(s=>s.ref.id>after);
     const packet={snapshotRevision:snapshot.context.revision,sources:[],captures:[],staleReasons:[],omitted:[],coverage:{matchedSources:selected.length,returnedSources:0,note:'Registry/last-observation coverage only; pages recheck current visibility. Read does not refresh or invoke inference. Select omitted IDs/ranges or follow nextCursor.'},worker:this.workerStatus()};
-    const profile=this.providerOptions?.(snapshot,principal,access);if(profile)packet.profile=profile;
+    if(input.compare){
+      packet.comparison={matches:[],unmatchedObservations:[...observations.keys()].filter(id=>!locations.has(id)).length};
+      packet.coverage.note='Closest matching location first. Matches compare caller observations with stored captures only. No disk check or authority change. Check local exceptions, omissions and nextCursor. Read selected captureIds separately.';
+    }
+    if(input.location!==undefined&&selected.length===0){
+      packet.coverage.note='No visible registered source matches this location and selection. Check context, location and access. No refresh or inference ran.';
+    }
+    const profile=!input.compare&&this.providerOptions?.(snapshot,principal,access);if(profile)packet.profile=profile;
     const size=()=>Buffer.byteLength(canonical(packet));let processed=0;
+    // Sealed cursors have a constant envelope. Comparisons reserve only the
+    // bytes for an actual next page and never budget for omitted body text.
+    const cursorBytes=input.compare&&page.length>1?Buffer.byteLength(canonical({nextCursor:sealCursor({...scope,after:page[0].ref.id},this.k.cursorKey)}))-1:0;
     for(const source of page.slice(0,limit)) {
       packet.sources.push(source);
+      if(input.compare)packet.comparison.matches.push(this.comparison(snapshot,source,locations.get(source.ref.id),observations.get(source.ref.id),access));
       // Reserve space for each capture's omission and the next-page token.
-      if(size()+400*packet.sources.length+1024>maximumBytes) {
+      const reserve=input.compare?(processed+1<page.length?cursorBytes:0):400*packet.sources.length+1024;
+      if(input.compare)packet.coverage.returnedSources=packet.sources.length;
+      if(size()+reserve>maximumBytes) {
         packet.sources.pop();
+        if(input.compare)packet.comparison.matches.pop();
         if(!packet.sources.length){packet.omitted.push({ref:source.ref,reason:'metadata_budget',recovery:'guidance.read with sourceIds and a larger maximumBytes'});after=source.ref.id;processed++;}
         break;
       }
@@ -200,6 +248,10 @@ export class Guidance {
     }
     if(processed<page.length)packet.nextCursor=sealCursor({...scope,after},this.k.cursorKey);
     packet.coverage.returnedSources=packet.sources.length;
+    if(input.compare){
+      if(size()>maximumBytes)failReadBudget('Guidance comparison metadata exceeds its budget',{operation:'guidance.read',maximumBytes,requiredBytes:size(),maximumAllowedBytes:262144,recovery:{operation:'guidance.read',contextId:input.contextId,select:'Select fewer sourceIds or raise maximumBytes.'}});
+      return packet;
+    }
     let ids=input.captureIds??packet.sources.filter(s=>s.value.latest?.capture || s.value.lastCapture).map(s=>(s.value.latest?.capture??s.value.lastCapture).id);
     if(input.executionId) {
       const execution=this.k.executions.get(snapshot,input.executionId,principal,access).value;

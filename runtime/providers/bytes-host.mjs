@@ -1,5 +1,6 @@
+import { MetadataSignals } from '../metadata-signals.mjs';
 import { spawn } from 'node:child_process';
-import { openSync,closeSync,fstatSync,lstatSync,readFileSync,writeFileSync,fsyncSync,mkdirSync,realpathSync,watch,constants,linkSync,unlinkSync } from 'node:fs';
+import { openSync,closeSync,fstatSync,lstatSync,readFileSync,writeFileSync,fsyncSync,mkdirSync,realpathSync,constants,linkSync,unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { freemem } from 'node:os';
 import { canonical,digest,bytesDigest,fail } from '../json.mjs';
@@ -100,8 +101,11 @@ export class BytesVerifier {
     const id=key(execution);if (this.watches.has(id)) return;
     if (this.watches.size>=64) fail('LIMIT_EXCEEDED','Verifier receipt watch capacity reached');
     let path;try { path=this.job(execution); } catch(error) { if (error.code==='ENOENT') return;throw error; }
-    const watcher=watch(path,()=>this.onChange(execution.intent.capability.contextId));
-    watcher.on('error',()=>{ watcher.close();this.watches.delete(id); });this.watches.set(id,watcher);
+    // Receipt publication changes the job directory. Avoid synchronous native
+    // watcher teardown on the service loop. Only observe() admits a result.
+    const watcher=new MetadataSignals({automatic:true});
+    watcher.select([{path,notify:()=>this.onChange(execution.intent.capability.contextId)}]);
+    this.watches.set(id,watcher);
   }
   unfollow(execution) { const id=key(execution);this.watches.get(id)?.close();this.watches.delete(id); }
   retire(execution) {

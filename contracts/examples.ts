@@ -14,6 +14,7 @@ import type {
   Atom, Change, Condition, ExecutionIntent, Input, Limits, MomentClient,
   Outcome, Policy, Ref, Request, Result, Schedule, HostPort,
   AdvertisedBinding, AttachmentResult, ManagedMethods, OperationBinding,
+  ImplementationReceiver, ImplementationCheck, ImplementationHandoff, ImplementationPin, Digest,
 } from "./index.js";
 
 export function selectedContext(result: AttachmentResult): string | undefined {
@@ -203,6 +204,30 @@ export const registerGuidance: Input<"guidance.register"> = {
     selection: { kind: "whole" }, locations: ["/canonical/project"], classification: "private", evidence },
 };
 export const discoverGuidance: Input<"guidance.read"> = { contextId, location: "/canonical/project", maximumBytes: 16384 };
+// The observation comes from an authorized local read, independently of Moment.
+export function compareGuide(path: string, sourceId: string, wholeDigest: Digest, definitionDigest: Digest): Input<"guidance.read"> {
+  return { ...discoverGuidance, compare: { observedFiles: [{ sourceId, path, wholeDigest, definitionDigest }] } };
+}
+
+export function receivingCheck(receiver: ImplementationReceiver, finding: ImplementationPin, resultDigest: Digest): ImplementationCheck {
+  return { kind: "implementation-check/1", receiver, finding, test: "Restart with a populated cache and reopen the export.", outcome: "pass", resultDigest };
+}
+
+// Use the returned graph pin for the receiving check, never a source-branch result.
+export function exporterHandoff(receiver: ImplementationReceiver, finding: ImplementationPin, check?: ImplementationPin): ImplementationHandoff {
+  return {
+    kind: "implementation-handoff/1", receiver, objective: "Reopen an export after restart.",
+    constraints: ["Keep the existing file format."], decisions: ["Keep the local cache implementation."],
+    failed: ["Clearing the cache hid the failure."], unverified: ["Two concurrent exports."],
+    nextTest: "Restart while a second export is running.", guidance: [],
+    transfers: [{ finding, decision: "test-only", reason: "Only the regression case applies here.", ...(check ? { check } : {}) }],
+  };
+}
+
+export function readHandoff(receiver: ImplementationReceiver, detailRefs: Ref[]): ManagedMethods["workspace.read"]["input"] {
+  return { target: { systemId: ref.systemId, contextId, incidentId }, detailRefs, timeline: { question: "handoff", receiver } };
+}
+
 export const selectedGuidance: Input<"guidance.read"> = { contextId, captureIds: [ref.id], representation: "whole", bodyRange: { offset: 0, byteLength: 4096 } };
 export const resourceRevision: Input<"context.limits"> = { contextId, expectedRevision: 12, idempotencyKey: "resource-revision", limits, evidence };
 // @ts-expect-error Reading neither invokes assessment nor changes execution policy.

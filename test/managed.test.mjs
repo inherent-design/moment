@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createManaged } from '../runtime/managed.mjs';
-import { createClient } from '../runtime/client.mjs';
+import { createClient,request } from '../runtime/client.mjs';
 import { issueCredential } from '../runtime/credentials.mjs';
 import { digest, canonical } from '../runtime/json.mjs';
 import { start, stop } from './daemon-fixture.mjs';
@@ -41,6 +41,52 @@ async function fixture(t) {
   };
   return {root,contextId,projectId,systemId,location,domain,write,createIncident,client,managed,delegate,owner};
 }
+
+test('the public client routes adapter calls locally and keeps the selected credential',async t=>{
+  const f=await fixture(t),{client,contextId,systemId,root}=f;
+  const {ref}=await f.createIncident(),hidden=await f.createIncident({purpose:'Other work'});
+  const selected={contextId,incidentId:ref.id};
+  const raw=await request(root,'workspace.attach',selected);
+  assert.equal(raw.error?.code,-32601,'an adapter is not a socket method');
+  const attached=await client.call('workspace.attach',selected);
+  assert.equal(attached.ok,true,JSON.stringify(attached));
+  assert.equal(attached.value.attachment.incidentId,ref.id);
+  const delegate=await f.delegate([ref.id]);
+  const input={target:{systemId,...selected}};
+  const pending=delegate.client.call('workspace.read',input);
+  input.target.incidentId=hidden.ref.id;
+  const packet=await pending;
+  assert.equal(packet.ok,true,JSON.stringify(packet));
+  assert.equal(packet.value.attachment.principalId,delegate.principalId);
+  assert.equal(packet.value.incident.ref.id,ref.id);
+  assert.equal((await delegate.client.call('workspace.read',input)).error.code,'NOT_FOUND');
+  const {token}=JSON.parse(readFileSync(delegate.credentialFile));
+  assert.equal((await createClient(root,{token}).call('workspace.read',input)).error.code,'NOT_FOUND');
+  // An omitted home must not retarget an explicit credential to MOMENT_HOME.
+  const prior=process.env.MOMENT_HOME;
+  try {
+    process.env.MOMENT_HOME=root;
+    const invalid=await createClient(undefined,{token}).call('workspace.attach',selected);
+    assert.equal(invalid.error?.code,'INVALID_ARGUMENT');
+  } finally {
+    if(prior===undefined)delete process.env.MOMENT_HOME;
+    else process.env.MOMENT_HOME=prior;
+  }
+  const missing=createClient(root,{credentialFile:join(root,'absent')});
+  assert.equal((await missing.call('workspace.attach',selected)).error.code,'UNAUTHENTICATED');
+  assert.equal((await client.call('workspace.read',{target:{...input.target,principalId:f.owner.principalId}})).error.code,'INVALID_ARGUMENT');
+});
+
+test('public client discovery is offline and a missing store stays absent',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'moment-offline-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const root=join(dir,'absent'),client=createClient(root);
+  const result=await client.call('bindings.discover',{operationId:'workspace.read'});
+  assert.equal(result.ok,true,JSON.stringify(result.error));
+  assert.equal(result.value.operations[0].id,'workspace.read');
+  assert.equal((await client.call('workspace.attach',{})).ok,false);
+  assert.equal(existsSync(root),false);
+});
 
 test('offline bindings discovery does not initialize or start a personal store',async t=>{
   const parent=mkdtempSync(join(tmpdir(),'moment-offline-'));t.after(()=>rmSync(parent,{recursive:true,force:true}));
@@ -124,6 +170,11 @@ test('context packets preserve exact stored digests, enforce byte bounds and ref
   assert.equal(stored.digest,digest(stored.value));assert.equal(stored.value.value,'Visible observation');
   assert.equal((await d.managed.call('workspace.read',{target,maximumBytes:1})).error.code,'LIMIT_EXCEEDED');
   const inaccessible={...ref,id:hiddenId};
+  const timeline={question:'resume'};
+  for(const denied of [inaccessible,{...ref,contextId:randomUUID()}]){
+    const read=await d.managed.call('workspace.read',{target,timeline,detailRefs:[ref,denied],limit:1});
+    assert.equal(read.error.code,'NOT_FOUND');
+  }
   assert.equal((await d.managed.call('workspace.read',{target,detailRefs:[ref,inaccessible],limit:1})).error.code,'NOT_FOUND');
   assert.equal((await d.managed.call('workspace.read',{target:{...target,systemId:randomUUID()}})).error.code,'NOT_FOUND');
   assert.equal((await d.managed.call('workspace.read',{target,detailRefs:[{...ref,contextId:randomUUID()}]})).error.code,'NOT_FOUND');
@@ -196,9 +247,28 @@ test('typed controls, cyclic relation dependencies and read-budget recovery stay
   const a=randomUUID(),b=randomUUID(),ref=id=>({systemId:f.systemId,contextId:f.contextId,id});
   await f.write('graph.transact',{changes:[{kind:'record.put',record:{kind:'relation',id:a,schema,roles:{next:[ref(b)]}}},{kind:'record.put',record:{kind:'relation',id:b,schema,roles:{next:[ref(a)]}}}]});
   const cycle=await f.read({detailRefs:[ref(a)]});assert.equal(cycle.ok,true,JSON.stringify(cycle));assert.equal(cycle.value.records[0].record.ref.id,a);
+  const timeline={question:'explain'},detailRefs=[ref(a),ref(b),context.policy,ref(b)];
+  const view=await f.read({timeline,detailRefs});
+  assert.equal(view.ok,true,JSON.stringify(view.error));
+  const entries=view.value.timeline.entries;
+  assert.equal(entries.length,3);
+  assert.equal(entries.find(e=>e.kind==='control').needsDetail,true);
+  assert.ok(entries.filter(e=>e.kind==='relation').every(e=>e.cyclic));
+  assert.deepEqual(entries.find(e=>e.ref.id===a).links,[{kind:'cites',id:b}]);
+  for(const [options,code] of [
+    [{timeline:{...timeline,expectedRevision:1}},'REVISION_CONFLICT'],
+    [{timeline:{...timeline,throughRevision:9999}},'INVALID_ARGUMENT'],
+    [{timeline:{...timeline,originalId:randomUUID()}},'NOT_FOUND'],
+    [{timeline:{...timeline,focusId:a,throughRevision:1}},'NOT_FOUND'],
+    [{includeMessages:true},'INVALID_ARGUMENT'],
+    [{detailRefs:Array(33).fill(ref(a))},'INVALID_ARGUMENT'],
+    [{target:{systemId:f.systemId,contextId:f.contextId},detailRefs:[]},'INVALID_ARGUMENT'],
+    [{maximumBytes:1},'LIMIT_EXCEEDED']
+  ])assert.equal((await f.read({timeline,detailRefs,...options})).error.code,code);
   const tiny=await f.read({detailRefs:[f.refs[0]],maximumBytes:1});assert.equal(tiny.error.code,'LIMIT_EXCEEDED');assert.ok(tiny.error.details.requiredBytes>1);assert.equal(tiny.error.details.maximumAllowedBytes,65536);assert.deepEqual(tiny.error.details.recovery.target,f.target);
   const recovered=await f.read({detailRefs:[f.refs[0]],maximumBytes:Math.min(65536,tiny.error.details.requiredBytes+4096)});assert.equal(recovered.ok,true,JSON.stringify(recovered));assert.equal(recovered.value.records[0].record.ref.id,f.refs[0].id);
   const delegated=await f.delegate([f.selected.ref.id],[ref(a)]);assert.equal((await delegated.managed.call('workspace.read',{target:f.target,detailRefs:[ref(a)]})).error.code,'NOT_FOUND','A visible relation cannot bypass its hidden cyclic endpoint');
+  assert.equal((await delegated.managed.call('workspace.read',{target:f.target,timeline,detailRefs:[ref(a)]})).error.code,'NOT_FOUND');
   await f.write('incident.update',{incidentId:f.selected.ref.id,incident:{...f.selected.value,purpose:'p'.repeat(65000),continuation:f.refs},evidence});
   const huge=await f.read({maximumBytes:65536});assert.equal(huge.error.code,'LIMIT_EXCEEDED');assert.ok(huge.error.details.requiredBytes>65536);
   const selected=await f.managed.call('workspace.read',{target:huge.error.details.recovery.contextOnlyTarget,detailRefs:[f.refs[0]],maximumBytes:16384});assert.equal(selected.ok,true,JSON.stringify(selected));assert.equal(selected.value.records[0].record.ref.id,f.refs[0].id);
@@ -332,4 +402,100 @@ test('terminal incidents remain explicit, required hidden continuation refuses b
   const other=await f.delegate([open.ref.id]);
   assert.equal((await other.managed.call('workspace.attach',{contextId:f.contextId,incidentId:open.ref.id})).error.code,'NOT_FOUND');
   assert.equal((await other.managed.call('workspace.read',{target:{systemId:f.systemId,contextId:f.contextId,incidentId:open.ref.id}})).error.code,'NOT_FOUND');
+});
+
+test('attachment pages keep final singletons explicit and bind the summary selection to its reader',async t=>{
+  const f=await fixture(t),contextId=f.contextId,created=new Set();
+  const purpose='A visible label\n'+('Private long-form report. '.repeat(100));
+  for(let n=0;n<21;n++)created.add((await f.createIncident({purpose})).ref.id);
+  const attach=arg=>f.managed.call('workspace.attach',arg);
+  const first=await attach({contextId});assert.ok(first.ok,JSON.stringify(first.error));
+  const page=first.value,incidentCursor=page.nextCursor;
+  assert.equal(page.kind,'needs_selection');assert.ok(page.more&&incidentCursor);
+  assert.equal(page.candidates.length,20);assert.ok(page.candidates.every(c=>c.label==='A visible label…'&&c.labelTruncated));
+  assert.doesNotMatch(canonical(page),/long-form/);
+  assert.equal((await attach({incidentCursor})).error.code,'INVALID_ARGUMENT');
+  assert.equal((await attach({contextId,incidentCursor,incidentId:page.candidates[0].incidentId})).error.code,'INVALID_ARGUMENT');
+  assert.equal((await f.client.call('incident.list',{contextId,cursor:incidentCursor,limit:20,statuses:['open','resting']})).error.code,'INVALID_ARGUMENT');
+  await f.createIncident({purpose:'More recent work'});
+  const next=await attach({contextId,incidentCursor});
+  assert.equal(next.value?.kind,'needs_selection',JSON.stringify(next.error));
+  assert.equal(next.value.snapshotRevision,page.snapshotRevision);
+  assert.equal(next.value.candidates.length,1);assert.equal(next.value.more,false);
+  assert.equal(next.value.nextCursor,undefined);
+  assert.deepEqual(new Set([...page.candidates,...next.value.candidates].map(r=>r.incidentId)),created);
+  const id=next.value.candidates[0].incidentId;
+  assert.equal((await attach({contextId,incidentId:id})).value.attachment.incidentId,id);
+  const d=await f.delegate('all');
+  assert.equal((await d.managed.call('workspace.attach',{contextId,incidentCursor})).error.code,'INVALID_ARGUMENT');
+});
+
+test('a reader can elide only the installed instruction bytes it already holds',async t=>{
+  const f=await fixture(t),target={systemId:f.systemId,contextId:f.contextId};
+  const read=options=>f.managed.call('workspace.read',{target,...options});
+  const first=await read({});assert.ok(first.ok,JSON.stringify(first.error));
+  const binding=first.value.instructions.directives[0],knownDirectiveDigest=binding.digest;
+  const {bytesDigest}=await import('../runtime/json.mjs');
+  assert.equal(bytesDigest(first.value.instructions.text),knownDirectiveDigest);
+  const compact=await read({knownDirectiveDigest});
+  assert.equal(compact.ok,true,JSON.stringify(compact.error));
+  assert.deepEqual(compact.value,{...first.value,instructions:{directives:[binding],reusedDigest:knownDirectiveDigest}});
+  const fullBytes=Buffer.byteLength(canonical(first.value)),compactBytes=Buffer.byteLength(canonical(compact.value));
+  t.diagnostic(JSON.stringify({fullBytes,compactBytes,knownDirectiveDigest}));
+  assert.ok(compactBytes<fullBytes);
+  assert.equal((await read({knownDirectiveDigest,maximumBytes:compactBytes})).ok,true);
+  assert.equal((await read({knownDirectiveDigest,maximumBytes:compactBytes-1})).error.code,'LIMIT_EXCEEDED');
+  const stale=digest('prior');
+  assert.deepEqual(await read({knownDirectiveDigest:stale}),first);
+  assert.equal((await read({knownDirectiveDigest:stale,maximumBytes:compactBytes})).error.code,'LIMIT_EXCEEDED');
+  assert.equal((await read({knownDirectiveDigest:'invalid'})).error.code,'INVALID_ARGUMENT');
+  assert.equal((await read({knownDirectiveDigest,target:{...target,systemId:randomUUID()}})).error.code,'NOT_FOUND');
+});
+
+test('an implementation handoff checks authorized record versions on the selected receiver and admits no sibling or unselected evidence',async t=>{
+  const f=await fixture(t),{systemId,contextId,location}=f,work=await f.createIncident();
+  const target={systemId,contextId,incidentId:work.ref.id};
+  const document={type:'object',additionalProperties:true},schema={name:'fixture.handoff',version:'1',digest:digest(document)};
+  await f.write('schema.publish',{schema,document});
+  const refs=[];
+  async function put(value){
+    const id=randomUUID(),ref={systemId,contextId,id};
+    await f.write('graph.transact',{changes:[
+      {kind:'record.put',record:{kind:'atom',id,schema,value}},
+      {kind:'assertion.put',assertion:{id:randomUUID(),record:ref,evidence:value.resultDigest?{...evidence,artifactDigests:[value.resultDigest]}:evidence}}
+    ]});
+    const [{record}]=(await f.domain('graph.query',{contextId,selector:{ids:[id],assertionStatus:'asserted'},limit:1})).items;
+    refs.push(ref);return {id,digest:record.digest};
+  }
+  const receiver={name:'integration',revision:digest('tree+pack'),checkouts:[{location,revision:digest('local edits')}]};
+  const finding=await put({kind:'implementation-finding/1',implementation:{name:'alternative',revision:'a'.repeat(40)},summary:'Reopening loses the chosen exit.'});
+  const check=await put({kind:'implementation-check/1',receiver,finding,test:'Stop, reopen, and exit.',outcome:'pass',resultDigest:digest({exit:'chosen'})});
+  const head=await put({kind:'implementation-handoff/1',receiver,objective:'Keep the chosen exit across a restart.',constraints:['Keep per-player ownership.'],
+    decisions:['Persist the anchor.'],failed:['Caching a live location.'],unverified:['A late occupant.'],nextTest:'Occupy the landing after restart.',guidance:[],
+    transfers:[{finding,decision:'adapt',reason:'Use the receiving save format.',check}]});
+  await f.write('incident.update',{incidentId:work.ref.id,incident:{...work.value,continuation:refs},evidence});
+  const timeline={question:'handoff',receiver};
+  const read=async(options={})=>f.managed.call('workspace.read',{target,timeline,limit:1,...options});
+  const packet=await read();
+  assert.equal(packet.ok,true,JSON.stringify(packet.error));
+  const [entry]=packet.value.timeline.entries;
+  assert.equal(entry.ref.id,head.id);assert.equal(entry.handoff.match,'matches');
+  assert.equal(entry.handoff.transfers[0].state,'passed');assert.equal(entry.handoff.transfers[0].check.digest,check.digest);
+  assert.equal(packet.value.omittedRefs.length,2);assert.deepEqual(packet.value.records,[]);
+  const full=await read({timeline:{...timeline,originalId:check.id},maximumBytes:65536});
+  assert.equal(full.value.records[0].record.ref.id,check.id);
+  const incomplete=await read({detailRefs:[refs[0],refs[2]]});
+  const adoption=incomplete.value.timeline.entries[0].handoff.transfers[0];
+  assert.equal(adoption.state,'unresolved');assert.equal(adoption.check,undefined);
+  const sibling={...receiver,checkouts:[{...receiver.checkouts[0],location:location+'-other'}]};
+  const elsewhere=(await read({timeline:{...timeline,receiver:sibling}})).value.timeline.entries[0];
+  assert.equal(elsewhere.handoff.match,'different');assert.equal(elsewhere.handoff.transfers[0].state,'unresolved');
+  const unfinished=await read({maximumBytes:Buffer.byteLength(canonical(packet.value))-1});
+  assert.equal(unfinished.error.code,'LIMIT_EXCEEDED');
+  assert.equal((await read({maximumBytes:unfinished.error.details.requiredBytes})).ok,true);
+  assert.equal((await read({timeline:{...timeline,question:'learn'}})).error.code,'INVALID_ARGUMENT');
+  const restricted=await f.delegate([work.ref.id],[work.ref,refs[0],refs[2]]);
+  const denied=await restricted.managed.call('workspace.read',{target,timeline,detailRefs:refs});
+  assert.equal(denied.ok,false);assert.ok(['NOT_FOUND','FORBIDDEN'].includes(denied.error.code));
+  assert.ok(!JSON.stringify(denied).includes('Stop, reopen'));
 });

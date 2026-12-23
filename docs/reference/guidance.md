@@ -31,6 +31,26 @@ Result freshness means agreement with the latest explicit source observations, t
 
 At a meaningful goal change or handoff, a native consumer reads applicable candidates, refreshes selected sources when needed and optionally requests an assessment. `guidance.read` can return a candidate capability, grants and per-job envelope; request still rechecks task/source access, current policy and capacity. The native writer chooses guidance, retains the actual basis with the central intent/handoff and verifies retrieval. Discoverable, read, selected, declared used and verified outcome are different evidence states. Saved readiness does not invoke `/goal`, and native goal activation does not complete the underlying purpose.
 
+### Check guidance for a worktree
+
+Start with the directory receiving the change. A session launched in a parent repository can be editing a different worktree. With the attached context ID, call `guidance.read` using the following shape.
+
+```json
+{
+  "contextId": "22222222-2222-4222-8222-222222222222",
+  "location": "/work/exporter",
+  "compare": {},
+  "limit": 8
+}
+```
+
+This mode returns source metadata and `comparison.matches` without capture bodies, model calls, or file reads. Check the closest matching locations first. A more specific guide can explain a local exception. Location order alone cannot settle which instruction applies. A guide shared across projects can live outside the worktree when the operator has associated it explicitly.
+
+- Compare a file you have observed by setting `compare.observedFiles` to an array of up to 32 objects. Supply each `sourceId` once with the normalized absolute file `path`, `wholeDigest` of the original bytes, and optionally the saved `definitionDigest` to detect changes to the selection or association. Use `sha256:` and 64 lowercase hex characters. For a handoff compare the saved whole-file pin with the current one as well. A selected excerpt can remain identical after another clause changes.
+- `matches` means the supplied file identity agrees with the current registered observation. `changed` or `different-file` calls for inspecting the actual worktree. `uncompared` means no local bytes were supplied. `historical` and `unavailable` need a current source or an explicitly authorized refresh. For record sources, inspect their original record and revision directly.
+- Check `unmatchedObservations`, `omitted`, and `nextCursor`. Continue with the same selection, observations, and cursor. If the context or access changes, restart discovery. Missing coverage can mean a different checkout, no registration, or insufficient access. Check the canonical sources you may read and report remaining gaps.
+- Read only the needed `captureIds` or ranges in a separate call without `compare`. This preserves the distinction between the full file and the selected text. A comparison cannot establish that someone read or followed a rule.
+
 ### Operator setup
 
 Enable capture roots and the qualified provider in the private `runtime/guidance.json`:

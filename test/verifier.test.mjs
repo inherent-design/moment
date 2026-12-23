@@ -86,3 +86,19 @@ test('the maximum admitted payload is verified while the next byte is refused be
   assert.equal(report.outcome.kind,'succeeded');assert.equal(report.outcome.output.byteLength,262144);assert.equal(report.outcome.output.observedDigest,bytesDigest(f.bytes));
   assert.throws(()=>verifierReservation({ ...f.execution.intent,input:{ contentBase64:Buffer.alloc(262145).toString('base64'),expectedDigest:f.execution.intent.input.expectedDigest } }),{ code:'INVALID_ARGUMENT' });
 });
+
+test('receipt notifications track a single job directory and stop after unfollow',t=>{
+  const {host,execution}=fixture(t),path=host.job(execution,true),changes=[];
+  host.onChange=contextId=>changes.push(contextId);
+  host.follow(execution);host.follow(execution);
+  assert.equal(host.watches.size,1);
+  const [signal]=host.watches.values();
+  assert.deepEqual([...signal.entries.keys()],[path]);
+  writeFileSync(join(path,'receipt.ready'),'incomplete',{mode:0o600});
+  signal.poll(true);signal.poll(true);
+  assert.deepEqual(changes,[execution.intent.capability.contextId]);
+  host.unfollow(execution);
+  assert.equal(host.watches.size,0);assert.equal(signal.closed,true);
+  renameSync(join(path,'receipt.ready'),join(path,'receipt.json'));
+  signal.poll(true);assert.equal(changes.length,1);
+});

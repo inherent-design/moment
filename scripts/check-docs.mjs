@@ -1,6 +1,7 @@
 import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { continuityProfile } from "../runtime/operations.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const failures = [];
@@ -60,6 +61,17 @@ for (const [file, text] of texts) {
       failures.push(`${path.relative(root, file)}: ${destination}: ${error.message}`);
     }
   }
+}
+
+// A declared method need not be enabled in the default bridge. Compare the
+// guide's routing table with the actual default registration separately.
+const integration = texts.get(path.join(root, "docs/reference/managed-integration.md")) ?? "";
+const profile = integration.split(/^## MCP projection and results\r?$/m)[1]?.split(/^## /m)[0] ?? "";
+const rows = profile.split("\n").filter(line => line.startsWith("| ")).join("\n");
+const listed = [...rows.matchAll(/`([\w-]+(?:\.[\w-]+)+)`/g)].map(match => match[1]);
+for (const name of new Set([...continuityProfile, ...listed])) {
+  if (!continuityProfile.includes(name) || listed.filter(id => id === name).length !== 1)
+    failures.push(`Check the default MCP table in managed-integration.md: ${name}`);
 }
 
 // The declaration convention keeps one quoted method name at two-space indent.

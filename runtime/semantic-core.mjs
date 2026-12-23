@@ -491,6 +491,8 @@ export function guidanceCurrent(source,capture) {
  const value=source?.value;
  return coreBoolean(Core.guidance_current(!!value,!!value?.active,codecText(value?.definitionDigest??''),codecText(capture?.value.definitionDigest??''),codecText(value?.latest?.state??''),value?.latest?.capture?resourceKey(value.latest.capture):'',capture?resourceKey(capture.ref):''));
 }
+export const compareGuidance=(present,current,observed,locator,definition,actual,expected)=>codecText(Core.guidance_compare(!!present,!!current,!!observed,!!locator,!!definition,codecText(actual),codecText(expected)));
+export const implementationTransfer=(available,declined,checked,applicable,contrary,outcome)=>codecText(Core.implementation_transfer(!!available,!!declined,!!checked,!!applicable,!!contrary,codecText(outcome)));
 export const guidanceBasis=(stored,expected)=>guidanceTag(Core.guidance_basis(!!stored,codecText(stored?.digest??''),codecText(expected)),['GuidanceBasisUnavailable','GuidanceBasisChanged','GuidanceBasisCurrent']);
 export const guidancePolicy=(actualRef,expectedRef,actualDigest,expectedDigest)=>coreBoolean(Core.guidance_policy(resourceKey(actualRef),resourceKey(expectedRef),codecText(actualDigest),codecText(expectedDigest)));
 const guidanceProfileCodec=value=>({$:'GuidanceProfile',provider:codecText(value.providerId),name:codecText(value.name),version:codecText(value.version),input:canonical(value.inputSchema),output:canonical(value.outputSchema),isolation:codecText(value.isolation),reconciliation:codecText(value.reconciliation),features:canonical(value.features)});
