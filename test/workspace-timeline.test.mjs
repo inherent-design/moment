@@ -117,3 +117,18 @@ test('selection order cannot hide a contrary result, a withdrawal or a competing
  cases[1].item.record.revision=1;assert.equal(state(),'mismatch');
  cases[1].item.record.revision=3;assert.equal(state(),'mismatch');
 });
+
+test('return guidance distinguishes scope, cutoff, handoff mismatch and long work controls',()=>{
+ const {atom,head,receiver}=transferFixture();
+ const row=atom(3,head);
+ const read=(selection,rows=[row])=>workspaceTimeline(selection,9,rows);
+ assert.match(read({question:'handoff',receiver:{...receiver,revision:'a'.repeat(40)}}).guidance,/Receiver differs/);
+ assert.match(read({question:'resume',throughRevision:2}).guidance,/cutoff/);
+ const work=id=>({field:'controls',item:{ref:{id},revision:2,value:{work:{},findings:[],summary:'long'.repeat(300),nextAction:'Verify the changed build',state:'open'}}});
+ assert.match(read({question:'handoff'},[work('one')]).guidance,/No implementation handoff/);
+ const index=read({question:'resume'},[work('one'),work('two')]);
+ assert.match(index.guidance,/Several work heads/);
+ assert.equal(index.entries[0].summary,undefined);
+ assert.equal(index.entries[0].needsDetail,true);
+ assert.equal(index.entries[0].nextAction,'Verify the changed build');
+});

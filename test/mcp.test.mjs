@@ -525,3 +525,121 @@ test('a fresh MCP reader recovers current limits and a historical witness after 
  assert.ok(bytes(resumed)<=14000);
  t.diagnostic(JSON.stringify({priorBytes:bytes(prior),currentBytes:bytes(resumed),historical:refs.length}));
 });
+
+test('independent return distinguishes ordinary evidence, scoped publication and withdrawal',async t=>{
+ const root=mkdtempSync(join(tmpdir(),'moment-return-')),location=join(root,'checkout');
+ let daemon=await start(root);
+ t.after(async()=>{await stop(daemon);rmSync(root,{recursive:true,force:true});});
+ mkdirSync(location);
+ const contextId=randomUUID(),incidentId=randomUUID(),other=randomUUID(),projectId=randomUUID();
+ const native=createClient(root);
+ const ok=r=>{assert.equal(r.ok,true,JSON.stringify(r.error));return r.value;};
+ const call=async(method,input)=>ok(await native.call(method,input));
+ const {systemId,principalId}=await call('system.describe',{protocolVersion:'0.1'});
+ const target={systemId,contextId,incidentId},context=()=>call('context.get',{contextId});
+ const request=async input=>({contextId,expectedRevision:(await context()).revision,idempotencyKey:randomUUID(),...input});
+ const write=async(method,input)=>call(method,await request(input));
+ await call('context.create',{id:contextId,label:'Independent return',bootstrapProfile:'owner-local',idempotencyKey:randomUUID(),limits});
+ const document={type:'object'},schema={name:'local.return',version:'1',digest:digest(document)};
+ await write('schema.publish',{schema,document});
+ const ref={systemId,contextId,id:randomUUID()};
+ // A previous build omitted an entry. The new one must be checked independently.
+ const archive=join(location,'entries.json');
+ writeFileSync(archive,'["runtime"]');
+ const missing=()=>!JSON.parse(readFileSync(archive,'utf8')).includes('sources');
+ assert.equal(missing(),true);
+ await write('graph.transact',{changes:[{kind:'record.put',record:{id:ref.id,kind:'atom',schema,value:{summary:'Earlier check failed',missing:'sources',build:bytesDigest(readFileSync(archive))}}}]});
+ writeFileSync(archive,'["runtime","sources"]');
+ const evidence={sources:[ref],method:'Isolated return fixture',artifactDigests:[]};
+ const source=(await call('graph.query',{contextId,selector:{ids:[ref.id],assertionStatus:'any'},limit:1})).items[0].record;
+ const operator=createManaged({root,profile:'operator'});
+ await write('managed.configure',{policy:{formatVersion:1,id:randomUUID(),revision:1,enabled:true,
+  runtimes:[{runtimeId:'codex',contractDigest:digest('return-hook'),kinds:['work']}],
+  defaults:{memory:false,guidance:false,preparation:false,production:false,retirement:false},
+  roots:[{path:location,read:true,produce:false,retire:false}],profiles:[{name:'native-command',version:'1',semanticDigest:digest('fixture')}],
+  resources:managedDefaultResources,nativeProducer:managedDefaultProducerResources,privacy:{captureHistory:false,includeSecrets:false},evidence}});
+ ok(await operator.call('workspace.register',await request({expectedRegistryDigest:bytesDigest(readFileSync(join(root,'registry.json'))),project:{id:projectId,label:'Return fixture'},location,evidence})));
+ await write('incident.create',{id:incidentId,incident:{...incident,continuation:[ref]}});
+ await write('incident.create',{id:other,incident});
+ const lookup=id=>call('incident.get',{contextId,incidentId:id});
+ const publication=async id=>request({id:randomUUID(),historyId:randomUUID(),incidentId:id,expectedIncidentDigest:(await lookup(id)).digest,
+  head:{formatVersion:1,work:{...target,incidentId:id},state:'open',summary:'Keep the adverse case',nextAction:'Check the receiving build',
+   basis:[{key:'ref:'+systemId+'/'+contextId+'/'+ref.id,revision:source.digest}],findings:[],provisional:[],required:[{ref,use:'support',availability:'present',qualification:'Original failure'}],history:[ref],pendingOperations:[],evidence}});
+ const policy=async()=>call('control.get',{contextId,ref:(await context()).policy});
+ const activate=async rules=>{
+  const old=await policy(),candidate=await write('policy.publish',{policy:{...old.value,id:randomUUID(),parent:old.ref,rules}});
+  await write('policy.activate',{policy:candidate.ref,evidence});
+ };
+ const [owner]=(await policy()).value.rules;
+ assert.ok(owner.actions.includes('work.publish'));
+ const limited={...owner,actions:owner.actions.filter(x=>x!=='work.publish')};
+ await activate([limited]);
+ const before=await lookup(incidentId);
+ const denied=cliResult(root,'work.publish',await publication(incidentId));
+ assert.equal(denied.error.code,'FORBIDDEN');
+ assert.deepEqual(await lookup(incidentId),before);
+ const resume={target,timeline:{question:'resume'},includeMessages:false};
+ const ordinary=ok(await operator.call('workspace.read',resume));
+ assert.equal(ordinary.timeline.entries[0].needsDetail,true);
+ const empty=await operator.call('workspace.read',{...resume,target:{...target,incidentId:other}});
+ assert.equal(empty.error.code,'INVALID_ARGUMENT');
+ await activate([limited,{id:'one-incident',effect:'permit',actions:['work.publish'],when:{kind:'all',terms:[owner.when,
+  {kind:'equal',left:{kind:'binding',name:'incidentId'},right:{kind:'literal',value:incidentId}}]}}]);
+ assert.equal((await native.call('work.publish',await publication(other))).error.code,'FORBIDDEN');
+ const stale=await publication(incidentId);
+ const published=ok(cliResult(root,'work.publish',await publication(incidentId)));
+ assert.equal((await native.call('work.publish',{...stale,expectedRevision:(await context()).revision})).error.code,'REVISION_CONFLICT');
+ await activate([limited]);
+ await stop(daemon);
+ daemon=await start(root);
+ const {client}=await connect(t,root);
+ const invoke=async(name,args)=>(await client.callTool({name:'moment_'+name,arguments:args})).structuredContent.result;
+ const attached=ok(await invoke('workspace_attach',{location,incidentId})).attachment;
+ assert.equal(attached.projectId,projectId);
+ assert.equal(attached.principalId,principalId);
+ const rejected=await invoke('work_publish',await publication(incidentId));
+ assert.deepEqual(rejected.error,denied.error);
+ const show=(...args)=>{
+  const reply=spawnSync(process.execPath,[cli.pathname,'show',incidentId,'--context',contextId,...args],{env:{...process.env,MOMENT_HOME:root},encoding:'utf8',timeout:15000});
+  assert.equal(reply.status,0,reply.stderr+reply.stdout.slice(0,200));return reply.stdout;
+ };
+ const applicability=async()=>ok(await invoke('managed_status',{contextId,work:target})).workApplicability;
+ assert.equal((await applicability()).state,'current');
+ const startRead=performance.now(),packet=ok(await invoke('workspace_read',resume)),elapsed=performance.now()-startRead;
+ const entry=packet.timeline.entries.find(e=>e.ref.id===published.current.id);
+ assert.equal(entry.nextAction,'Check the receiving build');
+ assert.equal(entry.needsDetail,true);
+ assert.deepEqual(packet.omittedRefs,[]);
+ const detail=ok(await invoke('workspace_read',{target:{...target,projectId},includeMessages:false}));
+ assert.deepEqual(detail.controls.find(c=>c.ref.id===published.history.id).value.previous,[ref]);
+ const selected=detail.controls.find(c=>c.ref.id===entry.ref.id);
+ assert.equal(selected.digest,entry.digest);
+ const original=ok(await invoke('workspace_read',{target,detailRefs:[selected.value.required[0].ref]})).records[0].record;
+ assert.deepEqual(original,source);
+ assert.equal(selected.value.basis[0].revision,original.digest);
+ const prior=original.value.value;
+ assert.notEqual(bytesDigest(readFileSync(archive)),prior.build);
+ assert.ok(JSON.parse(readFileSync(archive,'utf8')).includes(prior.missing));
+ const unknown=await invoke('workspace_read',{target,detailRefs:[{...ref,id:randomUUID()}]});
+ const wrong=await invoke('workspace_read',{target:{...target,projectId:randomUUID()}});
+ assert.equal(unknown.error.code,'NOT_FOUND');
+ assert.deepEqual(wrong.error,unknown.error);
+ const tight=await invoke('workspace_read',{...resume,maximumBytes:1024});
+ assert.equal(tight.error.code,'LIMIT_EXCEEDED');
+ const human=show();
+ t.diagnostic(JSON.stringify({mcpMs:elapsed,mcpBytes:Buffer.byteLength(JSON.stringify(packet)),humanBytes:Buffer.byteLength(human),humanNext:human.includes(entry.nextAction),denied:denied.error.message,ordinary:ordinary.timeline.guidance,empty:empty.error.message}));
+ assert.ok(human.includes(entry.nextAction));
+ assert.match(denied.error.message,/work\.publish/);
+ assert.match(empty.error.message,/no continuation/i);
+ assert.match(ordinary.timeline.guidance,/no published work head/i);
+ const begin=performance.now(),json=show('--resume','--json');
+ assert.deepEqual(ok(JSON.parse(json)),packet);
+ t.diagnostic(JSON.stringify({cliMs:performance.now()-begin,cliBytes:Buffer.byteLength(json)}));
+ assert.ok(show('--resume').includes(entry.nextAction));
+ const latest=await lookup(incidentId);
+ await write('incident.update',{incidentId,incident:{...latest.value,purpose:'Owner changed the decision'},evidence});
+ assert.equal((await applicability()).state,'historical');
+ const outdated=await invoke('workspace_read',{...resume,timeline:{question:'resume',expectedRevision:packet.context.revision}});
+ assert.equal(outdated.error.code,'REVISION_CONFLICT');
+ assert.equal(outdated.error.retry,'refresh');
+});

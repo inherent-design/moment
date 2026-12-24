@@ -8,7 +8,7 @@ Check service health
 
 Find work
   moment list --context ID [--limit N] [--cursor CURSOR] [--json]
-  moment show INCIDENT --context ID [--details] [--json]
+  moment show INCIDENT --context ID [--resume] [--details] [--json]
 
 Connect an agent
   moment agents [operation-id] [--limit N] [--cursor CURSOR]
@@ -38,10 +38,11 @@ Read a page of visible active and resting work without starting Moment.
 The default is 8 rows. Request 1 to 100. To continue, use value.nextCursor
 from --json with the same context. Labels are previews. Read the full purpose
 with moment show INCIDENT --context ID.`,
-  show:`moment show INCIDENT --context ID [--details] [--json]
+  show:`moment show INCIDENT --context ID [--resume] [--details] [--json]
 Read one purpose, completion criteria, and available continuation. This
 domain read can start Moment. Inspect omittedRefs in --json before relying
-on missing details. Reading work does not activate a goal.`,
+on missing details. Use --resume for the selected timeline index, then
+omit --resume for the original bodies. Reading work does not activate a goal.`,
   start:`moment start [--json]
 Ensure the selected service is ready. This can initialize a new Moment home.
 Use moment status --details to check the selected home first. If the service

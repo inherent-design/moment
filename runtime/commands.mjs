@@ -1,3 +1,4 @@
+import { isWorkHead } from './workspace-timeline.mjs';
 import { inspectHome } from './home.mjs';
 import { createManaged } from './managed.mjs';
 import { discoverBindings,validateSurface } from './bindings.mjs';
@@ -29,8 +30,8 @@ export function reportFault(result,json) {
 function selection(command,args) {
   try {
     if(command==='show') {
-      const {options,positionals}=argumentsFor(args,['--context'],['--details','--json']);
-      if(positionals.length!==1||!options['--context'])throw new Error('Use moment show INCIDENT --context CONTEXT [--details] [--json]');
+      const {options,positionals}=argumentsFor(args,['--context'],['--details','--json','--resume']);
+      if(positionals.length!==1||!options['--context'])throw new Error('Use moment show INCIDENT --context CONTEXT [--resume] [--details] [--json]');
       return {options,incidentId:positionals[0]};
     }
     const {options,positionals}=argumentsFor(args,['--codex-home','--moment-home'],['--apply','--json']);
@@ -95,7 +96,7 @@ export async function runManagedCommand(args) {
   const json=options['--json'];
   const home=inspectHome();
   if(!home.registry) {reportFault({ok:false,error:{code:'NOT_FOUND',message:'Selected Moment home has no retained context; select the existing MOMENT_HOME',retry:'never',details:null}},json);return true;}
-  const result=await createManaged().call('workspace.read',{target:{systemId:home.registry.systemId,contextId:options['--context'],incidentId},includeMessages:false});
+  const result=await createManaged().call('workspace.read',{target:{systemId:home.registry.systemId,contextId:options['--context'],incidentId},includeMessages:false,...(options['--resume']?{timeline:{question:'resume'}}:{})});
   if(!result.ok) reportFault(result,json);
   else if(json) console.log(JSON.stringify(result));
   else {
@@ -103,6 +104,19 @@ export async function runManagedCommand(args) {
     console.log(safe(`${status}: ${incident.purpose}`));
     if(incident.completionCriteria.length) console.log(safe('Completion requires: '+incident.completionCriteria.join('; ')));
     for(const {record} of packet.records) console.log(safe(typeof record.value.value==='string'?record.value.value:JSON.stringify(record.value)));
+    if(!incident.continuation.length)console.log('No continuation selected for this incident.');
+    for(const {ref,value} of packet.controls??[]) if(isWorkHead(value)){
+      console.log(safe('Work '+ref.id+' — '+value.summary));
+      if(value.nextAction)console.log(safe('Recorded next action — '+value.nextAction));
+      console.log('Check applicability, required evidence, pending operations and history before acting. Inspect the original with --json.');
+    }
+    if(packet.timeline){
+      for(const entry of packet.timeline.entries){
+        console.log(safe(entry.ref.id+' ['+entry.facet+'] '+(entry.summary??'')+(entry.needsDetail?' (inspect original)':'')));
+        if(entry.nextAction)console.log(safe('Recorded next action — '+entry.nextAction));
+      }
+      console.log(packet.timeline.guidance);
+    }
     if(packet.omittedRefs.length) console.log('Some selected detail did not fit. Use --json to inspect omitted references or request selected detail with workspace.read.');
     if(options['--details']) console.log(JSON.stringify({attachment:packet.attachment,revision:packet.context.revision,catalog:packet.catalog,omittedRefs:packet.omittedRefs},null,2));
   }

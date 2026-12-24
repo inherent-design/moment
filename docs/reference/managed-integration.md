@@ -197,6 +197,16 @@ Resumption acceptance starts from a real persisted turn and exercises a bounded 
 
 Keep test configuration, state, workspace, transport, child processes and authentication independent from the primary Codex environment. Capture selected schema/version identities, calls, outcomes and limitations; no secret/raw session dumps. A catalog check, passing fixture, or supported method name alone cannot establish workload quality, identity separation, installation readiness, or OS isolation.
 
+## Recover a decision
+
+Run `moment show INCIDENT --context ID` for the purpose, completion criteria, ordinary records, and recorded next actions from selected work heads. Add `--json` for the packet, including controls and history references. Add `--resume` to request the same index as `workspace.read` with `timeline.question` set to `resume`. This reads the selection without starting work. The CLI uses the explicit incident and context. For a checkout, verify the project and caller with `workspace.attach` first.
+
+- **Empty continuation.** Read the incident without a timeline. Supply known `detailRefs` to inspect other authorized evidence.
+- **Ordinary continuation.** A decision may live in a record even when no work head appears. Read its original body. A published work head and an implementation handoff are separate objects.
+- **Indexed result.** An entry marked `needsDetail` still needs its original even when `omittedRefs` is empty. Use the reference and compare its digest. A cutoff, explicit selection, or partial page can hide relevant entries.
+- **Changed work.** When authorized, request `managed.status` in the adopted coordination context with the project incident as `work`. Inspect `workApplicability`, the selected head digest, and the receiving checkout. A later edit can leave an earlier action visible as history. A missing or inaccessible source leaves the conclusion unverified.
+- **Publication refused.** Check the action, caller, project context, and incident with the policy owner. An older policy can admit an ordinary update while denying `work.publish`. Keep the existing account readable under its own permissions. Do not substitute an update for a refused publication.
+
 ## Read a project timeline
 
 Use `moment_workspace_read` after attachment when a task has moved, a decision is disputed, or a handoff needs supporting evidence. For one known body, ordinary `detailRefs` usually cost less. The timeline is optional. It creates no new history and starts no worker.

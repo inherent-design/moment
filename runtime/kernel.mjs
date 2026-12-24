@@ -102,7 +102,9 @@ export class Kernel {
     if (method!=='policy.evaluate' && resources.some(ref=>!access.canRead(ref))) fail('FORBIDDEN','Resources are outside delegated authority');
     const policy = this.lookup(snapshot, snapshot.context.policy).value;
     const decision = evaluatePolicy(policy, method, { ...this.policyQueries(snapshot,access,principalId),bindings: { principalId, incidentId: incidentId ?? null, action: method, resourceRefs: resources,contextId:snapshot.context.id, contextRevision: snapshot.context.revision, now: new Date(this.clock.wall()).toISOString() } });
-    if (decision !== 'permit') fail(decision === 'indeterminate' ? 'POLICY_INDETERMINATE' : 'FORBIDDEN', 'Current policy does not admit this operation');
+    if (decision !== 'permit') fail(decision === 'indeterminate' ? 'POLICY_INDETERMINATE' : 'FORBIDDEN', method==='work.publish'
+      ? 'Current policy does not admit work.publish. Check the selected context, caller and incident with the policy owner. Read the existing continuation with workspace.read.'
+      : 'Current policy does not admit this operation');
     return access;
   }
   call(method, input, principalId, boundGrant, scheduled) {

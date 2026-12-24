@@ -30,6 +30,7 @@ The default store is `~/.local/share/moment/`, with `~/.moment/` as its user-fac
 | Hook intake on the configured host | `moment managed status` |
 | Active and resting work on a running service | `moment list --context ID` |
 | One full purpose and its continuation | `moment show INCIDENT --context ID` |
+| Review the selected timeline before resuming | `moment show INCIDENT --context ID --resume` |
 
 If a hook reports a problem, continue your conversation. Check the [intake diagnostics](docs/reference/managed-integration.md#diagnosing-incomplete-continuity) before taking action. Repeating a user operation can duplicate its effects. A fresh, unmanaged installation has no hook intake to report.
 

@@ -168,6 +168,7 @@ function adapter(profile,session) {
       if(input.includeMessages)fail('INVALID_ARGUMENT','Read messages separately from a timeline');
       if(selection.expectedRevision!==undefined&&selection.expectedRevision!==context.revision)fail('REVISION_CONFLICT','Timeline context changed. Refresh the selection.','refresh');
       const refs=explicit.length?explicit:incident?.value.continuation??[];
+      if(!refs.length&&incident)fail('INVALID_ARGUMENT','This incident has no continuation. Read the incident without timeline or supply known detailRefs.');
       if(!refs.length||refs.length>32)fail('INVALID_ARGUMENT','Select 1 to 32 timeline detailRefs or a bounded incident continuation');
       const items=[];
       for(const ref of refs){
