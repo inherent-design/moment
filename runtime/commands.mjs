@@ -1,4 +1,5 @@
 import { isWorkHead,workHeadGuidance } from './workspace-timeline.mjs';
+import {returnView,savePosition} from './return-view.mjs';
 import { inspectHome } from './home.mjs';
 import { createManaged } from './managed.mjs';
 import { discoverBindings,validateSurface } from './bindings.mjs';
@@ -30,7 +31,14 @@ export function reportFault(result,json) {
 function selection(command,args) {
   try {
     if(command==='show') {
-      const {options,positionals}=argumentsFor(args,['--context'],['--details','--json','--resume']);
+      const {options,positionals}=argumentsFor(args,['--context','--checkout','--save-position'],['--details','--json','--resume','--position','--snapshot']);
+      const view=options['--position']||options['--snapshot'];
+      if(view||Object.hasOwn(options,'--checkout')||Object.hasOwn(options,'--save-position')){
+        if(!view||!options['--checkout']||options['--resume']||options['--json']||options['--details']||
+           (options['--snapshot']&&(options['--position']||Object.hasOwn(options,'--save-position')))||
+           (Object.hasOwn(options,'--save-position')&&!/^sha256:[0-9a-f]{64}$/.test(options['--save-position'])))
+          throw Error('Use --checkout PATH with either --snapshot or --position [--save-position sha256:DIGEST].');
+      }
       if(positionals.length!==1||!options['--context'])throw new Error('Use moment show INCIDENT --context CONTEXT [--resume] [--details] [--json]');
       return {options,incidentId:positionals[0]};
     }
@@ -96,8 +104,23 @@ export async function runManagedCommand(args) {
   const json=options['--json'];
   const home=inspectHome();
   if(!home.registry) {reportFault({ok:false,error:{code:'NOT_FOUND',message:'Selected Moment home has no retained context; select the existing MOMENT_HOME',retry:'never',details:null}},json);return true;}
-  const result=await createManaged().call('workspace.read',{target:{systemId:home.registry.systemId,contextId:options['--context'],incidentId},includeMessages:false,...(options['--resume']?{timeline:{question:'resume'}}:{})});
+  const managed=createManaged(),target={systemId:home.registry.systemId,contextId:options['--context'],incidentId};
+  if(options['--checkout']){
+    const attached=await managed.call('workspace.attach',{location:options['--checkout'],contextId:target.contextId,incidentId});
+    if(!attached.ok){reportFault(attached,false);return true;}
+    if(!attached.value.attachment?.projectId)throw Error('Choose one registered checkout with workspace.attach.');
+    target.projectId=attached.value.attachment.projectId;
+  }
+  const result=await managed.call('workspace.read',{target,includeMessages:false,...(options['--resume']?{timeline:{question:'resume'}}:{})});
   if(!result.ok) reportFault(result,json);
+  else if(options['--checkout']){
+    const packet=result.value;
+    const index=await managed.call('workspace.read',{target,includeMessages:false,timeline:{question:'resume',expectedRevision:packet.context.revision}});
+    if(!index.ok){reportFault(index,false);return true;}
+    const view=returnView(packet,options['--snapshot']);
+    if(options['--save-position'])console.log(savePosition(process.cwd(),view,options['--save-position']));
+    else process.stdout.write(view.markdown);
+  }
   else if(json) console.log(JSON.stringify(result));
   else {
     const packet=result.value,incident=packet.incident.value,status={open:'Active',resting:'Resting',completed:'Completed',cancelled:'Cancelled'}[incident.status];

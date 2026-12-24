@@ -636,6 +636,16 @@ test('independent return distinguishes ordinary evidence, scoped publication and
  assert.deepEqual(ok(JSON.parse(json)),packet);
  t.diagnostic(JSON.stringify({cliMs:performance.now()-begin,cliBytes:Buffer.byteLength(json)}));
  assert.ok(show('--resume').includes(entry.nextAction));
+ const deniedView=(...args)=>{
+  const result=spawnSync(process.execPath,[cli.pathname,'show',incidentId,'--context',contextId,'--position',...args],{cwd:location,env:{...process.env,MOMENT_HOME:root},encoding:'utf8'});
+  assert.equal(result.status,1);return result.stderr+result.stdout;
+ };
+ deniedView('--checkout',root);
+ const position=show('--position','--checkout',location);
+ assert.ok(position.includes(entry.digest)&&position.includes(entry.nextAction));
+ const snapshot=show('--snapshot','--checkout',location);
+ assert.ok(snapshot.includes('Original failure')&&snapshot.includes(ref.id));
+ assert.ok(Buffer.byteLength(snapshot)<=8192);
  const latest=await lookup(incidentId);
  await write('incident.update',{incidentId,incident:{...latest.value,purpose:'Owner changed the decision'},evidence});
  assert.equal((await applicability()).state,'historical');
@@ -644,6 +654,9 @@ test('independent return distinguishes ordinary evidence, scoped publication and
  assert.equal(outdated.error.retry,'refresh');
  const corrected=ok(await invoke('workspace_read',resume));
  const changed=show();
+ const oldDigest=position.match(/<!-- (sha256:[0-9a-f]{64}) -->/)[1];
+ assert.match(deniedView('--checkout',location,'--save-position',oldDigest),/differs from the preview/);
+ assert.match(show('--snapshot','--checkout',location),/Incident was recorded again/);
  assert.match(changed,/Incident was recorded again after this work head/);
  assert.match(corrected.timeline.guidance,/Incident was recorded again after this work head/);
  assert.ok(changed.includes(published.history.id),'Plain output identifies preserved history');

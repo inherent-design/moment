@@ -58,12 +58,20 @@ export async function qualifyPackagedManagedWork({installed,home,bin,recipient,d
   assert.equal(answer?.ok,true,JSON.stringify(answer?.error));
   assert.equal(answer.value.timeline.entries.find(e=>e.ref.id===published.current.id)?.nextAction,head.nextAction);
   assert.deepEqual(JSON.parse(run(bin,[...show,'--resume','--json'],recipient)),answer);
+  const preview=[...show,'--checkout',project,'--position'];
+  const position=run(bin,preview,recipient);
+  assert.ok(position.includes(published.current.id));
+  const pin=position.match(/<!-- (sha256:[0-9a-f]{64}) -->/)[1];
+  assert.match(run(bin,[...preview,'--save-position',pin],recipient),/^Saved /);
+  assert.match(run(bin,[...preview,'--save-position',pin],recipient),/^Already saved /);
+  assert.ok(run(bin,[...show,'--checkout',project,'--snapshot'],recipient).includes(head.nextAction));
   const originalHead=await call('control.get',{contextId,ref:published.current});
   const originalIncident=await call('incident.get',{contextId,incidentId});
   await write('incident.update',{incidentId,incident:{...originalIncident.value,purpose:'Review the corrected producer conclusion'},evidence});
   const corrected=await consumer.callTool({name:'moment_workspace_read',arguments:{target,includeMessages:false,timeline:{question:'resume'}}});
   assert.equal(corrected.structuredContent?.result?.ok,true,JSON.stringify(corrected));
   assert.match(corrected.structuredContent.result.value.timeline.guidance,/Incident was recorded again after this work head/);
+  assert.notEqual(run(bin,preview,recipient),position);
   assert.match(run(bin,show,recipient),/Incident was recorded again after this work head/);
   assert.deepEqual(await call('control.get',{contextId,ref:published.current}),originalHead);
  }finally{await consumer.close();await transport.close();}

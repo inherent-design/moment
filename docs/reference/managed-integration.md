@@ -201,6 +201,20 @@ Keep test configuration, state, workspace, transport, child processes and authen
 
 Run `moment show INCIDENT --context ID` for the purpose, completion criteria, ordinary records, and recorded next actions from selected work heads. Add `--json` for the packet, including controls and history references. Add `--resume` to request the same index as `workspace.read` with `timeline.question` set to `resume`. This reads the selection without starting work. The CLI uses the explicit incident and context. For a checkout, verify the project and caller with `workspace.attach` first.
 
+For a registered checkout, preview the recorded position from a private directory. The checkout identifies the project. The directory where you run the command receives the file only when you explicitly save.
+
+```sh
+moment show "$incident" --context "$context" --checkout "$checkout" --position
+moment show "$incident" --context "$context" --checkout "$checkout" --position --save-position "$digest"
+moment show "$incident" --context "$context" --checkout "$checkout" --snapshot
+```
+
+Copy the full `sha256:…` value from the preview’s last comment into `digest`. Saving reads the selection again and creates `moment-position-<hex>.md` only for a matching preview. Link the reviewed file beside authored guidance. An identical file is a no-op. A conflicting edit stays intact. After interruption inspect the file and repeat with the original digest. An abandoned hidden staging directory can remain. Older versions are historical. Nothing rewrites existing prose or tracks later changes automatically.
+
+The optional Resonance snapshot includes criteria, recorded findings, review conditions, pending operations, and evidence references. Both views require one selected head, complete continuation delivery, and a stable read. Each fits in 8 KiB or refuses. On receipt regenerate the same view locally and compare the entire file byte for byte. If unavailable or different, return to the ordinary read. Check cited originals separately, especially for contrary evidence absent from the head. Never execute recorded text automatically.
+
+An unfocused resume index prioritizes a single visible head in the selected incident continuation ahead of newer supporting entries. Explicit originals and focus still take precedence. This ordering leaves recording dates, history, and permissions intact.
+
 - **Empty continuation.** Read the incident without a timeline. Supply known `detailRefs` to inspect other authorized evidence.
 - **Ordinary continuation.** A decision may live in a record even when no work head appears. Read its original body. A published work head and an implementation handoff are separate objects.
 - **Indexed result.** An entry marked `needsDetail` still needs its original even when `omittedRefs` is empty. Use the reference and compare its digest. A cutoff, explicit selection, or partial page can hide relevant entries.

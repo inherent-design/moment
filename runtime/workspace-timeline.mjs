@@ -24,7 +24,7 @@ export function isWorkHead(value){
 
 const sameRef=(a,b)=>a.systemId===b.systemId&&a.contextId===b.contextId&&a.id===b.id;
 const sameIncident=(head,incident)=>incident&&head.value.work.systemId===incident.ref.systemId&&head.value.work.contextId===incident.ref.contextId&&head.value.work.incidentId===incident.ref.id;
-const inContinuation=(head,incident)=>sameIncident(head,incident)&&incident.value.continuation.some(ref=>sameRef(ref,head.ref));
+export const inContinuation=(head,incident)=>sameIncident(head,incident)&&incident.value.continuation.some(ref=>sameRef(ref,head.ref));
 
 // Recording and selection are observable here. Source currency and applicability
 // require their own authorized checks; a re-save need not change meaning.
@@ -134,8 +134,12 @@ export function workspaceTimeline(selection,contextRevision,details,incident){
   if(reachesStart(entry))entry.cyclic=true;
  }
  const heads=projectHandoffs(selection,entries,atoms);
+ const compared=incident?.revision<=throughRevision?incident:undefined;
+ const workHeads=details.filter(({field,item})=>field==='controls'&&item.revision<=throughRevision&&isWorkHead(item.value)).map(({item})=>item);
+ const retained=workHeads.filter(item=>inContinuation(item,compared));
  const priority=e=>{
   if(e.ref.id===selection.originalId)return -1;
+  if(question==='resume'&&!focusId&&retained.length===1&&sameRef(e.ref,retained[0].ref))return 0;
   if(question==='handoff')return e.ref.id===focusId?0:e.handoff?1:2;
   if(focusId&&e.links.some(link=>link.id===focusId||link.survives?.includes(focusId)))return 0;
   if(e.ref.id===focusId)return 1;
@@ -144,9 +148,6 @@ export function workspaceTimeline(selection,contextRevision,details,incident){
  };
  entries.sort((a,b)=>priority(a)-priority(b)||(question==='explain'?a.revision-b.revision:b.revision-a.revision)||(a.ref.id<b.ref.id?-1:a.ref.id>b.ref.id?1:0));
  for(const entry of entries)entry.supersededBy.sort();
- const compared=incident?.revision<=throughRevision?incident:undefined;
- const workHeads=details.filter(({field,item})=>field==='controls'&&item.revision<=throughRevision&&isWorkHead(item.value)).map(({item})=>item);
- const retained=workHeads.filter(item=>inContinuation(item,compared));
  // Guidance is required metadata, so do not repeat one paragraph per head.
  // Give one unambiguous continuation head detail, leaving other originals indexed.
  const described=workHeads.length===1?workHeads:retained.length===1?retained:[];
