@@ -175,7 +175,7 @@ function adapter(profile,session) {
         const resolved=await resolveReference(ref);
         if(!items.includes(resolved))items.push(resolved);
       }
-      const timeline=workspaceTimeline(selection,context.revision,items);
+      const timeline=workspaceTimeline(selection,context.revision,items,incident);
       const entries=timeline.entries;
       timeline.entries=[];packet.timeline=timeline;
       // A recording cutoff is not a reconstruction of a prior incident value.

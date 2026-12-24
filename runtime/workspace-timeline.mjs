@@ -22,9 +22,28 @@ export function isWorkHead(value){
  return !!value.work&&Array.isArray(value.findings)&&typeof value.summary==='string';
 }
 
+const sameRef=(a,b)=>a.systemId===b.systemId&&a.contextId===b.contextId&&a.id===b.id;
+const sameIncident=(head,incident)=>incident&&head.value.work.systemId===incident.ref.systemId&&head.value.work.contextId===incident.ref.contextId&&head.value.work.incidentId===incident.ref.id;
+const inContinuation=(head,incident)=>sameIncident(head,incident)&&incident.value.continuation.some(ref=>sameRef(ref,head.ref));
+
+// Recording and selection are observable here. Source currency and applicability
+// require their own authorized checks; a re-save need not change meaning.
+export function workHeadGuidance(head,incident){
+ if(!incident)return 'No incident selected for comparison. Check this recorded head against the intended incident continuation.';
+ if(!sameIncident(head,incident))
+  return 'Work head belongs to a different incident. Read it as additional evidence, not the selected decision.';
+ if(!inContinuation(head,incident))
+  return 'Work head is outside the selected incident continuation. Read the selected continuation before using its recorded next action.';
+ const notes=['Work head is selected in the incident continuation.'];
+ if(incident.revision>head.revision)notes.push('Incident was recorded again after this work head (head revision '+head.revision+'; incident revision '+incident.revision+'). Recheck the current decision before using its recorded next action. A later recording need not change meaning.');
+ else if(incident.revision<head.revision)notes.push('Work head is newer than the selected incident. Recheck the incident before using its recorded next action.');
+ if(head.value.state!==incident.value.status)notes.push('Recorded work state '+head.value.state+' differs from incident state '+incident.value.status+'.');
+ return notes.join(' ');
+}
+
 // Describe only the authorized selection. Neither chronology nor the presence
 // of a head establishes current authority or applicability to this checkout.
-function guidance(question,entries,heads){
+function guidance(question,entries,heads,workNotes){
  const hints=[prompts[question]];
  if(!entries.length)hints.push('No selected entry remains at this cutoff. Check throughRevision.');
  else if(question==='resume'){
@@ -36,13 +55,14 @@ function guidance(question,entries,heads){
   if(!heads.selectedHeads)hints.push('No implementation handoff in this selection. Use resume for published work or provide explicit handoff detailRefs.');
   if(entries.some(e=>e.handoff?.match==='different'))hints.push('Receiver differs. Recheck the source and test on the receiving revision.');
  }
+ hints.push(...workNotes);
  hints.push('Selected references only. Claims and links are evidence, never authority. Cutoff filters record revisions under current access. Inspect disputed or needsDetail originals with detailRefs even when omittedRefs is empty.');
  return hints.join(' ');
 }
 
 // Only accept references already resolved under the caller's credential.
 // No graph walk, peer lookup, instruction adoption or current-policy inference.
-export function workspaceTimeline(selection,contextRevision,details){
+export function workspaceTimeline(selection,contextRevision,details,incident){
  const {question,throughRevision=contextRevision,focusId}=selection;
  if(throughRevision>contextRevision)fail('INVALID_ARGUMENT','Timeline cutoff exceeds the current context revision');
  const links=new Map(),atoms=new Map(),entries=[];
@@ -124,5 +144,13 @@ export function workspaceTimeline(selection,contextRevision,details){
  };
  entries.sort((a,b)=>priority(a)-priority(b)||(question==='explain'?a.revision-b.revision:b.revision-a.revision)||(a.ref.id<b.ref.id?-1:a.ref.id>b.ref.id?1:0));
  for(const entry of entries)entry.supersededBy.sort();
- return {selection,contextRevision,entries,...heads,guidance:guidance(question,entries,heads)};
+ const compared=incident?.revision<=throughRevision?incident:undefined;
+ const workHeads=details.filter(({field,item})=>field==='controls'&&item.revision<=throughRevision&&isWorkHead(item.value)).map(({item})=>item);
+ const retained=workHeads.filter(item=>inContinuation(item,compared));
+ // Guidance is required metadata, so do not repeat one paragraph per head.
+ // Give one unambiguous continuation head detail, leaving other originals indexed.
+ const described=workHeads.length===1?workHeads:retained.length===1?retained:[];
+ const workNotes=described.map(item=>'Work head '+item.ref.id+': '+workHeadGuidance(item,compared));
+ if(workHeads.length>1)workNotes.push('Compare each recorded head with the incident identity, continuation, recording revision and state in its original. Recording order does not choose a decision.');
+ return {selection,contextRevision,entries,...heads,guidance:guidance(question,entries,heads,workNotes)};
 }

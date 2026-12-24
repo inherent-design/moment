@@ -1,4 +1,4 @@
-import { isWorkHead } from './workspace-timeline.mjs';
+import { isWorkHead,workHeadGuidance } from './workspace-timeline.mjs';
 import { inspectHome } from './home.mjs';
 import { createManaged } from './managed.mjs';
 import { discoverBindings,validateSurface } from './bindings.mjs';
@@ -102,13 +102,19 @@ export async function runManagedCommand(args) {
   else {
     const packet=result.value,incident=packet.incident.value,status={open:'Active',resting:'Resting',completed:'Completed',cancelled:'Cancelled'}[incident.status];
     console.log(safe(`${status}: ${incident.purpose}`));
+    console.log(safe('Incident '+packet.incident.ref.id+' — revision '+packet.incident.revision+' — '+packet.incident.digest));
     if(incident.completionCriteria.length) console.log(safe('Completion requires: '+incident.completionCriteria.join('; ')));
     for(const {record} of packet.records) console.log(safe(typeof record.value.value==='string'?record.value.value:JSON.stringify(record.value)));
     if(!incident.continuation.length)console.log('No continuation selected for this incident.');
-    for(const {ref,value} of packet.controls??[]) if(isWorkHead(value)){
-      console.log(safe('Work '+ref.id+' — '+value.summary));
+    for(const control of packet.controls??[]) if(isWorkHead(control.value)){
+      const {ref,value,revision,digest}=control;
+      console.log(safe('Work '+ref.id+' — revision '+revision+' — '+digest+' — '+value.summary));
+      console.log(safe(workHeadGuidance(control,packet.incident)));
       if(value.nextAction)console.log(safe('Recorded next action — '+value.nextAction));
       console.log('Check applicability, required evidence, pending operations and history before acting. Inspect the original with --json.');
+    }else if(control.value.previousIncident&&Array.isArray(control.value.previous)&&control.value.previousIncidentDigest===control.value.previousIncident.digest){
+      console.log(safe('Preserved history '+control.ref.id+' — prior incident revision '+control.value.previousIncident.revision+' — '+control.value.previousIncidentDigest));
+      console.log(safe('Previous continuation: '+(control.value.previous.map(ref=>ref.id).join(', ')||'empty')+'. Inspect the original with --json.'));
     }
     if(packet.timeline){
       for(const entry of packet.timeline.entries){

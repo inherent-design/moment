@@ -642,4 +642,64 @@ test('independent return distinguishes ordinary evidence, scoped publication and
  const outdated=await invoke('workspace_read',{...resume,timeline:{question:'resume',expectedRevision:packet.context.revision}});
  assert.equal(outdated.error.code,'REVISION_CONFLICT');
  assert.equal(outdated.error.retry,'refresh');
+ const corrected=ok(await invoke('workspace_read',resume));
+ const changed=show();
+ assert.match(changed,/Incident was recorded again after this work head/);
+ assert.match(corrected.timeline.guidance,/Incident was recorded again after this work head/);
+ assert.ok(changed.includes(published.history.id),'Plain output identifies preserved history');
+ assert.ok(changed.includes(entry.digest),'Plain output identifies the recorded head exactly');
+ assert.equal(corrected.timeline.entries.find(e=>e.ref.id===entry.ref.id).digest,entry.digest);
+ assert.deepEqual(ok(await invoke('workspace_read',{target,detailRefs:[ref]})).records[0].record,source);
+ // Returning to the exact original value restores the digest, but it remains
+ // a later recording. The presentation must not infer semantic drift.
+ await write('incident.update',{incidentId,incident:latest.value,evidence});
+ assert.equal((await lookup(incidentId)).digest,latest.digest);
+ assert.equal((await applicability()).state,'current');
+ assert.match(show(),/A later recording need not change meaning/);
+ const identical=await lookup(incidentId);
+ await write('incident.update',{incidentId,incident:identical.value,evidence});
+ assert.equal((await lookup(incidentId)).digest,identical.digest);
+ assert.match(ok(await invoke('workspace_read',resume)).timeline.guidance,/recorded again/);
+ const cutoff=ok(await invoke('workspace_read',{...resume,timeline:{question:'resume',throughRevision:entry.revision}}));
+ assert.equal(cutoff.incident,undefined);
+ assert.match(cutoff.timeline.guidance,/No incident selected for comparison/);
+ assert.doesNotMatch(cutoff.timeline.guidance,/Work head is selected in the incident continuation|recorded again/);
+ const foreign=ok(await invoke('workspace_read',{target:{...target,incidentId:other},detailRefs:[published.current],timeline:{question:'resume'}}));
+ assert.match(foreign.timeline.guidance,/different incident/);
+ const withdrawn=await lookup(incidentId);
+ await write('incident.update',{incidentId,incident:{...withdrawn.value,continuation:[ref]},evidence});
+ const unselected=ok(await invoke('workspace_read',{...resume,detailRefs:[published.current]}));
+ assert.match(unselected.timeline.guidance,/outside the selected incident continuation/);
+ await activate([{...limited,actions:limited.actions.filter(action=>action!=='managed.status')}]);
+ assert.equal((await invoke('managed_status',{contextId,work:target})).error.code,'FORBIDDEN');
+ assert.match(ok(await invoke('workspace_read',{...resume,detailRefs:[published.current]})).timeline.guidance,/outside the selected incident continuation/);
+ const preserved=ok(await invoke('workspace_read',{target,detailRefs:[published.current,published.history,ref]}));
+ assert.deepEqual(preserved.controls.find(c=>c.ref.id===published.current.id),selected);
+ assert.deepEqual(preserved.controls.find(c=>c.ref.id===published.history.id),detail.controls.find(c=>c.ref.id===published.history.id));
+ assert.deepEqual(preserved.records[0].record,source);
+ // The maximum selection must still fit at the default budget with one entry,
+ // even when many selected heads need comparison after a later recording.
+ await activate([owner]);
+ const heads=[published.current];
+ let newest;
+ for(let i=1;i<32;i++){
+  newest=ok(await native.call('work.publish',await publication(incidentId)));
+  heads.push(newest.current);
+ }
+ const many=await lookup(incidentId);
+ await write('incident.update',{incidentId,incident:{...many.value,continuation:heads},evidence});
+ const crowded={...resume,detailRefs:heads,limit:1};
+ const all=ok(await invoke('workspace_read',crowded));
+ assert.equal(all.timeline.entries.length,1);
+ assert.equal(all.omittedRefs.length,31);
+ assert.ok(Buffer.byteLength(JSON.stringify(all))<=16384);
+ assert.ok(Buffer.byteLength(all.timeline.guidance)<1500);
+ const mixed=await lookup(incidentId);
+ await write('incident.update',{incidentId,incident:{...mixed.value,continuation:[newest.current,newest.history]},evidence});
+ const one=ok(await invoke('workspace_read',crowded));
+ assert.match(one.timeline.guidance,/recorded again/);
+ assert.ok(one.timeline.guidance.includes(newest.current.id));
+ assert.equal(one.omittedRefs.length,31);
+ assert.ok(Buffer.byteLength(JSON.stringify(one))<=16384);
+ assert.ok(Buffer.byteLength(one.timeline.guidance)<1500);
 });

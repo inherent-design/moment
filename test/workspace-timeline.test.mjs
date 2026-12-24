@@ -132,3 +132,34 @@ test('return guidance distinguishes scope, cutoff, handoff mismatch and long wor
  assert.equal(index.entries[0].needsDetail,true);
  assert.equal(index.entries[0].nextAction,'Verify the changed build');
 });
+
+
+test('work recording guidance compares exact incident identity without asserting applicability',()=>{
+ const ref={systemId:'local',contextId:'context',id:'head'};
+ const item={ref,revision:4,digest:'head-digest',value:{work:{systemId:'local',contextId:'context',incidentId:'incident'},findings:[],summary:'Recorded decision',state:'open'}};
+ const incident={ref:{...ref,id:'incident'},revision:4,value:{continuation:[ref],status:'open'}};
+ const details=[{field:'controls',item}];
+ const before=structuredClone({details,incident});
+ const read=(selected=incident,selection={})=>workspaceTimeline({question:'resume',...selection},9,details,selected);
+ assert.match(read().guidance,/Work head is selected in the incident continuation/);
+ assert.doesNotMatch(read().guidance,/recorded again/);
+ assert.match(read({...incident,revision:5,value:{...incident.value,status:'resting'}}).guidance,/Recorded work state open differs from incident state resting/);
+ assert.match(read({...incident,ref:{...incident.ref,contextId:'other'}}).guidance,/different incident/);
+ assert.match(read({...incident,value:{...incident.value,continuation:[{...ref,systemId:'other'}]}}).guidance,/outside the selected incident continuation/);
+ assert.match(read({...incident,revision:3}).guidance,/newer than the selected incident/);
+ assert.match(read({...incident,revision:5},{throughRevision:4}).guidance,/No incident selected for comparison/);
+ assert.deepEqual({details,incident},before,'Projection preserves signed bodies');
+});
+
+
+test('multi-head recovery guidance stays bounded independently of repeated recording warnings',()=>{
+ const ref={systemId:'local',contextId:'context',id:'incident'};
+ const details=Array.from({length:32},(_,i)=>({field:'controls',item:{ref:{...ref,id:'head-'+i},revision:i+1,digest:'version-'+i,value:{work:{...ref,incidentId:ref.id},findings:[],summary:'Decision '+i,state:'open'}}}));
+ const incident={ref,revision:40,value:{continuation:details.map(({item})=>item.ref),status:'resting'}};
+ const read=()=>workspaceTimeline({question:'resume'},40,details,incident);
+ assert.ok(Buffer.byteLength(read().guidance)<1500);
+ assert.match(read().guidance,/Several work heads selected/);
+ incident.value.continuation=[details[31].item.ref];
+ assert.match(read().guidance,/head-31:.*recorded again/);
+ assert.ok(Buffer.byteLength(read().guidance)<1500);
+});

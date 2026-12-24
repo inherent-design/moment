@@ -49,12 +49,23 @@ export async function qualifyPackagedManagedWork({installed,home,bin,recipient,d
  const transport=new StdioClientTransport({command:bin,args:['mcp'],cwd:recipient,env:{...environment,MOMENT_HOME:home}}),consumer=new Client({name:'managed-package-consumer',version:'1'});
  try{await consumer.connect(transport);const packet=await consumer.callTool({name:'moment_managed_status',arguments:{contextId,work,streamIds:[stream.id],sections:['maintenance'],includeUseIndex:true,maximumBytes:65536}});assert.equal(packet.structuredContent?.result?.ok,true,JSON.stringify(packet));assert.equal(packet.structuredContent.result.value.work.summary,head.summary);assert.deepEqual(packet.structuredContent.result.value.maintenance,status.maintenance);
   const show=['show',incidentId,'--context',contextId];
-  assert.ok(run(bin,show,recipient).includes(head.nextAction));
+  const human=run(bin,show,recipient);
+  assert.ok(human.includes(head.nextAction));
+  assert.ok(human.includes(published.history.id));
+  assert.match(human,/Work head is selected in the incident continuation/);
   const resume=await consumer.callTool({name:'moment_workspace_read',arguments:{target,includeMessages:false,timeline:{question:'resume'}}});
   const answer=resume.structuredContent?.result;
   assert.equal(answer?.ok,true,JSON.stringify(answer?.error));
   assert.equal(answer.value.timeline.entries.find(e=>e.ref.id===published.current.id)?.nextAction,head.nextAction);
   assert.deepEqual(JSON.parse(run(bin,[...show,'--resume','--json'],recipient)),answer);
+  const originalHead=await call('control.get',{contextId,ref:published.current});
+  const originalIncident=await call('incident.get',{contextId,incidentId});
+  await write('incident.update',{incidentId,incident:{...originalIncident.value,purpose:'Review the corrected producer conclusion'},evidence});
+  const corrected=await consumer.callTool({name:'moment_workspace_read',arguments:{target,includeMessages:false,timeline:{question:'resume'}}});
+  assert.equal(corrected.structuredContent?.result?.ok,true,JSON.stringify(corrected));
+  assert.match(corrected.structuredContent.result.value.timeline.guidance,/Incident was recorded again after this work head/);
+  assert.match(run(bin,show,recipient),/Incident was recorded again after this work head/);
+  assert.deepEqual(await call('control.get',{contextId,ref:published.current}),originalHead);
  }finally{await consumer.close();await transport.close();}
  return {state:process.platform==='darwin'?'automatic-native-retirement-and-current-readback-qualified':'metadata-qualified-native-effect-profile-unavailable',profile:profile.name,files:3,residentMembers:64,maximumGenerationFiles:2,publication:published.current,observed:status.maintenance,consumer:'Actual installed MCP current-head and maintenance readback',limits:['Owned publisher/foreground native port; no primary Codex hook trust, ordinaryA3, escaped-child or remote-provider coverage claimed',...(selected?.limitations??[])]};
 }
