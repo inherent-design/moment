@@ -12,6 +12,7 @@ const help=`Housekeeping retains experiment meaning and coordinates bounded work
 
 Read packages and inspect the matching service:
   moment housekeeping read --context ID --incident ID [--record REF_JSON] [--maximum-bytes N] [--json]
+  moment housekeeping intake --directory PATH [--json]
   moment housekeeping status [--job ID] [--proposal DIGEST] [--maximum-bytes N] [--json]
 
 Publish or coordinate an exact declared selection:
@@ -32,9 +33,15 @@ const safe=value=>String(value).replace(/[\x00-\x08\x0b-\x1f\x7f]/g,'');
 export async function runHousekeepingCommand(args){
  try{
   if(!args.length||args[0]==='--help'){console.log(help);return true;}
-  const [operation,...rest]=args,{options,positionals}=argumentsFor(rest,['--file','--context','--incident','--record','--maximum-bytes','--job','--proposal'],['--json']);
-  const allowed={'reform-begin':['--file','--json'],'reform-seal':['--file','--json'],'reform-abort':['--file','--json'],enroll:['--file','--json'],acquire:['--file','--json'],release:['--file','--json'],verify:['--file','--json'],status:['--job','--proposal','--maximum-bytes','--json'],record:['--file','--json'],read:['--context','--incident','--record','--maximum-bytes','--json']};
+  const [operation,...rest]=args,{options,positionals}=argumentsFor(rest,['--directory','--file','--context','--incident','--record','--maximum-bytes','--job','--proposal'],['--json']);
+  const allowed={intake:['--directory','--json'],'reform-begin':['--file','--json'],'reform-seal':['--file','--json'],'reform-abort':['--file','--json'],enroll:['--file','--json'],acquire:['--file','--json'],release:['--file','--json'],verify:['--file','--json'],status:['--job','--proposal','--maximum-bytes','--json'],record:['--file','--json'],read:['--context','--incident','--record','--maximum-bytes','--json']};
   if(positionals.length||!allowed[operation]||Object.keys(options).some(k=>!allowed[operation].includes(k)))fail('INVALID_ARGUMENT',help);
+  if(operation==='intake'){
+   if(!options['--directory'])fail('INVALID_ARGUMENT','Select the private launcher receipt directory with --directory.');
+   const {intakeStatus,describeIntake}=await import('./producer-intake.mjs');
+   const value=intakeStatus(options['--directory']);
+   console.log(options['--json']?JSON.stringify({ok:true,value}):describeIntake(value));return true;
+  }
   const home=inspectHome();if(!home.registry)fail('NOT_FOUND','Select the initialized Moment home');
   if(['reform-begin','reform-seal','reform-abort'].includes(operation)){
    if(!options['--file'])fail('INVALID_ARGUMENT','Select the exact native allocation/completion through --file');

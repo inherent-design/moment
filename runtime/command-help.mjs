@@ -100,6 +100,7 @@ Read or maintain registered guidance:
 
 Read experiment packages or coordinate bounded work:
   moment housekeeping --help
+  moment housekeeping intake --directory PATH [--json]
   moment housekeeping status [--job ID] [--proposal DIGEST] [--maximum-bytes N] [--json]
   moment housekeeping record|enroll|verify|acquire|release --file PATH [--json]
   moment housekeeping read --context ID --incident ID [--record REF_JSON] [--maximum-bytes N] [--json]

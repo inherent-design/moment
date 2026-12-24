@@ -1,6 +1,7 @@
+import {openAttempt,intakeStatus} from '../runtime/producer-intake.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,writeFileSync,readFileSync,rmSync,existsSync} from 'node:fs';
+import {mkdtempSync,realpathSync,writeFileSync,readFileSync,rmSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {randomUUID,createHash} from 'node:crypto';
@@ -23,11 +24,18 @@ test('actual CLI ordinary-producer begin/seal stays enabled across daemon restar
  const command=(operation,input)=>{const file=join(root,'cli-input-'+randomUUID()+'.json');writeFileSync(file,canonical(input),{mode:0o600});const r=spawnSync(process.execPath,[cli.pathname,'housekeeping',operation,'--file',file,'--json'],{env:{...process.env,MOMENT_HOME:root},encoding:'utf8',timeout:15000});assert.equal(r.status,0,r.stdout+r.stderr);const parsed=JSON.parse(r.stdout);assert.equal(parsed.ok,true,r.stdout);return parsed.value;};
  const wait=async(retired)=>{let status;for(let n=0;n<150;n++){status=await call('housekeeping.status',{maximumBytes:65536});if(status.family?.id===config.id&&status.family.state==='ready'&&(retired===undefined||status.family.retired===retired&&status.family.children===2))return status;await new Promise(r=>setTimeout(r,50));}assert.fail(JSON.stringify(status));};await wait();
  const originalParent=await call('incident.get',{contextId,incidentId:parentId}),unrelated=join(root,'unrelated-original.log');writeFileSync(unrelated,'This is outside every admitted capture path.');const rows=[];
+ const receipts=realpathSync(mkdtempSync(join(root,'launcher-')));
  const run=order=>{
   const script="const fs=require('node:fs');const dir=process.argv[1]+'/neoforge-26_3/minimum/client-time-lane-points';fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(dir+'/result.json',JSON.stringify({status:'PASS',fixtureRemoved:true,boots:[{run:{exitCode:0}}],version:'0.5-dev18',sha256:'a'.repeat(64)}));fs.writeFileSync(dir+'/first.log',Buffer.alloc(65536,7));fs.writeFileSync(dir+'/first.png','Original native-image-shaped fixture');process.stdout.write(String(process.pid));";
   const source=Buffer.from(script),provenance={secretsExcluded:true,files:[{name:'controller.js',dataBase64:source.toString('base64'),digest:'sha256:'+createHash('sha256').update(source).digest('hex')}],invocation:{argv:[process.execPath,'-e',script,'@moment-report-root'],environment:{}}};
-  const input={id:randomUUID(),parent,category:config.category,order,reportDirectory:'neoforge-26_3/minimum/client-time-lane-points',library:{version:'0.5-dev18',sha256:'a'.repeat(64)},sourceRevision:'c'.repeat(40),dirtyInputDigests:[],provenance,question:'Observe independent point editing',nextAction:'Read exact native result and choose next useful edit',maximumOutputBytes:1048576,recoveryBytes:0},allocated=command('reform-begin',input);
-  const produced=spawnSync(process.execPath,['-e',script,allocated.reportRoot],{encoding:'utf8',timeout:10000});assert.equal(produced.status,0,produced.stderr);const pid=Number(produced.stdout),seal={id:input.id,completion:{writerReleased:true,wrapperPid:pid,nativePids:[pid],major:false}},result=command('reform-seal',seal);assert.equal(result.enrolled,true);assert.equal(command('reform-seal',seal).replayed,true);return {input,allocated};
+  const input={id:randomUUID(),parent,category:config.category,order,reportDirectory:'neoforge-26_3/minimum/client-time-lane-points',library:{version:'0.5-dev18',sha256:'a'.repeat(64)},sourceRevision:'c'.repeat(40),dirtyInputDigests:[],provenance,question:'Observe independent point editing',nextAction:'Read exact native result and choose next useful edit',maximumOutputBytes:1048576,recoveryBytes:0};
+  const entry=openAttempt(receipts,{id:input.id,mode:'legacy',project:'reform',profile:'native-platform',observer:'fixture',stream:digest(parent),generation:digest(input.sourceRevision),invocation:digest(provenance.invocation),predecessor:null});
+  assert.ok(entry.created);
+  const allocated=command('reform-begin',input);
+  const linked=entry.route({outcome:'legacy',run:allocated.target.incidentId,request:digest(input)});assert.ok(linked.created);
+  const produced=spawnSync(process.execPath,['-e',script,allocated.reportRoot],{encoding:'utf8',timeout:10000});assert.equal(produced.status,0,produced.stderr);const pid=Number(produced.stdout),seal={id:input.id,completion:{writerReleased:true,wrapperPid:pid,nativePids:[pid],major:false}},result=command('reform-seal',seal);assert.equal(result.enrolled,true);assert.equal(command('reform-seal',seal).replayed,true);const body=readFileSync(join(allocated.reportDirectory,'result.json'));
+  assert.ok(linked.finish({exit:produced.status,retired:true,verdict:'pass',receipt:digest(result),outputs:[{identity:digest([input.id,digest(body.toString())]),bytes:body.length,role:'original',readers:[]}]}));
+  assert.equal(intakeStatus(receipts).runs,order);return {input,allocated};
  };
  for(let order=1;order<=3;order++)rows.push(run(order));await wait(1);assert.equal(existsSync(join(rows[0].allocated.reportDirectory,'first.log')),false);const original=readFileSync(join(rows[0].allocated.reportDirectory,'result.json'));
  await stop(child);child=await start(root);await wait(1);rows.push(run(4));const status=await wait(2);assert.equal(status.execution.state,'ready');assert.deepEqual(readFileSync(join(rows[0].allocated.reportDirectory,'result.json')),original);assert.equal(readFileSync(unrelated,'utf8'),'This is outside every admitted capture path.');assert.deepEqual(await call('incident.get',{contextId,incidentId:parentId}),originalParent);
