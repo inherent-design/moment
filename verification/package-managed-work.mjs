@@ -88,6 +88,20 @@ export async function qualifyPackagedManagedWork({installed,home,bin,recipient,d
   assert.notEqual(run(bin,preview,recipient),position);
   assert.match(run(bin,show,recipient),/Incident was recorded again after this work head/);
   assert.deepEqual(await call('control.get',{contextId,ref:published.current}),originalHead);
+  const matrixShape={type:'object'},matrixSchema={name:'package.matrix',version:'1',digest:digest(matrixShape)};
+  await write('schema.publish',{schema:matrixSchema,document:matrixShape});
+  const id=randomUUID(),snapshot={kind:'moment.matrix/1',target,parent:null,cells:[{
+   id:'producer',claim:'Verify launcher',axes:{area:'intake'},phase:'implemented',integration:'partial',
+   join:'Isolated recipient',lane:'active',needs:[],related:[]}]};
+  await write('graph.transact',{changes:[{kind:'record.put',record:{kind:'atom',id,schema:matrixSchema,value:snapshot}}]});
+  const ref={systemId:target.systemId,contextId,id};
+  const response=await consumer.callTool({name:'moment_workspace_read',arguments:{target,detailRefs:[ref],includeMessages:false}});
+  const {recordedMatrix,matrixView}=await load('runtime/matrix.mjs');
+  const value=recordedMatrix(response.structuredContent.result.value,target,id,digest(snapshot));
+  assert.deepEqual(value,snapshot);
+  const read=['matrix','show','--incident',incidentId,'--context',contextId,'--record',id,'--digest',digest(value),'area=intake','--json'];
+  const view=JSON.parse(run(bin,read,recipient));
+  assert.deepEqual(view,matrixView(snapshot));assert.equal(view.cells[0].complete,false);
  }finally{await consumer.close();await transport.close();}
  return {state:process.platform==='darwin'?'automatic-native-retirement-and-current-readback-qualified':'metadata-qualified-native-effect-profile-unavailable',profile:profile.name,files:3,residentMembers:64,maximumGenerationFiles:2,publication:published.current,observed:status.maintenance,consumer:'Actual installed MCP current-head and maintenance readback',limits:['Owned publisher/foreground native port; no primary Codex hook trust, ordinaryA3, escaped-child or remote-provider coverage claimed',...(selected?.limitations??[])]};
 }

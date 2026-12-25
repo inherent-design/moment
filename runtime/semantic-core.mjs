@@ -793,3 +793,6 @@ export function compositionFresh(required,actual) {
  const encode=values=>{if(!Array.isArray(values)||values.length>256)fail('LIMIT_EXCEEDED','Select at most256 version dependencies');return list(values.map(value=>{const [key,revision]=managedFacts(value,[['key','text'],['revision','text']]);if(!key||!revision)fail('INVALID_ARGUMENT','Version identities must be nonempty');return {$:'Version',key,revision};}));};
  return Core.composition_fresh(encode(required),encode(actual));
 }
+
+export const matrixComplete=(active,qualified,joined,accepted,ready)=>coreBoolean(Core.matrix_complete(active,qualified,joined,accepted,ready));
+export const matrixRevisit=(changed,hard)=>coreBoolean(Core.matrix_revisit(changed,hard));

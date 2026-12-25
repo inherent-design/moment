@@ -8,11 +8,11 @@
   "sources": [
     {
       "path": "core/LAWS.bend",
-      "digest": "sha256:1acd9f05dbc2b275e4a55a0dd92cad23d74895ba2a01e933c951582e15268dde"
+      "digest": "sha256:5799cd61cfaf8c0cfda23b26194e883591530efe08a31b669180db145266736f"
     },
     {
       "path": "core/PROOF.bend",
-      "digest": "sha256:f31dd65587197447d71b3a81af01018ffc788e12363991d5ea9ba68320bf19b7"
+      "digest": "sha256:5f6bf0a36a2f62d98be17a92a4666f5fc5de29236ae671f390fd6e602149ecb5"
     },
     {
       "path": "core/accounting.bend",
@@ -80,7 +80,7 @@
     },
     {
       "path": "core/semantics.bend",
-      "digest": "sha256:6775e67bce199362e143fff6f1cfbf36f678c42c4bb520de67b82304cd3b6f4a"
+      "digest": "sha256:2d08d8afe9200e0e83e86110b22c990ce001cb772f9feb6ac09ea990e05bc001"
     },
     {
       "path": "core/storage.bend",
@@ -112,7 +112,7 @@
     },
     {
       "path": "runtime/semantic-core.mjs",
-      "digest": "sha256:75e5fba002ca1968e2a573c241b2dcb086c0424bd3968d5a246884030833cb91"
+      "digest": "sha256:8f1b6771e6542bc61ee319cad2363808e9bbca07a9768e4417cb35176ad2a0f9"
     },
     {
       "path": "runtime/semantic-manifest.mjs",
@@ -149,7 +149,7 @@
   ],
   "output": {
     "path": "runtime/generated/semantics.mjs",
-    "digest": "sha256:cd07f2d29947922dee7e8e7568460cdd66ed1c0157c60869e379f12561868d18"
+    "digest": "sha256:e3846e93d0075868067c107f61f592391096d9524dab34219581c4e693fb31d1"
   },
   "claim": "Compiled executable core; proof verdict and native correspondence are separately qualified evidence"
 }

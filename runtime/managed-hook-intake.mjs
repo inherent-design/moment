@@ -131,14 +131,16 @@ export async function enqueueManagedHook(root,input){
  let full=false,previous,turns=0,lastChange=0;
  for(;;){
   const remaining=deadline-performance.now();
-  if(remaining<=0){
-   if(full)fail('LIMIT_EXCEEDED','Native hook intake was full during admission. This event was not saved. Retained originals remain available');
-   fail('REVISION_CONFLICT','Native hook intake writer stayed busy for one second; this event was not admitted','refresh');
-  }
+  // A delayed timer can wake after the holder has left. Observe the
+  // nonblocking reservation on that wake, without scheduling extra waits.
   const release=tryIntakeWriter(path);
   if(release){
    try{const accepted=admit(path,input);if(accepted)return accepted;full=true;}
    finally{release();}
+  }
+  if(remaining<=0){
+   if(full)fail('LIMIT_EXCEEDED','Native hook intake was full during admission. This event was not saved. Retained originals remain available');
+   fail('REVISION_CONFLICT','Native hook intake writer stayed busy for one second; this event was not admitted','refresh');
   }
   // Fixed polling can miss every gap between a stream of publishers. Give
   // older waiters more chances only while other admissions are progressing.

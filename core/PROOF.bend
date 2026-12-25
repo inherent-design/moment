@@ -1332,3 +1332,15 @@ def Laws.managed_preservation_is_not_waived(readers, capacity):
 
 def Laws.managed_native_candidate_is_useful():
   {==}
+
+def Laws.matrix_missing_prerequisite():
+  {==}
+
+def Laws.matrix_all_gates():
+  {==}
+
+def Laws.matrix_context_alone():
+  {==}
+
+def Laws.matrix_downstream():
+  {==}

@@ -19,6 +19,7 @@ Moment's implementation target is a local kernel whose reactions can be explaine
 | Read a handoff, compare decisions, or verify a cited version | [Project timeline](reference/managed-integration.md#read-a-project-timeline) |
 | Managed MCP, shared bindings, attachment, lifecycle, installer contract and human commands | [Managed integration](reference/managed-integration.md) |
 | Capture dispositions, bounded minimization and operator custody | [Capture preservation](reference/captures.md) |
+| Inspect dependencies and branch a changed requirement | [Intent matrices](reference/matrices.md) |
 | Experiment packages, reader/capacity reservations and opt-in maintenance | [Housekeeping](reference/housekeeping.md) |
 | Personal store, repository identity, and retention | [Storage](reference/storage.md) |
 | Exact programmatic boundary shapes | [API declarations](../contracts/index.ts) |

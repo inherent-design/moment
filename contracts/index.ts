@@ -1275,3 +1275,4 @@ export interface ClockPort {
   monotonicMillis(): number;
   bootId(): Id;
 }
+export type * from './matrix.js';

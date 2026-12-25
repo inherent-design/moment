@@ -411,3 +411,18 @@ test('exact clone and materialization interruptions reconcile durable named stag
   try{await assert.rejects(nativeCohort(input,{effectsAdapter:adapter,authorize:async()=>({chunkFiles:16})}),{code:'OUTCOME_UNKNOWN'});const restored=await nativeCohort({...input,reconcile:true},{authorize:async()=>({chunkFiles:16})});assert.equal(restored.state,'effects-complete',JSON.stringify(restored));assert.equal(restored.confirmed,1);assert.equal(readFileSync(join(f.selected,'member-000000')).length,0);}finally{release();}
  }
 });
+
+test('descriptor failure in the reader census preserves scope and requires same-plan recovery',{skip:process.platform!=='darwin'},async t=>{
+ const f=await nativeEffectFixture(t,3,{kind:'task-world',cutover:'scope'});
+ const source=readFileSync(new URL('../runtime/capture-cohort-effects.py',import.meta.url),'utf8'),adapter=join(f.root,'bad-fd.py');
+ const anchor='block = os.read(key.fileobj.fileno(), 65536)';
+ assert.ok(source.includes(anchor));
+ writeFileSync(adapter,source.replace(anchor,'block = os.read(-1, 65536)'));
+ const before=await f.run({effectsAdapter:adapter});
+ assert.equal(before.state,'needs-recovery');assert.equal(before.confirmed,0);
+ assert.ok(lstatSync(f.selected).isDirectory());
+ assert.match(before.reason,/reader_guard.*Errno 9/);
+ const after=await f.run({},true);
+ assert.equal(after.operationId,before.operationId);assert.equal(after.confirmed,3);
+ assert.equal(after.state,'effects-complete');
+});

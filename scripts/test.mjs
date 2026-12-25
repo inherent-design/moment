@@ -7,7 +7,9 @@ import {openHome} from '../runtime/home.mjs';
 
 const selected=process.argv.slice(2),script=selected[0]==='--script';
 if(script&&!selected[1])throw Error('Use test.mjs [test files], or test.mjs --script <Node script> [arguments]');
-const root=fileURLToPath(new URL('../',import.meta.url)),scratch=mkdtempSync(join(tmpdir(),'moment-tests-')),suiteHome=join(scratch,'home');
+const root=fileURLToPath(new URL('../',import.meta.url));
+async function execute(){
+ const scratch=mkdtempSync(join(tmpdir(),'moment-tests-')),suiteHome=join(scratch,'home');
 mkdirSync(suiteHome,{mode:0o700});
 // Keep the suite's primary alias valid while individual fixture stores come and
 // go. Tests and subprocesses must never establish an alias in the owner's home.
@@ -24,5 +26,26 @@ try {
  const {code,signal}=await new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',(code,signal)=>resolve({code,signal}));});
  if(interrupted||signal||code!==0){console.error('Failed or interrupted verification; owned recovery retained at '+scratch);process.exitCode=code||1;}
  else {rmSync(scratch,{recursive:true,force:true});process.exitCode=code??1;}
+ return {code,signal,interrupted};
 }catch(error){console.error('Test runner failed; owned recovery retained at '+scratch);throw error;}
 finally{process.removeListener('SIGINT',int);process.removeListener('SIGTERM',term);}
+
+}
+
+const directory=process.env.MOMENT_TEST_WINDOW;
+if(directory===undefined)await execute();
+else{
+ const {observeCheck,checkoutGeneration}=await import('../verification/producer-window.mjs');
+ const {digest}=await import('../runtime/json.mjs');
+ const id=process.env.MOMENT_TEST_ATTEMPT;
+ if(!directory||!id)throw Error('Choose a private test window and a unique MOMENT_TEST_ATTEMPT UUID.');
+ const argv=[process.execPath,'scripts/test.mjs',...selected];
+ const result=await observeCheck(directory,{id,project:'moment',profile:'native-command',checkout:root,
+  generation:checkoutGeneration(root),argv,task:script?'verification':'tests'},async()=>{
+  const {code,signal,interrupted}=await execute();
+  return {exit:code,retired:true,verdict:interrupted||signal?'unknown':code===0?'pass':'fail',
+   receipt:digest({id,code,signal,interrupted}),outputs:[]};
+ });
+ console.error('Moment test observation '+id+' · '+result.state);
+ if(result.state!=='reported')process.exitCode=process.exitCode||1;
+}

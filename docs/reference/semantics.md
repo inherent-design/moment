@@ -101,3 +101,7 @@ The finite truth/support comparison exhausts its named input domains. Numeric ex
 Use the [authority contract](authority.md) for acceptance and delegation. A proof report is attributable evidence bound to inputs and a consumer. It cannot change the policy used to admit itself. Preserve old statements and claims when creating a new identity or qualified successor; reading or verifying a candidate does not activate it.
 
 Moment owns its production definitions, codecs, laws and conformance here. The earlier sibling `rules/moment` models are historical experiments and comparison material, not a second canonical runtime or a dependency of fresh clones/packages. Preserve their claims and limitations when redirecting them; do not advance a stale source gate without actual correspondence. Generic cross-project lemmas may remain with their existing owner.
+
+## Intent matrix projection
+
+[Matrix snapshots](matrices.md) are authored evidence. The executable predicates in `core/semantics.bend` decide completion and whether to revisit a cell. Native code validates the finite graph and supplies the five gate observations, iterating from an empty completed set. The Bend laws cover all gates present, an unmet prerequisite, a hard consumer, and contextual adjacency alone. Traversal, attribution, and proof availability remain separate test and review obligations.

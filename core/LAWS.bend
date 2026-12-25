@@ -1562,3 +1562,15 @@ law managed_preservation_is_not_waived:
 
 law managed_native_candidate_is_useful:
   {Core.managed_admission(True{}, True{}, True{}, True{}, False{}, True{}) == "native-candidate" : String}
+
+law matrix_missing_prerequisite:
+  {Core.matrix_complete(True{}, True{}, True{}, True{}, False{}) == False{} : Bool}
+
+law matrix_all_gates:
+  {Core.matrix_complete(True{}, True{}, True{}, True{}, True{}) == True{} : Bool}
+
+law matrix_context_alone:
+  {Core.matrix_revisit(False{}, False{}) == False{} : Bool}
+
+law matrix_downstream:
+  {Core.matrix_revisit(False{}, True{}) == True{} : Bool}

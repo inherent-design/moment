@@ -176,11 +176,13 @@ def reader_guard(members, directories=(), index=None):
             ino = value
         elif field == 'n':
             name = value
-    selector = selectors.DefaultSelector()
-    selector.register(child.stdout, selectors.EVENT_READ, 'output')
-    selector.register(child.stderr, selectors.EVENT_READ, 'error')
-    deadline, total, pending, errors = time.monotonic() + 10, 0, b'', b''
+    # Two pipes only. Poll needs no separate kernel queue descriptor.
+    selector = None
     try:
+        selector = selectors.PollSelector()
+        selector.register(child.stdout, selectors.EVENT_READ, 'output')
+        selector.register(child.stderr, selectors.EVENT_READ, 'error')
+        deadline, total, pending, errors = time.monotonic() + 10, 0, b'', b''
         while selector.get_map():
             require(time.monotonic() < deadline, 'Reader census exceeded ten seconds')
             for key, _ in selector.select(0.05):
@@ -203,7 +205,8 @@ def reader_guard(members, directories=(), index=None):
         require(not pending and not errors and child.wait(timeout=1) in [0, 1], 'Reader census is incomplete')
         check()
     finally:
-        selector.close()
+        if selector is not None:
+            selector.close()
         if child.poll() is None:
             child.kill()
         child.wait()
@@ -942,8 +945,17 @@ def run_cohort(request):
             retained_state = db.execute('SELECT value FROM info WHERE key=?', ('state',)).fetchone()
             if retained_state:
                 state = decode(retained_state[0])
-            state.update(state='cancelled-partial' if isinstance(error, CohortCancelled) else 'yielded' if isinstance(error, CohortYielded) else 'needs-recovery', reason=str(error), nextAction='Inspect this original plan and native state, then use fresh explicit recovery admission. Do not start a new selection.')
-            record_event(db, state['state'], state['cursor'], dict(reason=str(error)[:4096]))
+            reason = str(error)
+            if isinstance(error, OSError) and error.errno == errno.EBADF:
+                # Retain the failure site without locals, paths or a retry.
+                trace = error.__traceback__
+                sites = []
+                while trace:
+                    sites.append(trace.tb_frame.f_code.co_name + '@' + str(trace.tb_lineno))
+                    trace = trace.tb_next
+                reason = ' / '.join(sites[-4:]) + ': ' + reason
+            state.update(state='cancelled-partial' if isinstance(error, CohortCancelled) else 'yielded' if isinstance(error, CohortYielded) else 'needs-recovery', reason=reason, nextAction='Inspect this original plan and native state, then use fresh explicit recovery admission. Do not start a new selection.')
+            record_event(db, state['state'], state['cursor'], dict(reason=reason[:4096]))
         else:
             raise
         return state

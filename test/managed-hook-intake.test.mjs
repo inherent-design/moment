@@ -502,3 +502,19 @@ test('a slow next observation never holds up a ready acknowledgment or the write
  assert.equal(absent,true);assert.equal(unlocked,true);
  assert.equal(host.status().pendingEvents,0);
 });
+
+test('an overdue timer observes the actual reservation once before reporting contention',async t=>{
+ const f=fixture(t),event=input(),timeout=timers.setTimeout;
+ const {tryIntakeWriter}=await import('../runtime/managed-hook-gate.mjs');
+ let time=0,waits=0,release=tryIntakeWriter(f.directory);
+ t.mock.method(performance,'now',()=>time);
+ timers.setTimeout=async()=>{waits++;time+=1050;release();release=null;};
+ syncBuiltinESMExports();
+ try{
+  const path=await enqueueManagedHook(f.root,event);
+  assert.equal(waits,1);
+  assert.deepEqual(readManagedHook(path),event);
+  assert.equal(await enqueueManagedHook(f.root,event),path);
+  assert.equal(pendingManagedHooks(f.root).length,1);
+ }finally{timers.setTimeout=timeout;syncBuiltinESMExports();release?.();}
+});

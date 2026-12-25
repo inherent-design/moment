@@ -7,6 +7,7 @@ Check service health
   moment start | restart | stop [--json]
 
 Find work
+  moment matrix --help
   moment list --context ID [--limit N] [--cursor CURSOR] [--json]
   moment show INCIDENT --context ID [--resume] [--details] [--json]
   moment show INCIDENT --context ID --checkout PATH --position [--save-position sha256:DIGEST]
@@ -21,6 +22,14 @@ Connect an agent
 Use moment help COMMAND for details. Use moment help all for memory, guidance,
 captures, housekeeping, storage, and operator commands.`;
 const topics={
+ matrix:`Inspect recorded claims or prepare a changed snapshot
+  moment matrix check --file PATH [--around CELL] [axis=value ...] [--json]
+  moment matrix show --context ID --incident ID --record ID --digest sha256:VALUE [--around CELL] [axis=value ...] [--json]
+  moment matrix branch --file PATH --digest sha256:VALUE --cell CELL --claim TEXT
+
+Show reads one selected workspace record. Check and branch read local input only.
+Branch prints a new JSON snapshot. Save the original separately. None of these
+commands publishes evidence or verifies the underlying claims.`,
   managed:`moment managed status [--context ID | --file PATH] [--json]
 Without a selector, check the configured host and hook intake without
 starting the service. Check the writer and retained event after a warning.

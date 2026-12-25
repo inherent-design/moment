@@ -1511,3 +1511,9 @@ def composition_publish(allowed: Bool, old: String, candidate: String) -> String
 
 def composition_fresh(required: +List<Compose.Version>, actual: +List<Compose.Version>) -> Bool:
   Compose.fresh(required, actual)
+
+def matrix_complete(active: Bool, qualified: Bool, joined: Bool, accepted: Bool, ready: Bool) -> Bool:
+  Bool.and(active, Bool.and(qualified, Bool.and(joined, Bool.and(accepted, ready))))
+
+def matrix_revisit(changed: Bool, hard_consumer: Bool) -> Bool:
+  Bool.or(changed, hard_consumer)

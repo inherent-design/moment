@@ -1,0 +1,92 @@
+import {canonical,digest,fail} from './json.mjs';
+import {matrixComplete,matrixRevisit} from './semantic-core.mjs';
+
+const check=(condition,why)=>{if(!condition)fail('INVALID_ARGUMENT','Matrix '+why);};
+const object=o=>o!==null&&typeof o==='object'&&!Array.isArray(o);
+const string=s=>typeof s==='string'&&s.trim()&&s.length<=512&&!/[\x00-\x1f\x7f-\x9f]/u.test(s);
+const key=s=>typeof s==='string'&&/^[a-z][a-z0-9-]{0,47}$/.test(s);
+const hash=s=>typeof s==='string'&&/^sha256:[0-9a-f]{64}$/.test(s);
+const uuid=s=>typeof s==='string'&&/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(s);
+const edges=a=>Array.isArray(a)&&a.length<=32&&a.every(key)&&new Set(a).size===a.length;
+const keys=(o,list)=>object(o)&&Object.keys(o).every(k=>list.split(' ').includes(k));
+const note=(s,required)=>required?string(s):s===undefined;
+
+function validate(s){
+ check(keys(s,'kind target parent cells')&&s.kind==='moment.matrix/1'&&
+  keys(s.target,'systemId contextId incidentId')&&Object.keys(s.target).length===3&&Object.values(s.target).every(uuid)&&
+  (s.parent===null||hash(s.parent))&&Array.isArray(s.cells)&&s.cells.length>0&&s.cells.length<=128,'requires a scoped snapshot with 1–128 cells');
+ check(Buffer.byteLength(canonical(s))<=32768,'exceeds 32 KiB. Split independent claims.');
+ const rows=new Map();
+ for(const c of s.cells){
+  check(keys(c,'id claim axes phase integration lane needs related proof join accepted reason snapshot')&&key(c.id)&&!rows.has(c.id)&&string(c.claim),'has an invalid or duplicate claim');
+  check(object(c.axes)&&Object.keys(c.axes).length>0&&Object.keys(c.axes).length<=12&&Object.entries(c.axes).every(([k,v])=>key(k)&&key(v)),c.id+' requires named coordinates');
+  check(['empty','started','implemented','qualified'].includes(c.phase)&&['pending','partial','verified','irrelevant'].includes(c.integration)&&['active','deferred','dropped','retired'].includes(c.lane),c.id+' has an unknown state');
+  check(edges(c.needs)&&edges(c.related)&&!c.needs.includes(c.id)&&!c.related.includes(c.id)&&!c.related.some(k=>c.needs.includes(k)),c.id+' has invalid dependencies');
+  check(note(c.reason,c.lane!=='active')&&note(c.join,c.integration!=='pending'),c.id+' must explain its lane and integration');
+  check(c.lane==='retired'?hash(c.snapshot):c.snapshot===undefined,c.id+' needs the original snapshot digest only for retirement');
+  check(c.proof===undefined?c.phase!=='qualified':hash(c.proof),c.id+' requires a qualification digest');
+  check(c.accepted===undefined||(string(c.accepted)&&c.phase==='qualified'&&c.lane==='active'&&['irrelevant','verified'].includes(c.integration)),c.id+' cannot carry this acceptance');
+  rows.set(c.id,c);
+ }
+ for(const c of rows.values())check([...c.needs,...c.related].every(k=>rows.has(k)),c.id+' references a missing cell');
+ return rows;
+}
+
+// Completion is the least fixed point. A cycle cannot vouch for itself.
+export function matrixView(s,{axes={},around}={}){
+ const rows=validate(s),done=new Set();
+ check(object(axes)&&Object.entries(axes).every(([k,v])=>key(k)&&key(v)),'requires axis=value labels');
+ check(around===undefined||rows.has(around),'has no such neighborhood');
+ for(let size=-1;size!==done.size;){
+  size=done.size;
+  for(const c of rows.values())if(!done.has(c.id)&&matrixComplete(c.lane==='active',c.phase==='qualified',
+   ['verified','irrelevant'].includes(c.integration),!!c.accepted,c.needs.every(k=>done.has(k))))done.add(c.id);
+ }
+ const cells=[];
+ for(const c of rows.values()){
+  if(!Object.entries(axes).every(([k,v])=>Object.hasOwn(c.axes,k)&&c.axes[k]===v))continue;
+  const consumers=[],adjacent=new Set(c.related);
+  for(const d of rows.values()){
+   if(d.needs.includes(c.id))consumers.push(d.id);
+   if(d.related.includes(c.id))adjacent.add(d.id);
+  }
+  if(around&&![c.id,...c.needs,...consumers,...adjacent].includes(around))continue;
+  cells.push({...c,complete:done.has(c.id),blockedBy:c.needs.filter(k=>!done.has(k)),consumers,adjacent:[...adjacent]});
+ }
+ return {target:s.target,digest:digest(s),parent:s.parent,total:rows.size,cells};
+}
+
+// Changed obligations withdraw downstream proof and integration decisions.
+// Earlier answers remain addressable through the caller's original snapshot.
+export function branchMatrix(s,expected,id,claim){
+ const rows=validate(s);
+ check(digest(s)===expected&&rows.has(id)&&string(claim)&&claim!==rows.get(id).claim,'requires the exact parent and a changed claim');
+ const child=structuredClone(s),seen=new Set();
+ child.parent=expected;
+ for(let size=-1;size!==seen.size;){
+  size=seen.size;
+  for(const c of child.cells){
+   if(seen.has(c.id)||!matrixRevisit(c.id===id,c.needs.some(k=>seen.has(k))))continue;
+   seen.add(c.id);
+   delete c.accepted;delete c.proof;delete c.join;
+   c.integration='pending';
+   if(c.phase==='qualified')c.phase='implemented';
+   if(c.id===id){
+    c.claim=claim;c.phase='empty';c.lane='active';
+    delete c.snapshot;delete c.reason;
+   }
+  }
+ }
+ validate(child);
+ return child;
+}
+
+export function recordedMatrix(packet,target,id,expected){
+ const row=packet.records.find(x=>x.record.ref.id===id)?.record;
+ check(packet.incident?.ref.id===target.incidentId&&row&&row.ref.contextId===target.contextId&&row.ref.systemId===target.systemId&&
+  row.value.kind==='atom','is unavailable in this workspace response. Check selection, policy and omissions.');
+ const s=row.value.value;
+ validate(s);
+ check(canonical(s.target)===canonical(target)&&digest(s)===expected,'target or snapshot digest differs');
+ return s;
+}

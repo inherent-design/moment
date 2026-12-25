@@ -5698,6 +5698,14 @@ function $composition_fresh_1(_required_0, _actual_0) {
   return $composition_fresh(_required_0, _actual_0);
 }
 
+function $matrix_complete(_active_0, _qualified_0, _joined_0, _accepted_0, _ready_0) {
+  return $Bool_and(_active_0, $$Bool_and(_qualified_0, $$Bool_and(_joined_0, $$Bool_and(_accepted_0, _ready_0))));
+}
+
+function $matrix_revisit(_changed_0, _hard_consumer_0) {
+  return (_changed_0 || _hard_consumer_0);
+}
+
 function $String_eq(_a_0, _b_0) {
   return $Cmp_is_eq($$String_order(_a_0, _b_0));
 }
@@ -6892,4 +6900,6 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "managed_collectible": run_lib((a0,a1,a2,a3,a4,a5) => run_loop($managed_collectible(a0,a1,a2,a3,a4,a5)), 6),
   "composition_publish": run_lib((a0,a1,a2) => str_out(run_loop($composition_publish_1(a0,str_in(a1),str_in(a2)))), 3),
   "composition_fresh": run_lib((a0,a1) => run_loop($composition_fresh_1(a0,a1)), 2),
+  "matrix_complete": run_lib((a0,a1,a2,a3,a4) => run_loop($matrix_complete(a0,a1,a2,a3,a4)), 5),
+  "matrix_revisit": run_lib((a0,a1) => run_loop($matrix_revisit(a0,a1)), 2),
 };

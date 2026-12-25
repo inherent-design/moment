@@ -122,3 +122,16 @@ For an opt-in checkout test, the project launcher calls `observeCheck` in `verif
 An attempt can precede admission. Only a linked managed or legacy route identifies a producer run. A reported run can still have a failed verdict. After interruption, inspect the original process and project evidence. Use the original attempt and route to record a verified missing terminal receipt. Reopening the same ID never repeats the callback. Preserve conflicting receipts for review. Use a fresh ID and predecessor only for a deliberately new attempt.
 
 Coverage stops at the selected launcher. Absence says nothing about other commands. Every declared output stays held, even after a successful run. This report cannot release a reader, authorize cleanup, or establish physical savings.
+
+### Observe the repository test launcher
+
+From a clean Moment checkout, select a private directory outside the checkout and a new attempt ID for each intended run.
+
+```sh
+window=$(mktemp -d)
+window=$(cd "$window" && pwd -P)
+MOMENT_TEST_WINDOW="$window" MOMENT_TEST_ATTEMPT="$(node -p 'crypto.randomUUID()')" pnpm test test/matrix.test.mjs
+node runtime/cli.mjs housekeeping intake --directory "$window"
+```
+
+Keep the ID for reconciliation. Reusing it will not launch another test. The opt-in observer records the checkout generation, invocation digest, and direct runner exit. A changed checkout leaves the verdict unknown. A missing terminal receipt requires inspection before further work. The receipt covers the direct test child. It does not establish descendant retirement, identify every output, or authorize cleanup. Without the window the ordinary runner stays independent.
