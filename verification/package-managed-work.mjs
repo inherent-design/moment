@@ -88,6 +88,9 @@ export async function qualifyPackagedManagedWork({installed,home,bin,recipient,d
   assert.notEqual(run(bin,preview,recipient),position);
   assert.match(run(bin,show,recipient),/Incident was recorded again after this work head/);
   assert.deepEqual(await call('control.get',{contextId,ref:published.current}),originalHead);
+  const editorSchema=JSON.parse(run(bin,['matrix','schema'],recipient));
+  assert.equal(editorSchema.properties.kind.const,'moment.matrix/1');
+  assert.match(editorSchema.properties.cells.items.properties.needs.description,/prerequisites/);
   const matrixShape={type:'object'},matrixSchema={name:'package.matrix',version:'1',digest:digest(matrixShape)};
   await write('schema.publish',{schema:matrixSchema,document:matrixShape});
   const id=randomUUID(),snapshot={kind:'moment.matrix/1',target,parent:null,cells:[{

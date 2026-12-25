@@ -36,6 +36,27 @@ moment matrix check --file work.json --around cancel --json
 
 A missing match means coverage is unknown. Record a known unstarted requirement as empty. Give cells stable IDs. Choose coordinates that affect the decision. Several cells can share coordinates. An exact axis filter intersects its terms. A neighborhood includes direct requirements, consumers, and related cells in either direction. Completion uses the entire selected snapshot before filtering.
 
+## Get help in an editor
+
+Run `moment matrix schema > matrix-v1.schema.json` to save the [draft schema](../../contracts/matrix.schema.json) from the installed package. This works offline without opening a store. Associate the file externally. For example, put the schema in your workspace root and add this to VS Code workspace settings.
+
+```json
+{
+  "json.schemas": [
+    {
+      "fileMatch": ["*.moment.matrix.json"],
+      "url": "./matrix-v1.schema.json"
+    }
+  ]
+}
+```
+
+Save the example as `work.moment.matrix.json` to use the association. Keep the draft free of extra properties, including `$schema`. The editor can explain fields and flag many structural errors. Run `moment matrix check --file work.moment.matrix.json` to check the actual snapshot. The CLI also verifies byte limits, unique cell IDs, links, and text lengths in UTF-16 code units. The schema describes drafts only. The JSON view includes computed fields and has a different shape.
+
+## Separate delivery from acceptance
+
+Suppose a library passes its tests and two applications use it. Keep a claim for the library and one for each application that can change independently. Put the library ID in each application's `needs`. Describe the version and observed behavior in `join`. When one application changes its contract, branch its claim. The other application's evidence still applies to its original inputs. A change to the library claim reopens both dependent judgments. For a single stable recipient, the integration field on one claim can be enough.
+
 ## Read the answer
 
 The [snapshot contract](../../contracts/matrix.ts) separates phase (empty, started, implemented, qualified) from integration (pending, partial, verified, irrelevant). Explain any nonpending integration in `join`, including why an exemption applies. Qualification requires a SHA-256 `proof` digest. Retain its source in the accompanying evidence. Record the scope of reviewed acceptance in `accepted`. A claim completes only while active, qualified, verified or exempt, accepted, and with every hard requirement in `needs` complete. Hard cycles stay blocked. References in `related` carry context.

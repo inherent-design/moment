@@ -23,6 +23,7 @@ Use moment help COMMAND for details. Use moment help all for memory, guidance,
 captures, housekeeping, storage, and operator commands.`;
 const topics={
  matrix:`Inspect recorded claims or prepare a changed snapshot
+  moment matrix schema
   moment matrix check --file PATH [--around CELL] [axis=value ...] [--json]
   moment matrix show --context ID --incident ID --record ID --digest sha256:VALUE [--around CELL] [axis=value ...] [--json]
   moment matrix branch --file PATH --digest sha256:VALUE --cell CELL --claim TEXT
@@ -30,7 +31,8 @@ const topics={
   moment matrix retire --file PATH --digest sha256:VALUE --cell CELL --reason TEXT
   moment matrix restore --file PATH --digest sha256:VALUE --cell CELL --original PATH
 
-Show reads one selected workspace record. Other operations use local input only.
+Schema prints the offline JSON Schema for drafts. Show reads one workspace record.
+Other operations use local input only.
 Drafts print a new JSON snapshot. Save the original separately. None of these
 commands publishes evidence or verifies the underlying claims.`,
   managed:`moment managed status [--context ID | --file PATH] [--json]

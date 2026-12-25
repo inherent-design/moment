@@ -1,0 +1,309 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Moment matrix snapshot v1",
+  "type": "object",
+  "description": "A strict draft snapshot. Run moment matrix check for graph and size checks.",
+  "additionalProperties": false,
+  "properties": {
+    "kind": {
+      "type": "string",
+      "description": "Snapshot format and version.",
+      "const": "moment.matrix/1"
+    },
+    "target": {
+      "type": "object",
+      "description": "Owning workspace and incident.",
+      "additionalProperties": false,
+      "properties": {
+        "systemId": {
+          "type": "string",
+          "description": "System serving the workspace.",
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        "contextId": {
+          "type": "string",
+          "description": "Context holding the record.",
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        "incidentId": {
+          "type": "string",
+          "description": "Incident whose claims are tracked.",
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        }
+      },
+      "required": [
+        "systemId",
+        "contextId",
+        "incidentId"
+      ]
+    },
+    "parent": {
+      "description": "Previous snapshot digest, or null for the first snapshot.",
+      "anyOf": [
+        {
+          "type": "string",
+          "description": "Canonical parent value digest.",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cells": {
+      "description": "Claims that can be checked independently.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "description": "One independently reviewable claim.",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable local ID. Resolve it within this snapshot and its owning incident.",
+            "pattern": "^[a-z][a-z0-9-]{0,47}$"
+          },
+          "claim": {
+            "type": "string",
+            "description": "Outcome a reviewer can check for this scope.",
+            "maxLength": 512,
+            "pattern": "^(?=.*\\S)[^\\x00-\\x1f\\x7f-\\x9f]+$"
+          },
+          "axes": {
+            "type": "object",
+            "description": "Coordinates used for filtering, such as area or recipient.",
+            "minProperties": 1,
+            "maxProperties": 12,
+            "propertyNames": {
+              "type": "string",
+              "description": "Axis name.",
+              "pattern": "^[a-z][a-z0-9-]{0,47}$"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "description": "Coordinate value.",
+              "pattern": "^[a-z][a-z0-9-]{0,47}$"
+            }
+          },
+          "phase": {
+            "type": "string",
+            "description": "Progress on the claim itself. Qualification requires evidence within the stated scope.",
+            "enum": [
+              "empty",
+              "started",
+              "implemented",
+              "qualified"
+            ]
+          },
+          "integration": {
+            "type": "string",
+            "description": "How much of the receiving path works. A partial connection can precede qualification.",
+            "enum": [
+              "pending",
+              "partial",
+              "verified",
+              "irrelevant"
+            ]
+          },
+          "lane": {
+            "type": "string",
+            "description": "Only active claims can complete. Retirement removes tracking detail while preserving its original reference.",
+            "enum": [
+              "active",
+              "deferred",
+              "dropped",
+              "retired"
+            ]
+          },
+          "needs": {
+            "type": "array",
+            "description": "Hard prerequisites. Each must complete before this claim can complete.",
+            "uniqueItems": true,
+            "maxItems": 32,
+            "items": {
+              "type": "string",
+              "description": "Cell ID in this snapshot.",
+              "pattern": "^[a-z][a-z0-9-]{0,47}$"
+            }
+          },
+          "related": {
+            "type": "array",
+            "description": "Useful neighbors. Their acceptance does not gate this claim.",
+            "uniqueItems": true,
+            "maxItems": 32,
+            "items": {
+              "type": "string",
+              "description": "Cell ID in this snapshot.",
+              "pattern": "^[a-z][a-z0-9-]{0,47}$"
+            }
+          },
+          "proof": {
+            "type": "string",
+            "description": "Digest of the supporting evidence. Keep the source available for review.",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "join": {
+            "type": "string",
+            "description": "Describe the recipient, effective version, and observed connection, or why no connection applies.",
+            "maxLength": 512,
+            "pattern": "^(?=.*\\S)[^\\x00-\\x1f\\x7f-\\x9f]+$"
+          },
+          "accepted": {
+            "type": "string",
+            "description": "Scope of the reviewed acceptance. Completion also depends on all hard prerequisites.",
+            "maxLength": 512,
+            "pattern": "^(?=.*\\S)[^\\x00-\\x1f\\x7f-\\x9f]+$"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why tracking is deferred, dropped, or retired.",
+            "maxLength": 512,
+            "pattern": "^(?=.*\\S)[^\\x00-\\x1f\\x7f-\\x9f]+$"
+          },
+          "snapshot": {
+            "type": "string",
+            "description": "Digest of the original snapshot needed to restore retired tracking.",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "id",
+          "claim",
+          "axes",
+          "phase",
+          "integration",
+          "lane",
+          "needs",
+          "related"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "lane": {
+                  "const": "retired"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "snapshot": true
+              },
+              "required": [
+                "snapshot"
+              ]
+            },
+            "else": {
+              "not": {
+                "properties": {
+                  "snapshot": true
+                },
+                "required": [
+                  "snapshot"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "lane": {
+                  "const": "active"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "reason": true
+              },
+              "required": [
+                "reason"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "integration": {
+                  "const": "pending"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "join": true
+              },
+              "required": [
+                "join"
+              ]
+            }
+          },
+          {
+            "if": {
+              "allOf": [
+                {
+                  "properties": {
+                    "phase": {
+                      "const": "qualified"
+                    }
+                  }
+                },
+                {
+                  "not": {
+                    "properties": {
+                      "lane": {
+                        "const": "retired"
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "then": {
+              "properties": {
+                "proof": true
+              },
+              "required": [
+                "proof"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "accepted": true
+              },
+              "required": [
+                "accepted"
+              ]
+            },
+            "then": {
+              "properties": {
+                "phase": {
+                  "const": "qualified"
+                },
+                "lane": {
+                  "const": "active"
+                },
+                "integration": {
+                  "enum": [
+                    "verified",
+                    "irrelevant"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "required": [
+    "kind",
+    "target",
+    "parent",
+    "cells"
+  ]
+}

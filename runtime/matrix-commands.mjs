@@ -5,6 +5,12 @@ import {createManaged} from './managed.mjs';
 import {matrixView,branchMatrix,recordedMatrix,retireTracking,restoreTracking} from './matrix.mjs';
 
 export async function runMatrixCommand([action,...args]){
+ if(action==='schema'){
+  if(args.length)throw Error('Use moment matrix schema without arguments');
+  const {default:schema}=await import('../contracts/matrix.schema.json',{with:{type:'json'}});
+  console.log(JSON.stringify(schema,null,2));
+  return true;
+ }
  const draft=['branch','retire','restore'].includes(action),file=draft||action==='check';
  const detail=action==='branch'?'--claim':action==='retire'?'--reason':'--original';
  if(!file&&action!=='show')throw Error('Use moment matrix --help');
