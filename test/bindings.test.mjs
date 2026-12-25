@@ -63,7 +63,6 @@ test('unsupported and unresolved contract types fail generation rather than wide
   writeFileSync(join(root,'captures.ts'),readFileSync(new URL('../contracts/captures.ts',import.meta.url)));
   writeFileSync(join(root,'housekeeping.ts'),readFileSync(new URL('../contracts/housekeeping.ts',import.meta.url)));
   writeFileSync(join(root,'cohorts.ts'),readFileSync(new URL('../contracts/cohorts.ts',import.meta.url)));
-  writeFileSync(join(root,'matrix.ts'),readFileSync(new URL('../contracts/matrix.ts',import.meta.url)));
   writeFileSync(join(root,'managed-work.ts'),readFileSync(new URL('../contracts/managed-work.ts',import.meta.url)));
   writeFileSync(path, source.replace('label: string;', 'label: unknown;'));
   assert.throws(() => compileContract(path), /Unsupported boundary type/);
@@ -113,4 +112,14 @@ test('the actual generator refuses stale sources, missing dispatch coverage and 
   const contract=join(directory,'contracts/index.ts'),source=readFileSync(contract,'utf8');
   writeFileSync(contract,source.replace(/export interface ManagedMethods(?: extends [^{]+)? \{/,value=>value+'\n  "workspace_attach": { input: {}; output: {} };'));
   assert.throws(run,/Tool name collision/);
+});
+
+test('matrix additions preserve preview.18 memory output identities and bind the editor schema',()=>{
+  const expected={
+    'memory.read':'1e76a6673b0b59e382593b2fc4e78de61705a42819a2cbae336408fc00b92e80',
+    'memory.assessments.read':'947b5d5956ca9dc74d93683064910094eeecd441837e170a934d3eba5867bf4c'
+  };
+  for(const [id,hash] of Object.entries(expected))
+    assert.equal(catalog.operations.find(op=>op.id===id).outputSchema.ref.digest,'sha256:'+hash);
+  assert(catalog.sources.some(source=>source.path==='contracts/matrix.schema.json'));
 });
