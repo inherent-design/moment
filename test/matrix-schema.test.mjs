@@ -17,8 +17,10 @@ test('matrix editor contract documents strict drafts and rejects invalid local s
   if(ok)matrixView(value);else assert.throws(()=>matrixView(value));
  };
  compare(example,true);
+ const {join,...pending}=cell;
+ compare({...example,cells:[{...pending,integration:'pending'}]},true);
  compare({...example,$schema:'local'},false);
- for(const patch of [{join:undefined},{axes:{}},{id:'Bad'},{claim:' '},{claim:'a\nb'},{phase:'qualified'},{lane:'deferred'},{needs:['other','other']},{accepted:'Premature'},{proof:'bad'},{snapshot:hash},{lane:'retired',reason:'gone'}]){
+ for(const patch of [{integration:'pending'},{reason:'active'},{join:undefined},{axes:{}},{id:'Bad'},{claim:' '},{claim:'a\nb'},{phase:'qualified'},{lane:'deferred'},{needs:['other','other']},{accepted:'Premature'},{proof:'bad'},{snapshot:hash},{lane:'retired',reason:'gone'}]){
   compare(JSON.parse(JSON.stringify({...example,cells:[{...cell,...patch}]})),false);
  }
  for(const patch of [{phase:'qualified',integration:'verified',proof:hash,accepted:'Checked'},{phase:'qualified',lane:'retired',reason:'Archived',snapshot:hash}]){
