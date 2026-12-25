@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {digest} from '../runtime/json.mjs';
-import {matrixView,branchMatrix,recordedMatrix} from '../runtime/matrix.mjs';
+import {matrixView,branchMatrix,recordedMatrix,retireTracking,restoreTracking} from '../runtime/matrix.mjs';
 const target={contextId:randomUUID(),systemId:randomUUID(),incidentId:randomUUID()};
 const row=(id,needs=[],related=[])=>({id,claim:'Verify '+id,phase:'qualified',lane:'active',integration:'verified',axes:{area:id},needs,related,accepted:'Reviewed locally',join:'Installed reader',proof:digest(id)});
 const fixture=()=>({kind:'moment.matrix/1',target,parent:null,cells:[row('ui',['return']),row('return',['intake']),row('intake',[],['other']),row('other')]});
@@ -53,4 +53,40 @@ test('record scope, digest and missing detail fail closed',()=>{
   assert.throws(()=>recordedMatrix(packet,t,id,t===target?digest('stale'):digest(s)));
  }
  assert.throws(()=>recordedMatrix({...packet,records:[]},target,id,digest(s)));
+});
+
+test('retire only completed leaves and restore only against identical transitive dependencies',()=>{
+ const s=fixture(),parent=digest(s);
+ assert.throws(()=>retireTracking(s,parent,'return','still required'));
+ const retired=retireTracking(s,parent,'ui','scope complete');
+ assert.equal(retired.cells[0].proof,undefined);
+ assert.equal(matrixView(retired).cells[0].complete,false);
+ const restored=restoreTracking(retired,digest(retired),'ui',s);
+ assert.deepEqual(restored.cells,s.cells);assert.equal(restored.parent,digest(retired));
+ assert.throws(()=>restoreTracking(retired,parent,'ui',s));
+ assert.throws(()=>restoreTracking(retired,digest(retired),'ui',retired));
+ const independent=branchMatrix(retired,digest(retired),'other','Independent correction');
+ assert.equal(matrixView(restoreTracking(independent,digest(independent),'ui',s)).cells[0].complete,true);
+ const changed=branchMatrix(retired,digest(retired),'intake','New prerequisite');
+ assert.throws(()=>restoreTracking(changed,digest(changed),'ui',s),/Reassess/);
+ const swapped=structuredClone(retired);
+ swapped.cells[0].claim='Different obligation';
+ assert.throws(()=>restoreTracking(swapped,digest(swapped),'ui',s),/differs/);
+});
+
+test('matrix CLI checks and branches local input without claiming a saved result',async()=>{
+ const {spawnSync}=await import('node:child_process');
+ const {fileURLToPath}=await import('node:url');
+ const cli=fileURLToPath(new URL('../runtime/cli.mjs',import.meta.url));
+ const s=fixture(),run=(...args)=>spawnSync(process.execPath,[cli,'matrix',...args],{input:JSON.stringify(s),encoding:'utf8',timeout:10000});
+ const a=run('check','--file','-','area=ui','--json');
+ assert.equal(a.status,0,a.stderr);
+ assert.deepEqual(JSON.parse(a.stdout),matrixView(s,{axes:{area:'ui'}}));
+ const change=run('branch','--file','-','--digest',digest(s),'--cell','intake','--claim','Changed');
+ assert.equal(change.status,0,change.stderr);
+ assert.deepEqual(JSON.parse(change.stdout),branchMatrix(s,digest(s),'intake','Changed'));
+ const bad=run('branch','--file','-','--digest',digest('different'),'--cell','ui','--claim','Changed');
+ assert.equal(bad.status,1);assert.equal(bad.stdout,'');assert.match(bad.stderr,/exact parent/);
+ const none=run('check','--file','-','area=untested');
+ assert.match(none.stdout,/Coverage unknown/);
 });

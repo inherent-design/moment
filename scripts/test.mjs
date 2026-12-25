@@ -33,7 +33,7 @@ finally{process.removeListener('SIGINT',int);process.removeListener('SIGTERM',te
 }
 
 const directory=process.env.MOMENT_TEST_WINDOW;
-if(directory===undefined)await execute();
+if(directory===undefined&&process.env.MOMENT_TEST_ATTEMPT===undefined)await execute();
 else{
  const {observeCheck,checkoutGeneration}=await import('../verification/producer-window.mjs');
  const {digest}=await import('../runtime/json.mjs');

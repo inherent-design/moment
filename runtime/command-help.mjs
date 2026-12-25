@@ -27,8 +27,11 @@ const topics={
   moment matrix show --context ID --incident ID --record ID --digest sha256:VALUE [--around CELL] [axis=value ...] [--json]
   moment matrix branch --file PATH --digest sha256:VALUE --cell CELL --claim TEXT
 
-Show reads one selected workspace record. Check and branch read local input only.
-Branch prints a new JSON snapshot. Save the original separately. None of these
+  moment matrix retire --file PATH --digest sha256:VALUE --cell CELL --reason TEXT
+  moment matrix restore --file PATH --digest sha256:VALUE --cell CELL --original PATH
+
+Show reads one selected workspace record. Other operations use local input only.
+Drafts print a new JSON snapshot. Save the original separately. None of these
 commands publishes evidence or verifies the underlying claims.`,
   managed:`moment managed status [--context ID | --file PATH] [--json]
 Without a selector, check the configured host and hook intake without

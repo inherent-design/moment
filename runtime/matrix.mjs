@@ -24,7 +24,7 @@ function validate(s){
   check(edges(c.needs)&&edges(c.related)&&!c.needs.includes(c.id)&&!c.related.includes(c.id)&&!c.related.some(k=>c.needs.includes(k)),c.id+' has invalid dependencies');
   check(note(c.reason,c.lane!=='active')&&note(c.join,c.integration!=='pending'),c.id+' must explain its lane and integration');
   check(c.lane==='retired'?hash(c.snapshot):c.snapshot===undefined,c.id+' needs the original snapshot digest only for retirement');
-  check(c.proof===undefined?c.phase!=='qualified':hash(c.proof),c.id+' requires a qualification digest');
+  check(c.proof===undefined?c.phase!=='qualified'||c.lane==='retired':hash(c.proof),c.id+' requires a qualification digest');
   check(c.accepted===undefined||(string(c.accepted)&&c.phase==='qualified'&&c.lane==='active'&&['irrelevant','verified'].includes(c.integration)),c.id+' cannot carry this acceptance');
   rows.set(c.id,c);
  }
@@ -89,4 +89,36 @@ export function recordedMatrix(packet,target,id,expected){
  validate(s);
  check(canonical(s.target)===canonical(target)&&digest(s)===expected,'target or snapshot digest differs');
  return s;
+}
+
+// These operations change tracking only. They never release stored evidence.
+export function retireTracking(s,expected,id,reason){
+ const row=matrixView(s).cells.find(c=>c.id===id);
+ check(digest(s)===expected&&row?.complete&&!row.consumers.length&&string(reason),
+  'retirement requires an exact, completed leaf and a reason');
+ const next=structuredClone(s),c=next.cells.find(r=>r.id===id);
+ next.parent=expected;
+ Object.assign(c,{lane:'retired',reason,snapshot:expected,needs:[],integration:'pending'});
+ delete c.accepted;delete c.proof;delete c.join;
+ validate(next);
+ return next;
+}
+
+export function restoreTracking(s,expected,id,original){
+ const rows=validate(s),c=rows.get(id);
+ check(digest(s)===expected&&c?.lane==='retired'&&canonical(original?.target??null)===canonical(s.target),
+  'restore requires the exact retired snapshot and target');
+ const old=validate(original),prior=retireTracking(original,c.snapshot,id,c.reason);
+ check(canonical(prior.cells.find(r=>r.id===id))===canonical(c),'retired claim differs from the original');
+ const todo=new Set(old.get(id).needs);
+ for(const key of todo){
+  check(rows.has(key)&&canonical(old.get(key))===canonical(rows.get(key)),
+   'prerequisite changed. Reassess '+key+' before restoring.');
+  for(const dependency of old.get(key).needs)todo.add(dependency);
+ }
+ const next=structuredClone(s);
+ next.parent=expected;
+ next.cells[next.cells.findIndex(r=>r.id===id)]=structuredClone(old.get(id));
+ validate(next);
+ return next;
 }

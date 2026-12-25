@@ -2,17 +2,18 @@ import {argumentsFor,reportFault} from './commands.mjs';
 import {readJsonInput} from './input.mjs';
 import {inspectHome} from './home.mjs';
 import {createManaged} from './managed.mjs';
-import {matrixView,branchMatrix,recordedMatrix} from './matrix.mjs';
+import {matrixView,branchMatrix,recordedMatrix,retireTracking,restoreTracking} from './matrix.mjs';
 
 export async function runMatrixCommand([action,...args]){
- const file=action==='check'||action==='branch',branch=action==='branch';
+ const draft=['branch','retire','restore'].includes(action),file=draft||action==='check';
+ const detail=action==='branch'?'--claim':action==='retire'?'--reason':'--original';
  if(!file&&action!=='show')throw Error('Use moment matrix --help');
- const {options:o,positionals}=argumentsFor(args,file?(branch?['--file','--digest','--cell','--claim']:['--file','--around']):['--context','--incident','--record','--digest','--around'],['--json']);
+ const {options:o,positionals}=argumentsFor(args,file?(draft?['--file','--digest','--cell',detail]:['--file','--around']):['--context','--incident','--record','--digest','--around'],['--json']);
  const required=k=>{if(!o[k])throw Error('Missing '+k);return o[k];};
  const axes=Object.create(null);
  for(const item of positionals){
   const [k,v,...rest]=item.split('=');
-  if(branch||!v||rest.length||Object.hasOwn(axes,k))throw Error('Use each axis=value once on check or show');
+  if(draft||!v||rest.length||Object.hasOwn(axes,k))throw Error('Use each axis=value once on check or show');
   axes[k]=v;
  }
  let snapshot;
@@ -26,7 +27,13 @@ export async function runMatrixCommand([action,...args]){
   if(!reply.ok){reportFault(reply,o['--json']);return true;}
   snapshot=recordedMatrix(reply.value,target,id,expected);
  }
- if(branch)console.log(JSON.stringify(branchMatrix(snapshot,required('--digest'),required('--cell'),required('--claim'))));
+ if(draft){
+  const expected=required('--digest'),id=required('--cell'),value=required(detail);
+  const next=action==='branch'?branchMatrix(snapshot,expected,id,value):
+   action==='retire'?retireTracking(snapshot,expected,id,value):
+   restoreTracking(snapshot,expected,id,await readJsonInput(value,{maximumBytes:65536}));
+  console.log(JSON.stringify(next));
+ }
  else{
   const view=matrixView(snapshot,{axes,around:o['--around']});
   if(o['--json'])console.log(JSON.stringify(view));

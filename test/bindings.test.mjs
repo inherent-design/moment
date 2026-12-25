@@ -63,6 +63,7 @@ test('unsupported and unresolved contract types fail generation rather than wide
   writeFileSync(join(root,'captures.ts'),readFileSync(new URL('../contracts/captures.ts',import.meta.url)));
   writeFileSync(join(root,'housekeeping.ts'),readFileSync(new URL('../contracts/housekeeping.ts',import.meta.url)));
   writeFileSync(join(root,'cohorts.ts'),readFileSync(new URL('../contracts/cohorts.ts',import.meta.url)));
+  writeFileSync(join(root,'matrix.ts'),readFileSync(new URL('../contracts/matrix.ts',import.meta.url)));
   writeFileSync(join(root,'managed-work.ts'),readFileSync(new URL('../contracts/managed-work.ts',import.meta.url)));
   writeFileSync(path, source.replace('label: string;', 'label: unknown;'));
   assert.throws(() => compileContract(path), /Unsupported boundary type/);

@@ -40,7 +40,14 @@ A missing match means coverage is unknown. Record a known unstarted requirement 
 
 The [snapshot contract](../../contracts/matrix.ts) separates phase (empty, started, implemented, qualified) from integration (pending, partial, verified, irrelevant). Explain any nonpending integration in `join`, including why an exemption applies. Qualification requires a SHA-256 `proof` digest. Retain its source in the accompanying evidence. Record the scope of reviewed acceptance in `accepted`. A claim completes only while active, qualified, verified or exempt, accepted, and with every hard requirement in `needs` complete. Hard cycles stay blocked. References in `related` carry context.
 
-The deferred and dropped lanes require a reason. A retired cell also needs the digest of a preserved snapshot. Check the original against that digest and review current prerequisites before restoring tracking. These lanes cannot satisfy a dependency or release data.
+The deferred and dropped lanes require a reason. A retired cell also needs the digest of a preserved snapshot. Use the tracking commands below for a completed claim with no hard consumers. Keep the original file. Supply the canonical digest printed by check for each input. Restore checks the original and its full prerequisite chain. A changed dependency needs fresh review.
+
+```sh
+moment matrix retire --file complete.json --digest "$complete" --cell cancel --reason "Reviewed and closed" > retired.json
+moment matrix restore --file retired.json --digest "$retired" --cell cancel --original complete.json > restored.json
+```
+
+These lanes cannot satisfy a dependency or release data.
 
 ## Preserve a decision
 

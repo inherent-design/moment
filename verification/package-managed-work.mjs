@@ -102,6 +102,15 @@ export async function qualifyPackagedManagedWork({installed,home,bin,recipient,d
   const read=['matrix','show','--incident',incidentId,'--context',contextId,'--record',id,'--digest',digest(value),'area=intake','--json'];
   const view=JSON.parse(run(bin,read,recipient));
   assert.deepEqual(view,matrixView(snapshot));assert.equal(view.cells[0].complete,false);
+  const complete={...value,cells:[{...value.cells[0],phase:'qualified',integration:'verified',accepted:'Recipient only',proof:digest(evidence)}]};
+  const file=join(root,'matrix-complete.json'),retiredFile=join(root,'matrix-retired.json');
+  writeFileSync(file,JSON.stringify(complete),{flag:'wx'});
+  const retired=JSON.parse(run(bin,['matrix','retire','--file',file,'--digest',digest(complete),'--cell','producer','--reason','Review closed'],recipient));
+  assert.equal(retired.cells[0].snapshot,digest(complete));
+  writeFileSync(retiredFile,JSON.stringify(retired),{flag:'wx'});
+  const restored=JSON.parse(run(bin,['matrix','restore','--file',retiredFile,'--digest',digest(retired),'--cell','producer','--original',file],recipient));
+  assert.deepEqual(restored.cells,complete.cells);
+  assert.deepEqual(JSON.parse(readFileSync(file)),complete);
  }finally{await consumer.close();await transport.close();}
  return {state:process.platform==='darwin'?'automatic-native-retirement-and-current-readback-qualified':'metadata-qualified-native-effect-profile-unavailable',profile:profile.name,files:3,residentMembers:64,maximumGenerationFiles:2,publication:published.current,observed:status.maintenance,consumer:'Actual installed MCP current-head and maintenance readback',limits:['Owned publisher/foreground native port; no primary Codex hook trust, ordinaryA3, escaped-child or remote-provider coverage claimed',...(selected?.limitations??[])]};
 }
