@@ -1297,3 +1297,46 @@ export interface MatrixSnapshot {
  parent:string|null
  cells:MatrixCell[]
 }
+
+/** Read-only CLI projections. Neither format is accepted as a write request. */
+export interface Brief {
+ kind:'moment.brief/1'
+ scope:Required<AttachmentTarget>
+ asOf:Revision
+ incident:{id:Id,revision:Revision,digest:Digest,status:Incident['status']}
+ selection:{
+  kind:'head'|'record'|'choices'|'empty'
+  requested?:Id
+  source?:{id:Id,revision:Revision,digest:Digest,kind:'atom'|'relation'|'incident'|'control'|'work-head'}
+  ids:Id[]
+  total:number
+ }
+ coverage:{state:'covered'|'partial'|'unknown',omitted:number}
+ display:{purpose:string,quote?:string,recordedAction?:string,shortened:boolean}
+ pending:number|null
+ notes:string[]
+ inspect:string
+}
+
+export type MatrixDifference = Exclude<keyof MatrixCell,'id'|'related'>|'added'
+export interface MatrixReviewCell extends MatrixCell {
+ recordedComplete:boolean
+ blockedBy:string[]
+ changed:MatrixDifference[]
+ reuse:'absent'|'uncompared'|'retained'|'elsewhere'|'new'
+ previous?:Pick<MatrixCell,'claim'|'axes'|'needs'|'proof'>
+ recheck?:{path:string[],fields:MatrixDifference[]}
+ blocker?:{path:string[],reason:'local-gates'|'cycle'}
+ question:string
+}
+export interface MatrixReview {
+ kind:'moment.matrix-review/1'
+ target:MatrixSnapshot['target']
+ digest:Digest
+ parent:Digest|null
+ total:number
+ comparison:{relation:'uncompared'|'identical'|'direct-parent'|'other-snapshot',against?:Digest,removed:string[]}
+ support:'unassessed'
+ activity:'unknown'
+ cells:MatrixReviewCell[]
+}

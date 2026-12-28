@@ -62,6 +62,21 @@ test('SDK negotiates legacy and modern revisions and discovers the exact offline
     const describe=name=>listing.tools.find(tool=>tool.name===name).description;
     assert.match(describe('moment_memory_focus'),/work:null.*guidance:\[\]/);
     assert.match(describe('moment_memory_read'),/compareWork/);
+    assert.match(describe('moment_workspace_read'),/continuation membership/);
+    assert.match(describe('moment_managed_status'),/work as an object/);
+    assert.match(f.client.getInstructions(),/moment matrix review/);
+    // The qualified Codex client advertises only the first 250 characters
+    // of the first line for a deferred server, before tool discovery.
+    const [cue]=f.client.getInstructions().split('\n');
+    assert.ok([...cue].length<=250);
+    assert.match(cue,/handoff or pause.*workspace\.attach then workspace\.read/);
+    assert.match(cue,/earlier read can be stale/);
+    assert.match(cue,/Skip this lookup when current evidence is already supplied/);
+    const status=listing.tools.find(tool=>tool.name==='moment_managed_status');
+    const work=status.inputSchema.properties.work;
+    const shape=status.inputSchema.$defs[work.$ref.split('/').at(-1)];
+    assert.equal(shape.type,'object');
+    assert.deepEqual([...shape.required].sort(),['contextId','incidentId','systemId']);
     assert.match(describe('moment_guidance_read'),/historical/);
     assert.match(f.client.getInstructions(),/Discussion, investigation, writing an intent and implementation/);
     assert.match(f.client.getInstructions(),/OUTCOME_UNKNOWN/);
@@ -605,6 +620,7 @@ test('independent return distinguishes ordinary evidence, scoped publication and
  };
  const applicability=async()=>ok(await invoke('managed_status',{contextId,work:target})).workApplicability;
  assert.equal((await applicability()).state,'current');
+ assert.equal((await invoke('managed_status',{contextId,work:incidentId})).error.code,'INVALID_ARGUMENT');
  const startRead=performance.now(),packet=ok(await invoke('workspace_read',resume)),elapsed=performance.now()-startRead;
  const entry=packet.timeline.entries.find(e=>e.ref.id===published.current.id);
  assert.equal(entry.nextAction,'Check the receiving build');
@@ -685,6 +701,9 @@ test('independent return distinguishes ordinary evidence, scoped publication and
  assert.match(unselected.timeline.guidance,/outside the selected incident continuation/);
  await activate([{...limited,actions:limited.actions.filter(action=>action!=='managed.status')}]);
  assert.equal((await invoke('managed_status',{contextId,work:target})).error.code,'FORBIDDEN');
+ const limitedBrief=JSON.parse(show('--brief','--checkout',location,'--json'));
+ assert.equal(limitedBrief.display.recordedAction,undefined);
+ assert.ok(!limitedBrief.selection.ids.includes(published.current.id));
  assert.match(ok(await invoke('workspace_read',{...resume,detailRefs:[published.current]})).timeline.guidance,/outside the selected incident continuation/);
  const preserved=ok(await invoke('workspace_read',{target,detailRefs:[published.current,published.history,ref]}));
  assert.deepEqual(preserved.controls.find(c=>c.ref.id===published.current.id),selected);

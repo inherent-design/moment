@@ -42,6 +42,56 @@ async function fixture(t) {
   return {root,contextId,projectId,systemId,location,domain,write,createIncident,client,managed,delegate,owner};
 }
 
+test('a brief fences one incident on the selected grant, never borrowing a context neighbor',async t=>{
+  const {readBrief}=await import('../runtime/brief.mjs');
+  const f=await fixture(t),{systemId,projectId,contextId,location}=f;
+  const selected=await f.createIncident({purpose:'Inspect only',continuation:[]}),incidentId=selected.ref.id;
+  const work={systemId,projectId,contextId,incidentId},source={systemId,contextId,id:randomUUID()};
+  const document={type:'string'},schema={name:'brief.source',version:'1',digest:digest(document)};
+  await f.write('schema.publish',{schema,document});
+  const body='Do not retry. Preserve the unrelated correction.';
+  await f.write('graph.transact',{changes:[{kind:'record.put',record:{kind:'atom',id:source.id,schema,value:body}}]});
+  const current=async(refId,client=f.managed)=>{
+    const r=await readBrief(client,work,location,refId);assert.equal(r.ok,true,JSON.stringify(r));return r.value;
+  };
+  const empty=await current();
+  assert.equal(empty.selection.kind,'empty');
+  assert.equal(empty.coverage.state,'unknown');
+  assert.ok(!JSON.stringify(empty).includes(body));
+  assert.equal((await readBrief(f.managed,work,location,source.id)).error.code,'NOT_FOUND');
+  await f.write('incident.update',{incidentId,incident:{...selected.value,continuation:[source]},evidence});
+  const delegate=await f.delegate([incidentId],[source]);
+  const choice=await current(undefined,delegate.managed);
+  assert.equal(choice.selection.kind,'choices');assert.deepEqual(choice.selection.ids,[source.id]);
+  assert.equal((await current(source.id,delegate.managed)).display.quote,body);
+  const original=await f.domain('incident.get',{contextId,incidentId});
+  const head={formatVersion:1,work,summary:'Keep the independent correction',state:'open',
+    basis:[{key:'ref:'+systemId+'/'+contextId+'/'+source.id,revision:(await current(source.id)).selection.source.digest}],
+    findings:[],provisional:[],required:[],history:[],pendingOperations:[],nextAction:'Prepare the local check',evidence:{...evidence,sources:[source]}};
+  const saved=await f.write('work.publish',{id:randomUUID(),historyId:randomUUID(),incidentId,expectedIncidentDigest:original.digest,head});
+  const active=await current();
+  assert.equal(active.selection.source.id,saved.current.id);
+  assert.equal(active.display.recordedAction,head.nextAction);
+  assert.equal(active.pending,0);
+  const before=await f.domain('incident.get',{contextId,incidentId});
+  const changed={...before.value,purpose:'Hold the local check. Preserve the correction.'};
+  const crossing=await readBrief({call:async(op,args)=>{
+    if(args.timeline)await f.write('incident.update',{incidentId,incident:changed,evidence});
+    return f.managed.call(op,args);
+  }},work,location);
+  assert.equal(crossing.error.code,'REVISION_CONFLICT');
+  assert.ok(!JSON.stringify(crossing).includes(head.nextAction));
+  const corrected=await current(saved.current.id);
+  assert.equal(corrected.display.purpose,changed.purpose);
+  assert.equal(corrected.display.recordedAction,undefined);
+  assert.match(corrected.notes.join(' '),/different revisions/);
+  const after=await f.domain('incident.get',{contextId,incidentId});
+  assert.equal(corrected.asOf,after.revision);
+  await f.write('incident.update',{incidentId,incident:{...changed,continuation:[source]},evidence});
+  assert.equal((await readBrief(f.managed,work,location,saved.current.id)).error.code,'NOT_FOUND');
+  assert.deepEqual((await f.domain('control.get',{contextId,ref:saved.current})).value,head);
+});
+
 test('the public client routes adapter calls locally and keeps the selected credential',async t=>{
   const f=await fixture(t),{client,contextId,systemId,root}=f;
   const {ref}=await f.createIncident(),hidden=await f.createIncident({purpose:'Other work'});

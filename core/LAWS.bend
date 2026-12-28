@@ -1574,3 +1574,12 @@ law matrix_context_alone:
 
 law matrix_downstream:
   {Core.matrix_revisit(False{}, True{}) == True{} : Bool}
+
+law brief_requires_membership:
+  {Core.brief_action(False{}, True{}, True{}, True{}, True{}) == False{} : Bool}
+
+law brief_holds_pending:
+  {Core.brief_action(True{}, True{}, True{}, False{}, True{}) == False{} : Bool}
+
+law brief_current:
+  {Core.brief_action(True{}, True{}, True{}, True{}, True{}) == True{} : Bool}

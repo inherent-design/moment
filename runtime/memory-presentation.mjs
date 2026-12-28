@@ -29,7 +29,11 @@ export function memoryStatus(packet) {
 }
 
 /** A bounded projection, separate from explicit reads and native context retention. */
-export function memoryMap(packet,maximumBytes) {
+// Use the existing callback and its admitted packet. The return hint replaces
+// the usual introduction, leaving at least the same room for actual evidence.
+const returning='Moment session memory map. Evidence only. Coverage differs from retention. If earlier decisions could change the answer, use workspace.attach then workspace.read. Compare the current incident with the recorded action and pending work. Read a needed original with memory.read or memory.assessments.read. Use memory.focus on a purpose change. Keep ordinary asides in scope.\n';
+
+export function memoryMap(packet,maximumBytes,event) {
   const budget=Math.min(packet.presentation?.maximumBytes??4096,maximumBytes??262144);
   if(!Number.isSafeInteger(budget)||budget<1||budget>262144)fail('INVALID_ARGUMENT','Invalid automatic memory presentation bound');
   const map={kind:'moment-memory-map/1',cacheRevision:packet.cacheRevision,
@@ -61,7 +65,9 @@ export function memoryMap(packet,maximumBytes) {
   if(packet.lastAssessment){detail(()=>map.lastAssessment,'incomingSourceIds',packet.lastAssessment.incomingSourceIds,'lastAssessment.incomingSourceIds');detail(()=>map.lastAssessment,'explanation',packet.lastAssessment.explanation,'lastAssessment.explanation');}
   if(packet.activeAssessment)detail(()=>map.activeAssessment,'incomingSourceIds',packet.activeAssessment.incomingSourceIds,'activeAssessment.incomingSourceIds');
   if(packet.bindings)detail(()=>map,'bindings',packet.bindings,'bindings');
-  const render=()=>preface+canonical(map),fits=()=>Buffer.byteLength(render())<=budget;
+  const restore=event==='SessionStart'&&packet.subscription?.enabled&&
+    (packet.bindings?.work||packet.workingSet?.returnPoint||packet.observedThrough>0);
+  const render=()=>(restore?returning:preface)+canonical(map),fits=()=>Buffer.byteLength(render())<=budget;
   if(!fits())fail('LIMIT_EXCEEDED','Automatic memory metadata exceeds its presentation bound; explicit reads remain available');
   const add=({object:target,key,value,name})=>{
     const object=typeof target==='function'?target():target;if(!object)return false;

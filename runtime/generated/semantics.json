@@ -8,11 +8,11 @@
   "sources": [
     {
       "path": "core/LAWS.bend",
-      "digest": "sha256:5799cd61cfaf8c0cfda23b26194e883591530efe08a31b669180db145266736f"
+      "digest": "sha256:da2850c24619fb29c7c4da0358f7618978c053bc905e24d716f14aa9250aab22"
     },
     {
       "path": "core/PROOF.bend",
-      "digest": "sha256:5f6bf0a36a2f62d98be17a92a4666f5fc5de29236ae671f390fd6e602149ecb5"
+      "digest": "sha256:f9e5e20803d1fcbcf82ccc7ee4e71a31e550cff4273139cce80a2116ca331549"
     },
     {
       "path": "core/accounting.bend",
@@ -80,7 +80,7 @@
     },
     {
       "path": "core/semantics.bend",
-      "digest": "sha256:2d08d8afe9200e0e83e86110b22c990ce001cb772f9feb6ac09ea990e05bc001"
+      "digest": "sha256:de1420515ee4c075591a839976dccc800a340c8230cb2843ec60a31b4cc2371d"
     },
     {
       "path": "core/storage.bend",
@@ -96,7 +96,7 @@
     },
     {
       "path": "proof/ManagedWork.lean",
-      "digest": "sha256:84872cc184e83648f5f7733d7232fe88578a653041685819327be5072c250d3f"
+      "digest": "sha256:90c3221e4e7ad71dca371c17240e1a4fca5d2a04e233f95e7df041ea4970f7bd"
     },
     {
       "path": "proof/Moment.lean",
@@ -112,7 +112,7 @@
     },
     {
       "path": "runtime/semantic-core.mjs",
-      "digest": "sha256:8f1b6771e6542bc61ee319cad2363808e9bbca07a9768e4417cb35176ad2a0f9"
+      "digest": "sha256:9ad5158e9e6891ccafcd72464f09e610017980d5a68786f62265f1dd494d9804"
     },
     {
       "path": "runtime/semantic-manifest.mjs",
@@ -128,7 +128,7 @@
     },
     {
       "path": "scripts/core-correspondence.mjs",
-      "digest": "sha256:66657b8cd9c90aeb76d951b9553dce995b1e9822f1188bc6e5008d3b3fa06f69"
+      "digest": "sha256:1ec50579b431f4026dd48920b6e0ea728f3f9ee3f520b4083c996ebe433b2d9f"
     },
     {
       "path": "scripts/core-tools.mjs",
@@ -149,7 +149,7 @@
   ],
   "output": {
     "path": "runtime/generated/semantics.mjs",
-    "digest": "sha256:e3846e93d0075868067c107f61f592391096d9524dab34219581c4e693fb31d1"
+    "digest": "sha256:5a51b49c7c416287396f3556121ac96fd0e8b0bfb03c2bcb0bcc4c54ff2f951c"
   },
   "claim": "Compiled executable core; proof verdict and native correspondence are separately qualified evidence"
 }

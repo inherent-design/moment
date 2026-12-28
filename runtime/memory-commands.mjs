@@ -44,7 +44,7 @@ function hookOutput(event,packet,maximumBytes) {
   const warning=['unavailable','unknown'].includes(packet.worker?.state)?{systemMessage:'Moment session memory: '+packet.worker.reason}:{};
   const meaningfulFocus=packet.bindings||packet.omittedFields?.includes('/bindings')||packet.workingSet&&(packet.workingSet.purposeKey!=='default'||packet.workingSet.purpose||packet.workingSet.returnPoint||packet.workingSet.basisSourceIds.length);
   if(!packet.entries.length && !packet.gaps.length && !packet.pending.length && !packet.lastAssessment && !meaningfulFocus) return warning;
-  const additionalContext=memoryMap(packet,maximumBytes);
+  const additionalContext=memoryMap(packet,maximumBytes,event.hook_event_name);
   return {...warning,hookSpecificOutput:{hookEventName:event.hook_event_name,additionalContext}};
 }
 export async function handleMemoryHook(event,{runtimeId,sessionId,maximumBytes,codexHome=process.env.CODEX_HOME??join(homedir(),'.codex')}) {

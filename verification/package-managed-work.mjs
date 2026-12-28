@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import Ajv from 'ajv';
+import {execFileSync} from 'node:child_process';
 import {mkdirSync,writeFileSync,readFileSync,realpathSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -72,6 +74,20 @@ export async function qualifyPackagedManagedWork({installed,home,bin,recipient,d
   assert.equal(answer?.ok,true,JSON.stringify(answer?.error));
   assert.equal(answer.value.timeline.entries.find(e=>e.ref.id===published.current.id)?.nextAction,head.nextAction);
   assert.deepEqual(JSON.parse(run(bin,[...show,'--resume','--json'],recipient)),answer);
+  const brief=[...show,'--checkout',project,'--brief'];
+  const checkBrief=new Ajv().compile(JSON.parse(run(bin,['show','--brief','--schema'],recipient)));
+  const readBrief=(...args)=>{
+   const raw=run(bin,[...brief,...args,'--json'],recipient);
+   const value=JSON.parse(raw);
+   assert.ok(checkBrief(value),JSON.stringify(checkBrief.errors));
+   assert.ok(Buffer.byteLength(raw)<=2048);
+   return value;
+  };
+  const currentBrief=readBrief();
+  assert.equal(currentBrief.selection.source.id,published.current.id);
+  assert.equal(currentBrief.display.recordedAction,head.nextAction);
+  assert.equal(currentBrief.asOf,answer.value.context.revision);
+  assert.ok(run(bin,brief,recipient).includes(head.nextAction));
   const preview=[...show,'--checkout',project,'--position'];
   const position=run(bin,preview,recipient);
   assert.ok(position.includes(published.current.id));
@@ -85,9 +101,24 @@ export async function qualifyPackagedManagedWork({installed,home,bin,recipient,d
   const corrected=await consumer.callTool({name:'moment_workspace_read',arguments:{target,includeMessages:false,timeline:{question:'resume'}}});
   assert.equal(corrected.structuredContent?.result?.ok,true,JSON.stringify(corrected));
   assert.match(corrected.structuredContent.result.value.timeline.guidance,/Incident was recorded again after this work head/);
+  const changedBrief=readBrief('--ref',published.current.id);
+  assert.equal(changedBrief.display.recordedAction,undefined);
+  assert.match(changedBrief.notes.join(' '),/different revisions/);
+  assert.ok(!run(bin,brief,recipient).includes(head.nextAction));
   assert.notEqual(run(bin,preview,recipient),position);
   assert.match(run(bin,show,recipient),/Incident was recorded again after this work head/);
   assert.deepEqual(await call('control.get',{contextId,ref:published.current}),originalHead);
+  const ordinary=randomUUID();
+  await write('incident.create',{id:ordinary,incident:{...incident,purpose:'Keep the independent correction',continuation:[source]}});
+  const ordinaryArgs=['show',ordinary,'--context',contextId,'--checkout',project,'--brief'];
+  const choice=JSON.parse(run(bin,[...ordinaryArgs,'--json'],recipient));
+  assert.equal(choice.selection.kind,'choices');assert.deepEqual(choice.selection.ids,[source.id]);
+  const selectedText=JSON.parse(run(bin,[...ordinaryArgs,'--ref',source.id,'--json'],recipient));
+  assert.ok(checkBrief(selectedText),JSON.stringify(checkBrief.errors));
+  assert.equal(selectedText.display.quote,sourceStored.value.value);
+  assert.equal(selectedText.display.recordedAction,undefined);
+  const ordinaryRead=await consumer.callTool({name:'moment_workspace_read',arguments:{target:{...work,incidentId:ordinary},detailRefs:[source],includeMessages:false}});
+  assert.equal(ordinaryRead.structuredContent.result.value.records[0].record.digest,selectedText.selection.source.digest);
   const editorSchema=JSON.parse(run(bin,['matrix','schema'],recipient));
   assert.equal(editorSchema.properties.kind.const,'moment.matrix/1');
   assert.match(editorSchema.properties.cells.items.properties.needs.description,/prerequisites/);
@@ -108,6 +139,20 @@ export async function qualifyPackagedManagedWork({installed,home,bin,recipient,d
   const complete={...value,cells:[{...value.cells[0],phase:'qualified',integration:'verified',accepted:'Recipient only',proof:digest(evidence)}]};
   const file=join(root,'matrix-complete.json'),retiredFile=join(root,'matrix-retired.json');
   writeFileSync(file,JSON.stringify(complete),{flag:'wx'});
+  const wider={...complete,parent:digest(complete),cells:[{...complete.cells[0],claim:'Verify installed production behavior'}]};
+  const widerFile=join(root,'matrix-expanded.json');
+  writeFileSync(widerFile,JSON.stringify(wider),{flag:'wx'});
+  const review=['matrix','review','--file',widerFile,'--against',file,'--around','producer'];
+  const reviewed=JSON.parse(run(bin,[...review,'--json'],recipient));
+  const checkReview=new Ajv().compile(JSON.parse(run(bin,['matrix','schema','review'],recipient)));
+  assert.ok(checkReview(reviewed),JSON.stringify(checkReview.errors));
+  assert.equal(reviewed.comparison.relation,'direct-parent');
+  assert.equal(reviewed.cells[0].recordedComplete,true);
+  assert.equal(reviewed.cells[0].reuse,'retained');
+  assert.deepEqual(reviewed.cells[0].recheck.fields,['claim']);
+  assert.equal(reviewed.support,'unassessed');
+  assert.match(run(bin,review,recipient),/same evidence/);
+  assert.deepEqual(JSON.parse(readFileSync(widerFile)),wider);
   const retired=JSON.parse(run(bin,['matrix','retire','--file',file,'--digest',digest(complete),'--cell','producer','--reason','Review closed'],recipient));
   assert.equal(retired.cells[0].snapshot,digest(complete));
   writeFileSync(retiredFile,JSON.stringify(retired),{flag:'wx'});
@@ -115,5 +160,34 @@ export async function qualifyPackagedManagedWork({installed,home,bin,recipient,d
   assert.deepEqual(restored.cells,complete.cells);
   assert.deepEqual(JSON.parse(readFileSync(file)),complete);
  }finally{await consumer.close();await transport.close();}
- return {state:process.platform==='darwin'?'automatic-native-retirement-and-current-readback-qualified':'metadata-qualified-native-effect-profile-unavailable',profile:profile.name,files:3,residentMembers:64,maximumGenerationFiles:2,publication:published.current,observed:status.maintenance,consumer:'Actual installed MCP current-head and maintenance readback',limits:['Owned publisher/foreground native port; no primary Codex hook trust, ordinaryA3, escaped-child or remote-provider coverage claimed',...(selected?.limitations??[])]};
+
+ // Drive the shipped callback directly. No native trust change, account,
+ // submitted prompt, or inference is needed to exercise a scoped return.
+ const returning={runtimeId:'codex',sessionId:randomUUID()};
+ const start=()=>JSON.parse(execFileSync(process.execPath,[join(installed,'runtime/managed-hook.mjs')],{
+  cwd:project,env:{...environment,CODEX_HOME:codexHome},encoding:'utf8',timeout:15000,
+  input:JSON.stringify({hook_event_name:'SessionStart',hook_event_id:randomUUID(),session_id:returning.sessionId,cwd:project})
+ }));
+ const excluded=['internal','test','private','unknown'].includes(environment.MOMENT_SESSION_KIND);
+ const first=start();
+ if(excluded)assert.deepEqual(first,{});
+ else{
+ assert.equal(first.hookSpecificOutput?.hookEventName,'SessionStart',JSON.stringify(first));
+ assert.doesNotMatch(first.hookSpecificOutput.additionalContext,/workspace\.attach/);
+ const memory=await call('memory.read',{session:returning,includeWorkingSets:true,maximumBytes:16384});
+ assert.equal(memory.subscription.enabled,true);
+ await call('memory.focus',{session:returning,expectedFocusRevision:memory.focus.revision,idempotencyKey:randomUUID(),
+  action:{kind:'select',purposeKey:'package-return',returnPoint:'Review the corrected handoff.'}});
+ const next=start().hookSpecificOutput;
+ assert.equal(next?.hookEventName,'SessionStart');
+ assert.match(next.additionalContext,/workspace\.attach then workspace\.read/);
+ assert.match(next.additionalContext,/Review the corrected handoff\./);
+ assert.ok(Buffer.byteLength(next.additionalContext)<=4096);
+ await call('memory.configure',{session:returning,expectedRevision:memory.subscription.revision,idempotencyKey:randomUUID(),enabled:false});
+ assert.deepEqual(start(),{});
+ const after=await call('memory.read',{session:returning,maximumBytes:16384});
+ assert.equal(after.observedThrough,0);
+ assert.equal(after.subscription.enabled,false);
+ }
+ return {state:process.platform==='darwin'?'automatic-native-retirement-and-current-readback-qualified':'metadata-qualified-native-effect-profile-unavailable',profile:profile.name,files:3,residentMembers:64,maximumGenerationFiles:2,publication:published.current,observed:status.maintenance,consumer:'Installed MCP, maintenance, corrected brief, ordinary record, changed claim, both offline schemas, and '+(excluded?'excluded hook':'SessionStart return and opt-out'),limits:['Owned publisher/foreground native port; no primary Codex hook trust, ordinaryA3, escaped-child or remote-provider coverage claimed',...(selected?.limitations??[])]};
 }

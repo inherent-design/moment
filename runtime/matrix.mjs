@@ -32,11 +32,21 @@ function validate(s){
  return rows;
 }
 
-// Completion is the least fixed point. A cycle cannot vouch for itself.
-export function matrixView(s,{axes={},around}={}){
- const rows=validate(s),done=new Set();
+export function matrixView(s,options){
+ return selectCells(resolveMatrix(s),options);
+}
+
+export function selectCells(view,{axes={},around}={}){
  check(object(axes)&&Object.entries(axes).every(([k,v])=>key(k)&&key(v)),'requires axis=value labels');
- check(around===undefined||rows.has(around),'has no such neighborhood');
+ check(around===undefined||view.cells.some(c=>c.id===around),'has no such neighborhood');
+ const cells=view.cells.filter(c=>Object.entries(axes).every(([k,v])=>Object.hasOwn(c.axes,k)&&c.axes[k]===v)&&
+  (!around||[c.id,...c.needs,...c.consumers,...c.adjacent].includes(around)));
+ return {...view,cells};
+}
+
+// Completion is the least fixed point. A cycle cannot vouch for itself.
+function resolveMatrix(s){
+ const rows=validate(s),done=new Set();
  for(let size=-1;size!==done.size;){
   size=done.size;
   for(const c of rows.values())if(!done.has(c.id)&&matrixComplete(c.lane==='active',c.phase==='qualified',
@@ -44,16 +54,29 @@ export function matrixView(s,{axes={},around}={}){
  }
  const cells=[];
  for(const c of rows.values()){
-  if(!Object.entries(axes).every(([k,v])=>Object.hasOwn(c.axes,k)&&c.axes[k]===v))continue;
   const consumers=[],adjacent=new Set(c.related);
   for(const d of rows.values()){
    if(d.needs.includes(c.id))consumers.push(d.id);
    if(d.related.includes(c.id))adjacent.add(d.id);
   }
-  if(around&&![c.id,...c.needs,...consumers,...adjacent].includes(around))continue;
   cells.push({...c,complete:done.has(c.id),blockedBy:c.needs.filter(k=>!done.has(k)),consumers,adjacent:[...adjacent]});
  }
  return {target:s.target,digest:digest(s),parent:s.parent,total:rows.size,cells};
+}
+
+// Advance one hard edge per round. The shortest witness survives filtering.
+export function revisitPaths(cells,changed){
+ const paths=new Map();
+ for(;;){
+  const next=[];
+  for(const c of cells){
+   if(paths.has(c.id))continue;
+   const from=c.needs.filter(id=>paths.has(id)).sort()[0];
+   if(matrixRevisit(changed.has(c.id),from!==undefined))next.push([c.id,[c.id,...(paths.get(from)??[])]]);
+  }
+  if(!next.length)return paths;
+  for(const [id,path] of next)paths.set(id,path);
+ }
 }
 
 // Changed obligations withdraw downstream proof and integration decisions.
@@ -61,20 +84,16 @@ export function matrixView(s,{axes={},around}={}){
 export function branchMatrix(s,expected,id,claim){
  const rows=validate(s);
  check(digest(s)===expected&&rows.has(id)&&string(claim)&&claim!==rows.get(id).claim,'requires the exact parent and a changed claim');
- const child=structuredClone(s),seen=new Set();
+ const child=structuredClone(s),affected=revisitPaths(s.cells,new Set([id]));
  child.parent=expected;
- for(let size=-1;size!==seen.size;){
-  size=seen.size;
-  for(const c of child.cells){
-   if(seen.has(c.id)||!matrixRevisit(c.id===id,c.needs.some(k=>seen.has(k))))continue;
-   seen.add(c.id);
-   delete c.accepted;delete c.proof;delete c.join;
-   c.integration='pending';
-   if(c.phase==='qualified')c.phase='implemented';
-   if(c.id===id){
-    c.claim=claim;c.phase='empty';c.lane='active';
-    delete c.snapshot;delete c.reason;
-   }
+ for(const c of child.cells){
+  if(!affected.has(c.id))continue;
+  delete c.accepted;delete c.proof;delete c.join;
+  c.integration='pending';
+  if(c.phase==='qualified')c.phase='implemented';
+  if(c.id===id){
+   c.claim=claim;c.phase='empty';c.lane='active';
+   delete c.snapshot;delete c.reason;
   }
  }
  validate(child);

@@ -3,25 +3,32 @@ import {readJsonInput} from './input.mjs';
 import {inspectHome} from './home.mjs';
 import {createManaged} from './managed.mjs';
 import {matrixView,branchMatrix,recordedMatrix,retireTracking,restoreTracking} from './matrix.mjs';
+import {matrixReview,reviewText} from './matrix-review.mjs';
 
 export async function runMatrixCommand([action,...args]){
  if(action==='schema'){
-  if(args.length)throw Error('Use moment matrix schema without arguments');
+  if(args.length===1&&args[0]==='review'){
+   console.log(JSON.stringify((await import('./view-schemas.mjs')).reviewSchema,null,2));
+   return true;
+  }
+  if(args.length)throw Error('Use moment matrix schema [review]');
   const {default:schema}=await import('../contracts/matrix.schema.json',{with:{type:'json'}});
   console.log(JSON.stringify(schema,null,2));
   return true;
  }
- const draft=['branch','retire','restore'].includes(action),file=draft||action==='check';
+ const draft=['branch','retire','restore'].includes(action),file=draft||action==='check'||action==='review';
  const detail=action==='branch'?'--claim':action==='retire'?'--reason':'--original';
  if(!file&&action!=='show')throw Error('Use moment matrix --help');
- const {options:o,positionals}=argumentsFor(args,file?(draft?['--file','--digest','--cell',detail]:['--file','--around']):['--context','--incident','--record','--digest','--around'],['--json']);
+ const values=draft?['--file','--digest','--cell',detail]:action==='review'?['--file','--around','--against']:['--file','--around'];
+ const {options:o,positionals}=argumentsFor(args,file?values:['--context','--incident','--record','--digest','--around'],['--json']);
  const required=k=>{if(!o[k])throw Error('Missing '+k);return o[k];};
  const axes=Object.create(null);
  for(const item of positionals){
   const [k,v,...rest]=item.split('=');
-  if(draft||!v||rest.length||Object.hasOwn(axes,k))throw Error('Use each axis=value once on check or show');
+  if(draft||!v||rest.length||Object.hasOwn(axes,k))throw Error('Use each axis=value once on check, review or show');
   axes[k]=v;
  }
+ if(o['--file']==='-'&&o['--against']==='-')throw Error('Use standard input for only one snapshot.');
  let snapshot;
  if(file)snapshot=await readJsonInput(required('--file'),{maximumBytes:65536});
  else{
@@ -33,7 +40,12 @@ export async function runMatrixCommand([action,...args]){
   if(!reply.ok){reportFault(reply,o['--json']);return true;}
   snapshot=recordedMatrix(reply.value,target,id,expected);
  }
- if(draft){
+ if(action==='review'){
+  const against=o['--against']?await readJsonInput(o['--against'],{maximumBytes:65536}):undefined;
+  const result=matrixReview(snapshot,{against,axes,around:o['--around']});
+  console.log(o['--json']?JSON.stringify(result):reviewText(result));
+ }
+ else if(draft){
   const expected=required('--digest'),id=required('--cell'),value=required(detail);
   const next=action==='branch'?branchMatrix(snapshot,expected,id,value):
    action==='retire'?retireTracking(snapshot,expected,id,value):

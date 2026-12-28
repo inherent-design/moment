@@ -5706,6 +5706,10 @@ function $matrix_revisit(_changed_0, _hard_consumer_0) {
   return (_changed_0 || _hard_consumer_0);
 }
 
+function $brief_action(_selected_0, _aligned_0, _covered_0, _settled_0, _unique_0) {
+  return $Bool_and(_selected_0, $$Bool_and(_aligned_0, $$Bool_and(_covered_0, $$Bool_and(_settled_0, _unique_0))));
+}
+
 function $String_eq(_a_0, _b_0) {
   return $Cmp_is_eq($$String_order(_a_0, _b_0));
 }
@@ -6902,4 +6906,5 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "composition_fresh": run_lib((a0,a1) => run_loop($composition_fresh_1(a0,a1)), 2),
   "matrix_complete": run_lib((a0,a1,a2,a3,a4) => run_loop($matrix_complete(a0,a1,a2,a3,a4)), 5),
   "matrix_revisit": run_lib((a0,a1) => run_loop($matrix_revisit(a0,a1)), 2),
+  "brief_action": run_lib((a0,a1,a2,a3,a4) => run_loop($brief_action(a0,a1,a2,a3,a4)), 5),
 };

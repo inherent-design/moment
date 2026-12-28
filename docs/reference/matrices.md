@@ -36,6 +36,28 @@ moment matrix check --file work.json --around cancel --json
 
 A missing match means coverage is unknown. Record a known unstarted requirement as empty. Give cells stable IDs. Choose coordinates that affect the decision. Several cells can share coordinates. An exact axis filter intersects its terms. A neighborhood includes direct requirements, consumers, and related cells in either direction. Completion uses the entire selected snapshot before filtering.
 
+## Review the evidence
+
+```sh
+moment matrix review --file work.json
+moment matrix review --file work.json --around cancel --json
+moment matrix schema review > review-v1.schema.json
+```
+
+The example worker catches a cancellation before dispatch. Could the request still commit if cancellation arrives during dispatch? Look for a test that delays the response until after cancellation, then inspect the receiving side. Call the work *qualifiable* once the implementation covers the claim and you can run a test that would expose a failure. In v1, keep `phase` at `implemented` until you verify the result against that claim. Record the actual environment in `join`.
+
+To compare a changed claim, make a second copy called `next.json`. Edit only the claim to cover cancellation during dispatch. Run the comparison in this order.
+
+```sh
+moment matrix review --file next.json --against work.json area=recovery
+```
+
+Follow the review path from the displayed claim to a changed prerequisite. Paths can cross a filter boundary. A path to a blocker ends at an open local decision or repeats a cell in a cycle. The comparison covers snapshots for the same incident. It distinguishes a direct parent by digest from an independent comparison. Cells present only in the comparison file appear separately. Changes to contextual links alone leave hard requirements intact.
+
+A familiar digest deserves a second look when the promise has grown. `retained` means the same cell still cites it. `elsewhere` means a different cell cited it in the comparison file. Even a new digest can describe the wrong build. Check the cited run against the claim and the intended recipient before accepting it.
+
+The `moment.matrix-review/1` response reports the author's gates in `recordedComplete`. Support remains `unassessed` and live activity stays `unknown`. Review reads files offline and leaves them intact. Use `check` to validate a draft, `show` to read one stored snapshot by identity, and `branch` to produce a new draft that withdraws affected decisions.
+
 ## Get help in an editor
 
 Run `moment matrix schema > matrix-v1.schema.json` to save the [draft schema](../../contracts/matrix.schema.json) from the installed package. This works offline without opening a store. Associate the file externally. For example, put the schema in your workspace root and add this to VS Code workspace settings.
@@ -51,7 +73,7 @@ Run `moment matrix schema > matrix-v1.schema.json` to save the [draft schema](..
 }
 ```
 
-Save the example as `work.moment.matrix.json` to use the association. Keep the draft free of extra properties, including `$schema`. The editor can explain fields and flag many structural errors. Run `moment matrix check --file work.moment.matrix.json` to check the actual snapshot. The CLI also verifies byte limits, unique cell IDs, links, and text lengths in UTF-16 code units. The schema describes drafts only. The JSON view includes computed fields and has a different shape.
+Save the example as `work.moment.matrix.json` to use the association. Keep the draft free of extra properties, including `$schema`. The editor can explain fields and flag many structural errors. Run `moment matrix check --file work.moment.matrix.json` to check the actual snapshot. The CLI also verifies byte limits, unique cell IDs, links, and text lengths in UTF-16 code units. Use the draft schema only for drafts. For saved JSON from `review`, associate `review-v1.schema.json` with a distinct filename pattern. The output includes computed fields.
 
 ## Separate delivery from acceptance
 

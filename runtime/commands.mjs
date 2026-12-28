@@ -31,9 +31,12 @@ export function reportFault(result,json) {
 function selection(command,args) {
   try {
     if(command==='show') {
-      const {options,positionals}=argumentsFor(args,['--context','--checkout','--save-position'],['--details','--json','--resume','--position','--snapshot']);
+      const {options,positionals}=argumentsFor(args,['--context','--checkout','--save-position','--ref'],['--details','--json','--resume','--position','--snapshot','--brief']);
       const view=options['--position']||options['--snapshot'];
-      if(view||Object.hasOwn(options,'--checkout')||Object.hasOwn(options,'--save-position')){
+      if(options['--brief']||options['--ref']){
+        if(!options['--brief']||!options['--checkout']||view||options['--save-position']||options['--resume']||options['--details'])
+          throw Error('Use --checkout PATH --brief [--ref ID] [--json] by itself.');
+      }else if(view||Object.hasOwn(options,'--checkout')||Object.hasOwn(options,'--save-position')){
         if(!view||!options['--checkout']||options['--resume']||options['--json']||options['--details']||
            (options['--snapshot']&&(options['--position']||Object.hasOwn(options,'--save-position')))||
            (Object.hasOwn(options,'--save-position')&&!/^sha256:[0-9a-f]{64}$/.test(options['--save-position'])))
@@ -99,6 +102,10 @@ export async function runManagedCommand(args) {
   if(['status','list','start','restart','stop','version','--version','tools'].includes(command))
     return (await import('./operational-commands.mjs')).runOperationalCommand(command,rest);
   if(command!=='show')return false;
+  if(rest.length===2&&rest.includes('--brief')&&rest.includes('--schema')){
+    console.log(JSON.stringify((await import('./view-schemas.mjs')).briefSchema,null,2));
+    return true;
+  }
   const parsed=selection(command,rest);
   if(!parsed)return true;
   const {options,incidentId}=parsed;
@@ -106,6 +113,13 @@ export async function runManagedCommand(args) {
   const home=inspectHome();
   if(!home.registry) {reportFault({ok:false,error:{code:'NOT_FOUND',message:'Selected Moment home has no retained context; select the existing MOMENT_HOME',retry:'never',details:null}},json);return true;}
   const managed=createManaged(),target={systemId:home.registry.systemId,contextId:options['--context'],incidentId};
+  if(options['--brief']){
+    const {readBrief,briefText}=await import('./brief.mjs');
+    const result=await readBrief(managed,target,options['--checkout'],options['--ref']);
+    if(!result.ok)reportFault(result,json);
+    else console.log(json?JSON.stringify(result.value):briefText(result.value));
+    return true;
+  }
   if(options['--checkout']){
     const attached=await managed.call('workspace.attach',{location:options['--checkout'],contextId:target.contextId,incidentId});
     if(!attached.ok){reportFault(attached,false);return true;}

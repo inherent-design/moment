@@ -369,7 +369,7 @@ export class ManagedHost {
   if(this.engine&&['PreToolUse','PostToolUse','Stop','Interrupt'].includes(event.hook_event_name))await this.engine.observe(config,event,session,input.id);
   if(!['SessionStart','UserPromptSubmit'].includes(event.hook_event_name)||!this.allowAutomatic(session))return {accepted:true,session:this.session(config.contextId,session),hookOutput:{}};
   const packet=this.memory.read({session,maximumBytes:262144});
-  return {accepted:true,session:this.session(config.contextId,session),hookOutput:packet.subscription.enabled?{hookSpecificOutput:{hookEventName:event.hook_event_name,additionalContext:memoryMap(packet,4096)}}:{}};
+  return {accepted:true,session:this.session(config.contextId,session),hookOutput:packet.subscription.enabled?{hookSpecificOutput:{hookEventName:event.hook_event_name,additionalContext:memoryMap(packet,4096,event.hook_event_name)}}:{}};
  }
  close(){this.closed=true;this.signals.close();this.intakeSignals.close();clearTimeout(this.intakeRetry);clearImmediate(this.guidancePending);clearImmediate(this.recoveryPending);for(const watcher of this.guidanceWatchers.values())watcher.close();this.guidanceWatchers.clear();this.guidanceQueue.clear();return Promise.allSettled([this.recoveryRunning,this.observationTail].filter(Boolean));}
 }

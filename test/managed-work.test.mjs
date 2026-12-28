@@ -2,7 +2,7 @@ import {workspaceTimeline} from '../runtime/workspace-timeline.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {mkdirSync,renameSync,rmdirSync,writeFileSync,readFileSync,existsSync,realpathSync} from 'node:fs';
+import {mkdirSync,renameSync,rmdirSync,writeFileSync,readFileSync,existsSync,realpathSync,readdirSync,symlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {setup,schema,atom,incident} from './helpers.mjs';
 import {digest,bytesDigest,DomainError} from '../runtime/json.mjs';
@@ -148,8 +148,14 @@ test('actual private attachment enrolls new ordinary sessions, captures only new
  const event={hook_event_name:'SessionStart',session_id:f.session.sessionId,cwd:f.directory};
  const start=await host.observe({id:randomUUID(),configurationDigest:digest(config),event});assert.equal(start.accepted,true);assert.equal(memory.read({session:f.session}).subscription.enabled,true);assert.equal(wakes,0);
  assert.equal(start.session.features.find(x=>x.feature==='memory').observed,false);
+ assert.doesNotMatch(start.hookOutput.hookSpecificOutput.additionalContext,/workspace\.attach/);
  const prompt=await host.observe({id:randomUUID(),configurationDigest:digest(config),event:{...event,hook_event_name:'UserPromptSubmit',prompt:'Retain this new scoped preference.'}});assert.equal(prompt.accepted,true);assert.equal(wakes,1);assert.equal(memory.read({session:f.session}).observedThrough,1);
  assert.equal(prompt.session.features.find(x=>x.feature==='memory').observed,true);
+ assert.doesNotMatch(prompt.hookOutput.hookSpecificOutput.additionalContext,/workspace\.attach/);
+ const back=await host.observe({id:randomUUID(),configurationDigest:digest(config),event});
+ const restored=back.hookOutput.hookSpecificOutput.additionalContext;
+ assert.match(restored,/workspace\.attach then workspace\.read/);
+ assert.ok(Buffer.byteLength(restored)<=4096);assert.equal(wakes,1);
  const tool=await host.observe({id:randomUUID(),configurationDigest:digest(config),event:{...event,hook_event_name:'PreToolUse'}});assert.equal(tool.accepted,true);assert.equal(tool.session.features.find(x=>x.feature==='memory').observed,true,'A later tool event cannot erase actual intake observed under the same native basis');
  const sub=memory.read({session:f.session}).subscription;
  memory.configure({session:f.session,expectedRevision:sub.revision,idempotencyKey:'explicit-off',enabled:false},f.ownerId);
@@ -225,6 +231,32 @@ test('an exhausted existing guidance budget does not block new memory intake or 
  const result=await host.observe({id:randomUUID(),configurationDigest:digest(config),event:{hook_event_name:'UserPromptSubmit',session_id:f.session.sessionId,cwd:f.directory,prompt:'Continue this new input while guidance is held.'}});assert.equal(result.accepted,true);assert.equal(wakes,1);assert.equal(memory.read({session:f.session}).observedThrough,1);assert.deepEqual(readPrivateJson(join(f.directory,'runtime/managed-guidance-budget.json')),budget);assert.equal(Object.keys(f.store.read(f.contextId).controlState.guidanceCaptures??{}).length,0);
 });
 
+
+test('project association refuses missing policy and out-of-scope paths before selecting either routing file',async t=>{
+ const outside=setup(t).directory;
+ for(const enabled of [false,true]){
+  const f=enabled?fixture(t):setup(t),registryPath=join(f.directory,'registry.json');
+  const registry={formatVersion:1,systemId:f.systemId,projects:[]};
+  const initial=JSON.stringify(registry),home={root:f.directory,registry};
+  publishPrivate(registryPath,initial);
+  const location=join(f.directory,'project');symlinkSync(outside,location);
+  const domain=async(method,input)=>{
+   assert.notEqual(method,'checkout.observe');
+   const r=f.call(method,input);assert.ok(r.ok,JSON.stringify(r));return r.value;
+  };
+  const original=f.store.read(f.contextId).context.revision;
+  for(const path of enabled?[outside,location]:[f.directory]){
+   await assert.rejects(registerProject(home,domain,{contextId:f.contextId,expectedRevision:original,
+    idempotencyKey:randomUUID(),expectedRegistryDigest:bytesDigest(readFileSync(registryPath)),
+    project:{id:randomUUID(),label:'Refused project'},location:path,evidence:f.evidence??{method:'Unconfigured',sources:[],artifactDigests:[]}
+   }),{code:'FORBIDDEN'});
+   assert.equal(readFileSync(registryPath,'utf8'),initial);
+   assert.equal(existsSync(join(f.directory,'contexts',f.contextId,'manifest.json')),false);
+   assert.deepEqual(readdirSync(join(f.directory,'runtime','managed-registrations')),[]);
+   assert.equal(f.store.read(f.contextId).context.revision,original);
+  }
+ }
+});
 
 test('project association validates registry CAS before native publication and preserves a partial original retry',async t=>{
  const f=fixture(t),registryPath=join(f.directory,'registry.json'),registry={formatVersion:1,systemId:f.systemId,projects:[]};mkdirSync(join(f.directory,'runtime'));

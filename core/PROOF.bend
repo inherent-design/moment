@@ -1344,3 +1344,12 @@ def Laws.matrix_context_alone():
 
 def Laws.matrix_downstream():
   {==}
+
+def Laws.brief_requires_membership():
+  {==}
+
+def Laws.brief_holds_pending():
+  {==}
+
+def Laws.brief_current():
+  {==}

@@ -10,6 +10,7 @@ Find work
   moment matrix --help
   moment list --context ID [--limit N] [--cursor CURSOR] [--json]
   moment show INCIDENT --context ID [--resume] [--details] [--json]
+  moment show INCIDENT --context ID --checkout PATH --brief [--ref ID] [--json]
   moment show INCIDENT --context ID --checkout PATH --position [--save-position sha256:DIGEST]
   moment show INCIDENT --context ID --checkout PATH --snapshot
 
@@ -23,15 +24,19 @@ Use moment help COMMAND for details. Use moment help all for memory, guidance,
 captures, housekeeping, storage, and operator commands.`;
 const topics={
  matrix:`Inspect recorded claims or prepare a changed snapshot
-  moment matrix schema
+  moment matrix schema [review]
   moment matrix check --file PATH [--around CELL] [axis=value ...] [--json]
+  moment matrix review --file PATH [--against PRIOR] [--around CELL] [axis=value ...] [--json]
   moment matrix show --context ID --incident ID --record ID --digest sha256:VALUE [--around CELL] [axis=value ...] [--json]
   moment matrix branch --file PATH --digest sha256:VALUE --cell CELL --claim TEXT
 
   moment matrix retire --file PATH --digest sha256:VALUE --cell CELL --reason TEXT
   moment matrix restore --file PATH --digest sha256:VALUE --cell CELL --original PATH
 
-Schema prints the offline JSON Schema for drafts. Show reads one workspace record.
+Schema prints the offline JSON Schema for drafts or review output.
+Review compares hard prerequisites and reused proof before filtering.
+Recorded gates alone cannot establish evidence quality or runtime activity.
+Show reads one workspace record.
 Other operations use local input only.
 Drafts print a new JSON snapshot. Save the original separately. None of these
 commands publishes evidence or verifies the underlying claims.`,
@@ -55,12 +60,17 @@ The default is 8 rows. Request 1 to 100. To continue, use value.nextCursor
 from --json with the same context. Labels are previews. Read the full purpose
 with moment show INCIDENT --context ID.`,
   show:`moment show INCIDENT --context ID [--resume] [--details] [--json]
+  moment show INCIDENT --context ID --checkout PATH --brief [--ref ID] [--json]
+  moment show --brief --schema
   moment show INCIDENT --context ID --checkout PATH --position [--save-position sha256:DIGEST]
   moment show INCIDENT --context ID --checkout PATH --snapshot
 Read one purpose, completion criteria, and available continuation. This
 domain read can start Moment. Inspect omittedRefs in --json before relying
 on missing details. Use --resume for the selected timeline index, then
 omit --resume for the original bodies. Reading work does not activate a goal.
+Use --brief for a 2 KiB return view. Select a current reference with --ref.
+Check omissions and pending operations before acting. --brief --schema
+prints the offline JSON Schema for a successful brief without reading a store.
 Preview a registered checkout’s recorded position or inspect a snapshot with
 evidence links. To save a separate version in the current directory, repeat
 --position with --save-position and the digest from the final comment.`,

@@ -58,6 +58,8 @@ Begin ordinary recovery with `workspace.attach` using the known project location
 
 `workspace.attach` is a read-only adapter operation. It accepts optional explicit project, location, context, and incident selectors and returns an `AttachmentResult`. Selection order is explicit context/incident, an explicit project association, then an explicit canonical location/Git worktree association or a trusted host assignment. The bridge's own launch directory is never assumed to be the agent's active project. Without a usable selector/assignment, return `needs_selection`; do not scan the host or guess from window focus. Origins remain hints. Shared launch directory, project identity, containment, and authority stay distinct. Known clone/move handling reuses [project discovery](storage.md#project-identity); unresolved alternatives are never merged. If selectors disagree, refuse them rather than applying a preferred subset.
 
+To associate a new checkout, the local operator first needs an enabled managed policy with a read root covering the absolute location and its resolved path. Use `moment agents workspace.register` for the request contract. Retain the exact registry digest, context revision, and request key. An absent policy or a path outside its read roots now stops registration before either routing file changes. The native checkout observation still verifies root identity and Git metadata. On `OUTCOME_UNKNOWN` preserve the original request and the reported journal. Inspect both routing files and the checkout before reconciling that same request. Starting another registration could obscure a partial selection.
+
 A location should identify an associated repository or worktree. A container holding several repositories need not be associated itself; lack of a match there does not establish that its individual projects lack Moment context. Supply the actual project location when the task identifies one. Shared launch directories do not choose an incident, and several saved incidents are legitimate alternatives rather than evidence that work has started or stopped.
 
 Read only candidate contexts allowed by the selected credential bindings and current policy. Filter unauthorized alternatives before counting candidates or reporting ambiguity; explicit inaccessible IDs return `NOT_FOUND`. `incident.list` is a new kernel read: it requires its action and applies current `incident.get` admission and incident scope to each row before pagination, including historical pages. Status filters intersect; an explicitly empty set matches nothing. Use existing encrypted, principal/grant/query/snapshot-bound cursors and 1–100 limits. No hidden counts or other actors' mailboxes are returned. Previously saved policy is not expanded during an upgrade; missing authority produces an actionable refusal. Owner-authorized policy updates continue through existing publication/activation.
@@ -81,6 +83,8 @@ The installed `moment.continuity` directive version `10` carries the [goal-hando
 When a build rollout is authorized, coordinate the service and its clients: a new bridge refuses an older service, and a cached older bridge refuses a new service. Confirm the discovered catalog and an actual selected read after refreshing, rather than treating a reload acknowledgment as sufficient evidence. Isolated protocol-only checks on Codex 0.169.0 found that unchanged MCP configuration retains its existing bridges across reload and a subsequent turn. Changing the generated `MOMENT_CATALOG_REVISION` environment value and calling `config/mcpServer/reload` replaced the bridges of two existing idle threads without restarting their app-server. The marker carries the catalog digest as a discovery revision, not permission or a security boundary. Those observations do not establish behavior during active work. Hooks use a separate retained thread snapshot. A later zero-inference owned 0.169.0 probe qualified `config/batchWrite` with `edits: []` and `reloadUserConfig: true`: an existing thread then reported the changed hook metadata, without a process restart. This refresh preserves native trust requirements; it does not itself trust a changed hook or prove execution. Earlier tests found that MCP reload and unsubscribe/resume did not refresh an existing thread's disabled hook set, while an owned app-server restart and same-thread resume loaded the new untrusted definition. Coordinate an initial hook rollout and review definitions through the native hook browser; a successful inventory lookup is not proof that hooks executed. See [verification](../development/verification.md#read-packing-candidate-evidence) for the controlled case and limits.
 
 ### Reuse verified instructions
+
+The first line of the MCP server instructions carries the return cue. Codex 0.180.0 can advertise only the first 250 characters of that line for a deferred namespace. Full tool descriptions arrive separately. For `managed.status`, pass `work` as an object with `systemId`, `contextId`, `incidentId`, and optionally `projectId`. If a client displays a different type, check the loaded contract with `moment agents managed.status`. Keep the caller's existing permissions.
 
 A client holding the exact current instruction text may send its UTF-8 SHA-256 digest as `knownDirectiveDigest` on `workspace.read`. Compute it over the text alone, including any final newline. For a single matching directive, `instructions` contains `reusedDigest` and `directives`. The caller supplies its retained text locally. If the text is missing, omit the digest and request the packet again. A different valid digest returns the full text when it fits. Invalid digests fail input validation.
 
@@ -179,6 +183,10 @@ The managed candidate separates current memory subscription from explicit sessio
 
 ### Native hook intake
 
+On an enabled ordinary session, `SessionStart` can add a return reminder to an existing memory map when it carries a work binding, a return point, or previously observed input. The reminder uses the same 4 KiB budget. It asks the reader to check the current decision when earlier work matters. New sessions without that evidence and ordinary prompt submissions keep the usual introduction. An explicit opt-out suppresses the map. No hook reads an incident to produce this reminder.
+
+On a handoff, pause, or interrupted action, an earlier read can be stale. Check for a later decision before acting unless the user or the current context already supplies sufficient evidence. For example, a passing producer check cannot show that an application imported the result. Inspect the application's receipt for the correct revision and preserve independent corrections.
+
 A callback has one second to wait for admission, including both writer contention and a full queue. The queue holds at most 64 events and 8 MiB. Waiting releases the writer reservation. When the counter changes hands rapidly, waiting publishers check more often for openings. The recovery worker also retries brief contention early so it can free queue slots. These checks never grant entry. Only the writer reservation does. Once publication starts, the callback never submits the event a second time. A pre-admission timeout means this callback was not saved. It cannot appear as a retained event in a later status response.
 
 Current writers reserve a private, empty `.admission.sqlite` file with a process-scoped SQLite write transaction. The operating system releases the reservation when a writer exits. The file is expected to remain. Keep that file, the counter, and the event journal together. An old `.writer` directory still blocks admission. Age and an empty directory cannot prove that an old writer has exited.
@@ -200,6 +208,26 @@ Keep test configuration, state, workspace, transport, child processes and authen
 ## Recover a decision
 
 Run `moment show INCIDENT --context ID` for the purpose, completion criteria, ordinary records, and recorded next actions from selected work heads. Add `--json` for the packet, including controls and history references. Add `--resume` to request the same index as `workspace.read` with `timeline.question` set to `resume`. This reads the selection without starting work. The CLI uses the explicit incident and context. For a checkout, verify the project and caller with `workspace.attach` first.
+
+### Read a brief
+
+From a registered checkout, use the incident and context IDs returned by attachment.
+
+```sh
+moment show "$incident" --context "$context" --checkout . --brief
+moment show "$incident" --context "$context" --checkout . --brief --ref "$record" --json
+moment show --brief --schema > brief-v1.schema.json
+```
+
+The brief fits in 2 KiB, including its final newline. Check the project, incident, context revision, coverage, and pending operations first. If the return lists several references, use the full `show --json` packet to choose a current ID. An explicit `--ref` can quote a text record. A historical reference outside the current continuation is refused.
+
+A recorded next action appears only for a single aligned open work head with complete coverage and no unsettled work or conflicting selection. A saved history entry from that same publication can accompany it. A shortened brief always withholds the action. Pending work can be unknown. Inspect the original and confirm the decision, checkout, and permissions before acting. For an uncertain write, check the receiving system before considering a retry. Keep independent commitments in view.
+
+The command attaches the checkout, reads the selected incident without messages, and checks the revision again. A conflicting response or lost grant discards the result. Refresh the selection with the same caller. A successful `--json` result is a `moment.brief/1` object. The last command exports its schema offline. Associate saved results by filename and keep the protocol payload unchanged.
+
+MCP callers use `workspace.attach` and `workspace.read` directly. Check the current continuation, omissions, and conflicts before relying on a retrieved original. Use the original records for detail beyond the brief. A hook reminder or a tool description cannot establish that the reader saw or applied this decision.
+
+### Preview a position or snapshot
 
 For a registered checkout, preview the recorded position from a private directory. The checkout identifies the project. The directory where you run the command receives the file only when you explicitly save.
 

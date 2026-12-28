@@ -22,6 +22,8 @@ Managed host adoption is an explicit owner operation. Under that adopted policy,
 
 At a clear user-directed purpose or canonical goal change, inspect `memory.read` with `includeWorkingSets`, then use `memory.focus` to select or reuse a stable purpose and preserve the old return point. Ordinary asides keep the current set. Use actual redirecting `basisSourceIds` when intake already targeted the old set. Focus changes neither enrollment nor the native goal and cannot retarget late assessments. Use `memory.assessments.read` for consequential selection evidence and omitted incoming originals. Automatic maps expose a small view; retrieve needed meaning before acting. A validated work/guidance binding establishes authorized identity and bytes, not inspection or adoption. Follow [memory continuity](docs/development/memory-continuity.md) for origins and historical qualifications.
 
+When returning to a recorded decision, check the current continuation and pending effects before acting on a saved next step. Use a [brief](docs/reference/managed-integration.md#read-a-brief) for a registered checkout. When a requirement changes, [review the affected claims](docs/reference/matrices.md#review-the-evidence). Separate a producer's passing check from acceptance by each affected recipient. A self-contained question can need neither read.
+
 ## Task state and storage
 
 Keep runnable intents, the sole-writer checkpoint and selected captures in the [central store](docs/reference/storage.md), normally `~/.moment/`. Do not create `.moment`, `.git/goals` or duplicate task metadata in touched repositories. Repository goal templates are reference material. Never load all historical incidents just to begin a task.

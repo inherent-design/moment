@@ -106,7 +106,15 @@ try {
       const status=await native.call('mcpServerStatus/list',{threadId,serverName:'moment'});last=status.data.find(server=>server.name==='moment');
       if(last && Object.keys(last.tools).length===expected.length){
         assert.deepEqual(Object.values(last.tools).map(tool=>tool.name).sort(),expected);
-        assert.equal(last.serverInfo.name,'moment');return {toolCount:expected.length,runtimeStatus:last.runtimeStatus,serverInfo:last.serverInfo};
+        const statusTool=last.tools.moment_managed_status;
+        assert.match(statusTool.description,/work as an object/);
+        assert.match(last.tools.moment_workspace_read.description,/continuation membership/);
+        const schema=statusTool.inputSchema,work=schema.properties.work;
+        const shape=work.$ref?schema.$defs[work.$ref.split('/').at(-1)]:work;
+        assert.equal(shape.type,'object');
+        assert.deepEqual([...shape.required].sort(),['contextId','incidentId','systemId']);
+        assert.equal(last.serverInfo.name,'moment');
+        return {toolCount:expected.length,runtimeStatus:last.runtimeStatus,serverInfo:last.serverInfo,managedWorkType:shape.type};
       }
       await new Promise(resolve=>setTimeout(resolve,100));
     }

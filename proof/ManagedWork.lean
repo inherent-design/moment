@@ -113,6 +113,79 @@ theorem joined_dependencies_are_both_required (a b actual : List Version) :
     fresh (a ++ b) actual = (fresh a actual && fresh b actual) := by simp [fresh, List.all_append]
 theorem missing_version_refuses (k r : String) : fresh [⟨k,r⟩] [] = false := rfl
 
+/-- Independent truth conditions. The native port supplies the observations. -/
+def matrixComplete (active qualified joined accepted ready : Bool) : Bool :=
+  decide (active = true ∧ qualified = true ∧ joined = true ∧ accepted = true ∧ ready = true)
+
+def matrixRevisit (changed hard : Bool) : Bool := decide (changed = true ∨ hard = true)
+
+def briefAction (member aligned covered settled unique : Bool) : Bool :=
+  ![member, aligned, covered, settled, unique].contains false
+
+theorem completion_iff (a q j x r : Bool) :
+    matrixComplete a q j x r = true ↔ a = true ∧ q = true ∧ j = true ∧ x = true ∧ r = true := by
+  simp [matrixComplete]
+
+theorem revisit_iff (c h : Bool) : matrixRevisit c h = true ↔ c = true ∨ h = true := by
+  simp [matrixRevisit]
+
+theorem brief_action_iff (m a c s u : Bool) :
+    briefAction m a c s u = true ↔ m = true ∧ a = true ∧ c = true ∧ s = true ∧ u = true := by
+  cases m <;> cases a <;> cases c <;> cases s <;> cases u <;> decide
+
+section Closure
+
+variable {n : Nat} {gates : Fin n → Prop} {needs : Fin n → Fin n → Prop}
+
+/-- A finite derivation must bottom out, even for a cyclic graph. -/
+inductive Supported (gates : Fin n → Prop) (needs : Fin n → Fin n → Prop) : Fin n → Prop
+  | intro {i} : gates i → (∀ j, needs i j → Supported gates needs j) → Supported gates needs i
+
+/-- Each newly admitted row extends the earlier set in any scan order. -/
+inductive Admissions (gates : Fin n → Prop) (needs : Fin n → Fin n → Prop) : List (Fin n) → Prop
+  | start : Admissions gates needs []
+  | add {i seen} : Admissions gates needs seen → i ∉ seen → gates i →
+      (∀ j, needs i j → j ∈ seen) → Admissions gates needs (i :: seen)
+
+theorem admissions_sound {seen : List (Fin n)} (run : Admissions gates needs seen) :
+    ∀ i ∈ seen, Supported gates needs i := by
+  induction run with
+  | start => simp
+  | add _ _ localGates prior ih =>
+    intro i hi
+    rcases List.mem_cons.mp hi with rfl | old
+    · exact .intro localGates (fun j edge => ih j (prior j edge))
+    · exact ih i old
+
+theorem stabilized_iff {seen : List (Fin n)} (run : Admissions gates needs seen)
+    (stable : ∀ i, gates i → (∀ j, needs i j → j ∈ seen) → i ∈ seen) (i : Fin n) :
+    i ∈ seen ↔ Supported gates needs i := by
+  refine ⟨admissions_sound run i, ?_⟩
+  intro h
+  induction h with
+  | intro localGates _ ih => exact stable _ localGates ih
+
+/-- Every growing pass adds at least one distinct row. Count the additions. -/
+theorem admissions_bounded {seen : List (Fin n)} (run : Admissions gates needs seen) :
+    seen.length ≤ n := by
+  suffices h : ∀ pool : List (Fin n), (∀ i ∈ seen, i ∈ pool) → seen.length ≤ pool.length by
+    simpa using h (List.finRange n) (fun i _ => List.mem_finRange i)
+  induction run with
+  | start => simp
+  | @add i seen _ fresh _ _ ih =>
+    intro pool included
+    have found := included i (by simp)
+    have smaller := ih (pool.erase i) (by
+      intro j hj
+      have diff : j ≠ i := by intro eq; subst j; exact fresh hj
+      exact (List.mem_erase_of_ne diff).mpr (included j (List.mem_cons_of_mem _ hj)))
+    have nonempty := List.length_pos_of_mem found
+    rw [List.length_erase_of_mem found] at smaller
+    rw [List.length_cons]
+    omega
+
+end Closure
+
 def versionSets : List (List Version) := [[],[⟨"a","1"⟩],[⟨"a","2"⟩],[⟨"b","1"⟩],
   [⟨"a","1"⟩,⟨"b","1"⟩],[⟨"a","1"⟩,⟨"a","2"⟩]]
 
@@ -154,7 +227,11 @@ def modelCases : IO Unit := do
     IO.println s!"case|managedCollectible|{m}|{collectible (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4) (flag m 5)}"
     IO.println s!"case|managedReopen|{m}|{reopen (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4) (flag m 5)}"
     IO.println s!"case|managedAdmission|{m}|{admission (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4) (flag m 5)}"
+  for m in List.range 4 do
+    IO.println s!"case|matrixRevisit|{m}|{matrixRevisit (flag m 0) (flag m 1)}"
   for m in List.range 32 do
+    IO.println s!"case|matrixComplete|{m}|{matrixComplete (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
+    IO.println s!"case|briefAction|{m}|{briefAction (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
     IO.println s!"case|managedHandoff|{m}|{handoff (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
 
 end Moment.Managed
@@ -195,3 +272,9 @@ end Moment.Managed
 
 #print axioms Moment.Managed.joined_dependencies_are_both_required
 #print axioms Moment.Managed.missing_version_refuses
+#print axioms Moment.Managed.completion_iff
+#print axioms Moment.Managed.revisit_iff
+#print axioms Moment.Managed.brief_action_iff
+#print axioms Moment.Managed.admissions_sound
+#print axioms Moment.Managed.stabilized_iff
+#print axioms Moment.Managed.admissions_bounded

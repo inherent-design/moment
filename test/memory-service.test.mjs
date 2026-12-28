@@ -117,6 +117,7 @@ test('a working set binds existing work without adopting a project or enabling a
   assert.equal((await client.call('memory.configure',{session:s,expectedRevision:0,idempotencyKey:'bind-hook-on',enabled:true})).ok,true);
   const restored=await nativeHook(root,s,{session_id:s.sessionId,hook_event_name:'SessionStart',source:'resume'},t);assert.equal(restored.code,0,restored.stderr);
   const text=JSON.parse(restored.stdout).hookSpecificOutput?.additionalContext;assert.ok(text,'A default working set with a real work binding is meaningful focus');
+  assert.match(text,/workspace\.attach then workspace\.read/);
   const map=JSON.parse(text.slice(text.indexOf('\n')+1));assert.deepEqual(map.bindings.work.target,target);assert.ok(Buffer.byteLength(text)<=4096);
 });
 

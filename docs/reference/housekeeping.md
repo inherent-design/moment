@@ -130,7 +130,9 @@ From a clean Moment checkout, select a private directory outside the checkout an
 ```sh
 window=$(mktemp -d)
 window=$(cd "$window" && pwd -P)
-MOMENT_TEST_WINDOW="$window" MOMENT_TEST_ATTEMPT="$(node -p 'crypto.randomUUID()')" pnpm test test/matrix.test.mjs
+attempt=$(node -p 'crypto.randomUUID()')
+printf 'Test window %s\nAttempt %s\n' "$window" "$attempt"
+MOMENT_TEST_WINDOW="$window" MOMENT_TEST_ATTEMPT="$attempt" pnpm test test/matrix.test.mjs
 node runtime/cli.mjs housekeeping intake --directory "$window"
 ```
 

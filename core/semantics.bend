@@ -1517,3 +1517,8 @@ def matrix_complete(active: Bool, qualified: Bool, joined: Bool, accepted: Bool,
 
 def matrix_revisit(changed: Bool, hard_consumer: Bool) -> Bool:
   Bool.or(changed, hard_consumer)
+
+# A receipt licenses a quotation only. Source currency and permission to act
+# are separate decisions outside the return view.
+def brief_action(selected: Bool, aligned: Bool, covered: Bool, settled: Bool, unique: Bool) -> Bool:
+  Bool.and(selected, Bool.and(aligned, Bool.and(covered, Bool.and(settled, unique))))

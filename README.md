@@ -23,7 +23,9 @@ The default store is `~/.local/share/moment/`, with `~/.moment/` as its user-fac
 
 ## Review a handoff
 
-When several outcomes can change independently, use a [matrix draft](docs/reference/matrices.md) to see which checks still apply. Try `moment matrix check --file work.json` with the linked example. Run `moment matrix schema` for field descriptions and editor validation. Both work before you start the service.
+The library passed. Did the app that uses it pass too? Try the [matrix example](docs/reference/matrices.md#check-a-draft) before starting the service. Save it as `work.json`, then run `moment matrix review --file work.json`. You'll see what the author recorded, what still blocks the claim, and a question to take back to the evidence.
+
+Returning to a registered checkout? Use a [brief](docs/reference/managed-integration.md#read-a-brief) to see whether the saved next step still belongs to the current decision.
 
 ## Check a running installation
 
@@ -33,6 +35,7 @@ When several outcomes can change independently, use a [matrix draft](docs/refere
 | Selected home, instance, and installed and loaded catalogs | `moment status --details` |
 | Hook intake on the configured host | `moment managed status` |
 | Active and resting work on a running service | `moment list --context ID` |
+| Recorded next step for this checkout | `moment show INCIDENT --context ID --checkout . --brief` |
 | One full purpose and its continuation | `moment show INCIDENT --context ID` |
 | Review the selected timeline before resuming | `moment show INCIDENT --context ID --resume` |
 
@@ -87,6 +90,8 @@ The indexed foreground cohort operator streams a fixed selection through bounded
 ## Coordinate experiments
 
 Use `moment housekeeping record` to retain a compact outcome and resumption package, and `moment housekeeping read` to recover it. `acquire` and `release` coordinate declared readers/writers or capacity; they do not grant file access or cleanup permission. `moment housekeeping status --json` reports current component state and recovery obligations and may start the matching service.
+
+If a test appears to be missing, [inspect its launcher receipts](docs/reference/housekeeping.md#review-a-local-producer-window) with `moment housekeeping intake --directory PATH`. This works offline for launchers that recorded a window. An empty window leaves the outcome unknown.
 
 The operator profile also exposes explicit verification and sealed-producer enrollment. Background preparation, execution, and producer families each need their own configuration and current admission. Package updates do not enable them or rebind a source-qualified enrollment. See [housekeeping and experiment continuity](docs/reference/housekeeping.md).
 

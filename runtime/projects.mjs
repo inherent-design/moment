@@ -30,14 +30,33 @@ function git(cwd, args) {
   catch { return undefined; }
 }
 
+const inside=(roots,path)=>roots.some(root=>{
+ const part=relative(root,path);
+ return !isAbsolute(part)&&part!=='..'&&!part.startsWith('..'+sep);
+});
+function checkoutPath(location,aliases,fits){
+ if(!isAbsolute(location)||!inside(aliases,location)&&!fits(location))fail('FORBIDDEN','Checkout location is outside admitted roots');
+ const selected=realpathSync(location);
+ if(!fits(selected))fail('FORBIDDEN','Checkout alias resolves outside admitted roots');
+ if(!lstatSync(selected).isDirectory())fail('IDENTITY_CONFLICT','Checkout location must be a directory');
+ return selected;
+}
+
+// A new association must fit the selected policy before publishing routing
+// metadata. The native observer still checks the stored root identities.
+export function projectLocation(location,policy){
+ if(!policy?.enabled)fail('FORBIDDEN','Project association requires an enabled managed policy with a read root for this checkout');
+ const aliases=policy.roots.filter(root=>root.read).map(root=>root.path);
+ if(!inside(aliases,location))fail('FORBIDDEN','Checkout observation is outside the admitted read roots');
+ const roots=aliases.map(root=>realpathSync(root));
+ return checkoutPath(location,aliases,path=>inside(roots,path));
+}
+
 /** Bounded metadata-only observation. Qualify .git/commondir destinations before
  * letting Git follow them; a registered read root is not a global FS grant. */
 export function observeCheckoutLocation(location,readRoots,{aliases=readRoots}={}){
- const roots=readRoots.map(path=>resolve(path));
- const fits=path=>roots.some(root=>{const part=relative(root,path);return !isAbsolute(part)&&part!=='..'&&!part.startsWith('..'+sep);});
- const logical=aliases.some(root=>{const part=relative(resolve(root),resolve(location));return !isAbsolute(part)&&part!=='..'&&!part.startsWith('..'+sep);});
- if(!isAbsolute(location)||!fits(resolve(location))&&!logical)fail('FORBIDDEN','Checkout location is outside admitted roots');
- const selected=realpathSync(location);if(!fits(selected))fail('FORBIDDEN','Checkout alias resolves outside admitted roots');
+ const fits=path=>inside(readRoots,path);
+ const selected=checkoutPath(location,aliases,fits);
  const identity=path=>{const s=lstatSync(path,{bigint:true});if(!s.isDirectory()||s.isSymbolicLink())fail('IDENTITY_CONFLICT','Checkout metadata directory is not a real directory');return {device:String(s.dev),inode:String(s.ino)};};
  const text=path=>{
   if(!fits(path))fail('FORBIDDEN','Git metadata points outside admitted roots');

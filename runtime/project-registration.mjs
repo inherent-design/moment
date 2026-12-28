@@ -1,5 +1,6 @@
 import {mkdirSync,rmdirSync,lstatSync,realpathSync} from 'node:fs';
 import {join,resolve} from 'node:path';
+import {projectLocation} from './projects.mjs';
 import {canonical,digest,bytesDigest,fail,DomainError} from './json.mjs';
 import {readPrivateBytes,readPrivateJson,replacePrivate,publishPrivate} from './private-files.mjs';
 
@@ -25,7 +26,11 @@ export async function registerProject(home,domain,input){
   if(!journal){
    if(current.systemId!==home.registry.systemId||current.formatVersion!==1||!Array.isArray(current.projects))fail('IDENTITY_CONFLICT','Registry identity changed; preserve the selected project request');
    if(bytesDigest(raw)!==input.expectedRegistryDigest)fail('REVISION_CONFLICT','Project registry changed','refresh');
-   const canonicalLocation=realpathSync(input.location);
+   const status=await domain('managed.status',{contextId:input.contextId,maximumBytes:16384,limit:1,sections:[]});
+   if(status.atRevision!==input.expectedRevision)fail('REVISION_CONFLICT','Context changed before association','refresh');
+   const policy=status.policy&&(await domain('control.get',{contextId:input.contextId,ref:status.policy.ref})).value;
+   if(status.policy&&digest(policy)!==status.policy.digest)fail('REVISION_CONFLICT','Managed policy changed before association','refresh');
+   const canonicalLocation=projectLocation(input.location,policy);
    if(current.projects.some(p=>p.id!==input.project.id&&p.locations.some(l=>{try{return realpathSync(l.path)===canonicalLocation;}catch{return resolve(l.path)===canonicalLocation;}})))fail('IDENTITY_CONFLICT','Location is already associated with another project');
    const next=structuredClone(current);let project=next.projects.find(p=>p.id===input.project.id);
    if(!project){project={id:input.project.id,label:input.project.label,locations:[],origins:[],contextIds:[]};next.projects.push(project);}
