@@ -7,7 +7,7 @@ import {NativeLabor} from '../runtime/native-labor.mjs';
 
 function fixture(t,scenario='normal') {
   const root=mkdtempSync(join(tmpdir(),'mcp-')),memory=new SessionMemory(join(root,'memory.sqlite'),randomUUID());
-  const binary=join(root,'codex.mjs');writeFileSync(binary,'#!'+process.execPath+'\n'+readFileSync(new URL('./codex-memory-fixture.mjs',import.meta.url)),{mode:0o700});
+  const binary=join(root,scenario==='lost-interruption'?'codex $HOME checker.mjs':'codex.mjs');writeFileSync(binary,'#!'+process.execPath+'\n'+readFileSync(new URL('./codex-memory-fixture.mjs',import.meta.url)),{mode:0o700});
   const credentialFile=join(root,'access.json'),claims=Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+3600})).toString('base64url');
   writeFileSync(credentialFile,JSON.stringify({tokens:{access_token:'fixture.'+claims+'.signature',account_id:scenario,refresh_token:'UNSELECTED_REFRESH_SENTINEL'}}),{mode:0o600});
   const provider=new CodexMemoryProvider(root,{binary,credentialFile}),session={runtimeId:'native-protocol-fixture',sessionId:randomUUID()};
@@ -170,6 +170,30 @@ test('a lost interruption receipt recovers only from the exact stopped owned rol
   const receipt=f.memory.reconcile(dispatch.id,recovery);assert.equal(receipt.status,'cancelled');await provider.cancelled(dispatch);
   assert.equal(f.memory.active(),undefined);assert.equal(f.memory.read({session:f.session}).gaps[0].status,'cancelled');
   const retained=JSON.parse(readFileSync(path,'utf8'));assert.equal(retained.terminalTurn.status,'interrupted');assert.equal(retained.terminalRecovery.turnId,job.turnId);assert.equal(existsSync(job.instance),false);
+});
+test('a native checker creates private rollout evidence under a shared default mask',async t=>{
+  const f=fixture(t,'lost-interruption');f.observe();
+  const original=process.umask(0o022);
+  try{
+    const dispatch=f.memory.claim(await f.provider.ready());
+    assert.equal(process.umask(),0o022,'The caller keeps its mask');
+    await assert.rejects(f.provider.invoke(dispatch,new AbortController().signal));
+    f.memory.unknown(dispatch.id,'Lost terminal notification.');
+    await f.provider.close();
+    const job=JSON.parse(readFileSync(f.provider.jobPath(dispatch.id),'utf8'));
+    assert.equal(job.state,'completion-unknown');
+    const directory=join(job.instance,'state/sessions/2026/12/11');
+    const rollout=join(directory,'rollout-fixture-'+job.threadId+'.jsonl');
+    assert.equal(statSync(rollout).mode&0o777,0o600);
+    assert.equal(statSync(directory).mode&0o777,0o700);
+    assert.equal(process.umask(),0o022,'The caller still keeps its mask');
+    const provider=new CodexMemoryProvider(f.root,{binary:f.binary,credentialFile:f.credentialFile});t.after(()=>provider.close());
+    const recovery=provider.recover(dispatch);
+    assert.equal(recovery?.kind,'cancelled');
+    assert.equal(provider.native,undefined);
+    assert.equal(f.memory.reconcile(dispatch.id,recovery).status,'cancelled');await provider.cancelled(dispatch);
+    assert.equal(f.memory.read({session:f.session}).gaps[0].status,'cancelled');
+  }finally{process.umask(original);}
 });
 test('lost interrupted notifications settle as cancelled and unblock another session without replay',async t=>{
   const f=fixture(t,'lost-interruption');f.observe();const other={...f.session,sessionId:randomUUID()};

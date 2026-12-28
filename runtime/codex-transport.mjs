@@ -22,7 +22,11 @@ export function retireOwnedCodex(child) {
 
 /** Dedicated child transport. Callers supply only test/provider-owned cwd and state. */
 export async function openCodexTransport({binary,env,workspace,version='unknown',onNotification=()=>{}}) {
-  const child=spawn(binary,['app-server','--listen','stdio://'],{cwd:workspace,env,stdio:['pipe','pipe','pipe']});
+  // Rollout files must be private even when the daemon inherited a permissive
+  // mask. Restrict only this child and keep its PID and pipes across exec.
+  // The program path stays a positional argument, including spaces.
+  const child=spawn('/bin/sh',['-c','umask go-rwx && exec "$@"','moment-checker',binary,
+    'app-server','--listen','stdio://'],{cwd:workspace,env,stdio:['pipe','pipe','pipe']});
   const pending=new Map(),events=new EventEmitter();let sequence=0,buffer=Buffer.alloc(0),closed=false,retirement,failure,stderrBytes=0,refusedRequests=0;
   events.setMaxListeners(0);
   const rejectAll=error=>{failure??=error;for(const waiter of pending.values()){clearTimeout(waiter.timer);waiter.reject(error);}pending.clear();events.emit('failure',error);};

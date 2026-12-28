@@ -385,6 +385,8 @@ Generate the owned entry through Codex in empty staging, then validate the combi
 
 Package installation, saved MCP configuration, the running service, and each client's loaded bridge are separate states. An existing MCP entry contains an absolute CLI path and a catalog revision. Installing another package does not change that entry or replace a running service. A bridge and service with different catalogs refuse the connection; do not bypass that check.
 
+If native memory is waiting for an unknown outcome, review [the checker's retained evidence](integration.md#native-checker-and-activation) with the existing build. A newer launcher cannot settle an earlier dispatch by changing how it creates new files.
+
 Finish or reconcile in-flight operations and pause clients that call Moment before switching builds. Retain their exact uncertain requests and recovery evidence. Inspect the current service with its existing launcher, then stop it through that same build before replacing the launcher:
 
 ```sh

@@ -35,9 +35,10 @@ createInterface({input:process.stdin}).on('line',line=>{
     writeFileSync(join(process.env.CODEX_HOME,'observed-request.json'),JSON.stringify({threadStart:threadRequest,turnStart:params}),{mode:0o600});
     if(['lost-interruption','lost-terminal'].includes(scenario)) {
       if(scenario==='lost-interruption') {
-        const directory=join(process.env.CODEX_HOME,'sessions/2026/12/11');mkdirSync(directory,{recursive:true,mode:0o700});
+        // Codex can create these using the inherited process mask.
+        const directory=join(process.env.CODEX_HOME,'sessions/2026/12/11');mkdirSync(directory,{recursive:true});
         const frames=[{type:'session_meta',payload:{id:threadId,cli_version:'0.169.0'}},{type:'event_msg',payload:{type:'task_started',turn_id:turnId}},{type:'event_msg',payload:{type:'turn_aborted',turn_id:turnId,reason:'interrupted'}}];
-        writeFileSync(join(directory,'rollout-fixture-'+threadId+'.jsonl'),frames.map(x=>JSON.stringify(x)).join('\n')+'\n',{mode:0o600});
+        writeFileSync(join(directory,'rollout-fixture-'+threadId+'.jsonl'),frames.map(x=>JSON.stringify(x)).join('\n')+'\n');
       }
       send({id,result:{turn:{id:turnId}}});setTimeout(()=>process.exit(9),20);return;
     }
