@@ -37,7 +37,7 @@ export async function runManagedWorkCommand(args){
     const path=join(home.root,'runtime','managed-host.json'),config=readManagedHostConfig(path);
     if(!config)fail('NOT_FOUND','No managed host is configured here. Check moment status --details or supply --context ID.');
     const health=await createService({root:home.root}).inspect();
-    if(health.state!=='ready')fail('CAPABILITY_UNAVAILABLE','The managed service is not ready. Check moment status --details before starting it.');
+    if(health.state!=='ready')fail('CAPABILITY_UNAVAILABLE',`Managed status is unavailable. ${health.reason}. Check moment status --details.`);
     selectedContext=config.contextId;
     value=await domain('managed.status',{contextId:selectedContext,sections:[],maximumBytes:16384,limit:1});
     const after=readManagedHostConfig(path);

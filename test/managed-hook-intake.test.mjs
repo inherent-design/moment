@@ -118,8 +118,9 @@ function configureHook(f){
  if(!existsSync(join(f.root,'registry.json')))publishPrivate(join(f.root,'registry.json'),JSON.stringify({formatVersion:1,systemId:randomUUID(),projects:[]}));
  publishPrivate(join(f.root,'runtime','managed-host.json'),JSON.stringify({formatVersion:1,hostId:randomUUID(),contextId:randomUUID(),runtimeId:'codex',contractDigest:managedHookContractDigest,codexHome:join(f.root,'codex'),enabled:true,policyDigest:digest('owned-policy')}));
 }
-function runHook(f,event){return new Promise((resolve,reject)=>{
- const child=spawn(process.execPath,[new URL('../runtime/managed-hook.mjs',import.meta.url).pathname],{env:{...process.env,MOMENT_HOME:f.root,MOMENT_SESSION_KIND:'work'},stdio:['pipe','pipe','pipe']});
+function runHook(f,event){return runProgram(f,'managed-hook.mjs',[],event);}
+function runProgram(f,script,args,event){return new Promise((resolve,reject)=>{
+ const child=spawn(process.execPath,[new URL('../runtime/'+script,import.meta.url).pathname,...args],{env:{...process.env,MOMENT_HOME:f.root,MOMENT_SESSION_KIND:'work'},stdio:['pipe','pipe','pipe']});
  let stdout='',stderr='';child.stdout.on('data',part=>stdout+=part);child.stderr.on('data',part=>stderr+=part);
  child.stdin.on('error',error=>{if(error.code!=='EPIPE')reject(error);});
  const timeout=setTimeout(()=>child.kill('SIGKILL'),5000),started=performance.now();
@@ -208,6 +209,15 @@ test('context callbacks retain the original when delivery stalls or the service 
    assert.doesNotMatch(systemMessage,/\.\. Continue/);
    if(blocked==='catalog')assert.match(systemMessage,/different catalogs.*same Moment build\. Continue/);
    else assert.doesNotMatch(systemMessage,/different catalogs/);
+   const status=await runProgram(f,'cli.mjs',['managed','status','--json']);
+   assert.equal(status.code,1);assert.equal(status.stderr,'');
+   const {error}=JSON.parse(status.stdout);
+   assert.equal(error.code,'CAPABILITY_UNAVAILABLE');
+   assert.ok(error.message.includes((await service.inspect()).reason));
+   assert.match(error.message,/moment status --details/);
+   assert.doesNotMatch(error.message,/before starting/);
+   const text=await runProgram(f,'cli.mjs',['managed','status']);
+   assert.equal(text.code,1);assert.equal(text.stdout,'');assert.ok(text.stderr.includes(error.message));
   }
   else assert.deepEqual(JSON.parse(result.stdout),{},JSON.stringify(result));
   t.diagnostic(JSON.stringify({blocked,elapsedMillis:result.elapsedMillis,originalRetained:true}));

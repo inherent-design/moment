@@ -446,7 +446,7 @@ Native memory hooks have their own launcher, retained client snapshot, and trust
 
 ### Diagnosing incomplete continuity
 
-Run `moment managed status`. For structured evidence use `moment managed status --json` and inspect `value.host.diagnostics`. If the service is stopped or the selected home seems wrong, check `moment status --details`. These two unqualified commands never start the service.
+Run `moment managed status`. For structured evidence use `moment managed status --json`. Read `value.host.diagnostics` on success or `error.message` if the service cannot answer. Check `moment status --details` for the selected home, installed catalog, and any catalog the running service reported. Both status commands leave a stopped service alone.
 
 If a callback says the event was saved and reports `UNSUPPORTED_VERSION`, keep the original event. The worker may process the prompt even though this turn received no memory map. When the client and service report different catalogs, compare the configured hook command with the one printed by `moment managed hooks --moment-home /absolute/path/to/store`. This prints a definition for review. Check the CLI, callback, and running service against the same build, even when their version numbers match. Updating the MCP bridge alone leaves the hook command unchanged. After an authorized update, check native hook trust and confirm that the next ordinary return receives its context. Do not replay the operation.
 
