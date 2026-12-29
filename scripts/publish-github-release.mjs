@@ -2,7 +2,8 @@ import {readFileSync} from 'node:fs';
 import {resolve,basename} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
-import {verifyPackage} from './publish-package.mjs';
+import {setTimeout as delay} from 'node:timers/promises';
+import {verifyPackage,readRegistryVersion} from './publish-package.mjs';
 import {verifyPublicationTag} from './release-source.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -16,6 +17,15 @@ function highlights(version) {
  // A backfill without a matching note still gets the original provenance.
  try{return readFileSync(resolve(root,'.github','releases',version+'.md'),'utf8').trim();}
  catch(error){if(error.code==='ENOENT')return '';throw error;}
+}
+// The upload has already returned. Only an absent public version warrants another read.
+export async function waitForPublicVersion(report,request=fetch,wait=delay) {
+ for(let attempt=0;attempt<7;attempt++){
+  if(attempt)await wait(10000);
+  const value=await readRegistryVersion(report,request);
+  if(value)return value;
+ }
+ throw Error(report.name+'@'+report.version+' is still absent after seven public npm reads. Reconcile the upload before retrying.');
 }
 export function releaseSpecification(report,registry) {
  if(registry.version!==report.version||registry.dist?.integrity!==report.integrity)throw Error('Public npm version/integrity does not match the qualified release');
@@ -39,7 +49,7 @@ export function verifyExistingRelease(release,spec,report) {
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
  if(process.argv.length!==2)throw Error('Run inside the authorized release workflow without arguments');
  const report=verifyPackage(root);verifyPublicationTag(root,report);
- const registry=JSON.parse(command('pnpm',['view',report.name+'@'+report.version,'--json']));
+ const registry=await waitForPublicVersion(report);
  const spec=releaseSpecification(report,registry),repository='inherent-design/moment';
  const listed=JSON.parse(command('gh',['release','list','--repo',repository,'--limit','100','--json','tagName']));
  if(listed.some(row=>row.tagName===spec.tag)) {
