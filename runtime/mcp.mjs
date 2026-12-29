@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { McpServer, fromJsonSchema } from '@modelcontextprotocol/server';
 import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { createManaged } from './managed.mjs';
-import { catalog, catalogIdentity, exposedOperations, bindingMap, validateBoundary } from './bindings.mjs';
+import { catalog, catalogIdentity, exposedOperations, bindingMap, prepareReadResponse, validateBoundary } from './bindings.mjs';
 import { parseJson } from './wire.mjs';
 import { inspectHome } from './home.mjs';
 import { retainRequest } from './retry-material.mjs';
@@ -49,7 +49,10 @@ function buildMcpServer({root,credentialFile,profile='continuity'}={}) {
       else {
         active++;
         try {
-          result=await managed.call(operation,input,()=>{preparation=Math.floor(performance.now()-started);});
+          result=await managed.call(operation,input,()=>{
+            prepareReadResponse();
+            preparation=Math.floor(performance.now()-started);
+          });
         } finally {active--;}
       }
       const envelope=()=>({operation,catalog:catalogIdentity,result});

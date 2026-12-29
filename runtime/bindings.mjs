@@ -31,13 +31,23 @@ export function validateSurface(name,value) {
   if(!validators.has(key)) validators.set(key,ajv.compile(catalog.surfaceSchemas[name]));
   if(!validators.get(key)(value)) fail('INTERNAL','Presentation does not match its contract');
 }
+function boundaryValidator(id,kind,binding) {
+  const key = `${id}:${kind}`;
+  if (!validators.has(key)) validators.set(key, ajv.compile(kind === 'envelope' ? binding.envelopeSchema : binding[`${kind}Schema`].document));
+  return validators.get(key);
+}
+// Compiling the two large schemas after the final read can make even
+// a local answer arrive late. Only cache code, never an earlier verdict.
+export function prepareReadResponse() {
+  const id='workspace.read',binding=bindingMap.get(id);
+  boundaryValidator(id,'output',binding);
+  boundaryValidator(id,'envelope',binding);
+}
 export function validateBoundary(id, kind, value) {
   const binding = bindingMap.get(id);
   if (!binding) fail('INVALID_ARGUMENT', 'Unknown operation');
   try { canonical(value); } catch { fail('INVALID_ARGUMENT', `Invalid ${id} ${kind} JSON`); }
-  const key = `${id}:${kind}`;
-  if (!validators.has(key)) validators.set(key, ajv.compile(kind === 'envelope' ? binding.envelopeSchema : binding[`${kind}Schema`].document));
-  if (!validators.get(key)(value)) fail('INVALID_ARGUMENT', `Invalid ${id} ${kind}`);
+  if (!boundaryValidator(id,kind,binding)(value)) fail('INVALID_ARGUMENT', `Invalid ${id} ${kind}`);
 }
 export function exposedOperations(profile = 'continuity') {
   if (!['continuity', 'operator'].includes(profile)) fail('INVALID_ARGUMENT', 'Unknown tool profile');

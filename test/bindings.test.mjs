@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {randomUUID} from 'node:crypto';
+import Ajv from 'ajv/dist/2020.js';
 import { generateBindings, outputPath } from '../scripts/generate-bindings.mjs';
 import { compileContract } from '../scripts/schema-compiler.mjs';
 import { canonical } from '../runtime/json.mjs';
@@ -41,6 +42,23 @@ test('every binding survives CLI and adapter discovery, including host effects a
     if (['housekeeping.acquire','housekeeping.release'].includes(id))
       assert.equal(binding.retryIdentity,'coordination-revision-key');
   }
+});
+
+test('preparing a workspace reply compiles the two checks once and still validates each value',async t=>{
+  // Use a cold cache regardless of which other catalog tests ran first.
+  const cold=await import('../runtime/bindings.mjs?cold');
+  const binding=cold.bindingMap.get('workspace.read');
+  const compiler=t.mock.method(Ajv.prototype,'compile');
+  cold.prepareReadResponse();
+  const calls=compiler.mock.calls;
+  assert.equal(calls.length,2);
+  assert.equal(calls[0].arguments[0],binding.outputSchema.document);
+  assert.equal(calls[1].arguments[0],binding.envelopeSchema);
+  cold.prepareReadResponse();
+  for(const kind of ['output','envelope']) {
+    assert.throws(()=>cold.validateBoundary('workspace.read',kind,{}),{code:'INVALID_ARGUMENT'});
+  }
+  assert.equal(compiler.mock.callCount(),2);
 });
 
 test('generated shape schemas and admitted refinements reject incompatible data', () => {
