@@ -19,7 +19,7 @@ export function checkAxioms(output,claims) {
 export function checkCorrespondence(output) {
  const truth=value=>value==='true'?true:value==='false'?false:value==='unknown'?'unknown':(()=>{throw Error('Unknown model truth');})();
  const rows=output.split('\n').filter(line=>line.startsWith('case|'));
- const managedExpected={matrixComplete:32,matrixRevisit:4,briefAction:32,managedProfile:406,managedNamespace:69,managedEnrollment:192,managedAttachment:36,managedParticipation:16,managedHead:16,managedFinalization:16,managedReview:56,managedEdge:10,managedCollectible:64,managedReopen:64,managedAdmission:64,managedHandoff:32,compositionFresh:36,guiFileCompare:64,transfer:128};
+ const managedExpected={matrixComplete:32,matrixRevisit:4,briefAction:32,supportContested:72,managedProfile:406,managedNamespace:69,managedEnrollment:192,managedAttachment:36,managedParticipation:16,managedHead:16,managedFinalization:16,managedReview:56,managedEdge:10,managedCollectible:64,managedReopen:64,managedAdmission:64,managedHandoff:32,compositionFresh:36,guiFileCompare:64,transfer:128};
  assert.equal(rows.length,165360 + 4*1024 + 16 + 4*5 + 14*8 + 6 + 2*8*36 + 396 + Object.values(managedExpected).reduce((a,b)=>a+b,0),'The complete declared finite correspondence set must be present');
  const counts={},seen=new Set(),choose=(values,mask)=>values.filter((_value,i)=>Number(mask)&2**i);
  const when={kind:'equal',left:{kind:'literal',value:true},right:{kind:'literal',value:true}},rules=[
@@ -573,6 +573,10 @@ export function checkCorrespondence(output) {
    const mask=Number(parts[0]),width=kind==='matrixRevisit'?2:5;
    assert.ok(parts.length===1&&String(mask)===parts[0]&&Number.isInteger(mask)&&mask>=0&&mask<2**width,'Invalid Boolean vector '+row);
    actual=String(core[kind](...Array.from({length:width},(_,i)=>capFlag(mask,i))));
+  }
+  else if(kind==='supportContested'){
+   const [mask,recorded,latest]=parts.map(Number);
+   actual=String(core.supportContested(capFlag(mask,0),capFlag(mask,1),recorded,latest));
   }
   else if(kind==='compositionFresh') {
    const versions=[[],[['a','1']],[['a','2']],[['b','1']],[['a','1'],['b','1']],[['a','1'],['a','2']]].map(rows=>rows.map(([key,revision])=>({key,revision})));

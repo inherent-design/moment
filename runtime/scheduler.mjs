@@ -185,12 +185,15 @@ export class Scheduler {
     const snapshot=this.k.store.read(contextId),activity=this.k.store.sequence(contextId,true);
     return Object.entries(snapshot.controlState.scheduleStates??{}).some(([id,state])=>core.scheduleReady(state,activity,snapshot.controlState.schedules[id].value.coalesce));
   }
+  deadlines(snapshot,wall) {
+    const states=Object.values(snapshot.controlState.scheduleStates??{});
+    if (!states.length) return;
+    const activity=this.k.store.sequence(snapshot.context.id,true);
+    for (const state of states) if (core.scheduleWatch(state,activity)) wall.push(state.due);
+  }
   nextDelay() {
-    const now=core.observeClock(this.k.clock).wall,delays=[];
-    for (const id of this.k.store.contextIds()) {
-      const snapshot=this.k.store.read(id),activity=this.k.store.sequence(id,true);
-      for(const state of Object.values(snapshot.controlState.scheduleStates??{}))if(core.scheduleWatch(state,activity))delays.push(state.due-now);
-    }
-    return core.timeDelay(delays);
+    const now=core.observeClock(this.k.clock).wall,wall=[];
+    for (const id of this.k.store.contextIds()) this.deadlines(this.k.store.read(id),wall);
+    return core.timeDelay(wall.map(d=>d-now));
   }
 }

@@ -501,6 +501,62 @@ def executionQueued (state : RunState) : Bool := state == .queued
 def executionWaitsDeadline (state : RunState) (cancelled : Bool) : Bool := !runTerminal state && !cancelled
 def clockDelay (values : List Int) : Option Int :=
   values.foldl (fun minimum value => some (min (minimum.getD value) value)) none |>.map (max 0)
+
+-- Compact one clock domain at a time. Compare elapsed values only after
+-- subtracting the observation in that domain. An empty domain stays empty.
+private def leastDue : List Int → List Int
+  | [] => []
+  | x :: xs => [xs.foldl min x]
+
+private def addDue (previous : Option Int) (candidate : Int) : Option Int :=
+  some (min (previous.getD candidate) candidate)
+
+private theorem due_step (prior : Option Int) (now a b : Int) :
+    addDue (addDue prior (a - now)) (b - now) = addDue prior (min a b - now) := by
+  cases prior <;> simp [addDue] <;> omega
+
+private theorem due_tail (prior : Option Int) (now a : Int) (xs : List Int) :
+    (xs.map (· - now)).foldl addDue (addDue prior (a - now)) =
+      addDue prior (xs.foldl min a - now) := by
+  induction xs generalizing a with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.map_cons, List.foldl_cons, due_step]
+    exact ih _
+
+private theorem due_list (now : Int) (xs : List Int) (prior : Option Int) :
+    (xs.map (· - now)).foldl addDue prior = ((leastDue xs).map (· - now)).foldl addDue prior := by
+  cases xs with
+  | nil => rfl
+  | cons x xs => exact due_tail prior now x xs
+
+private theorem due_groups (now : Int) (groups : List (List Int)) (prior : Option Int) :
+    (groups.flatten.map (· - now)).foldl addDue prior =
+      ((groups.flatMap leastDue).map (· - now)).foldl addDue prior := by
+  induction groups generalizing prior with
+  | nil => rfl
+  | cons group groups ih =>
+    simp only [List.flatten_cons, List.flatMap_cons, List.map_append, List.foldl_append]
+    rw [due_list now group, ih]
+
+private theorem due_axis (now : Int) (groups : List (List Int)) (prior : Option Int) :
+    (groups.flatten.map (· - now)).foldl addDue prior =
+      ((leastDue (groups.flatMap leastDue)).map (· - now)).foldl addDue prior :=
+  (due_groups now groups prior).trans (due_list now _ prior)
+
+-- For one complete observation on a stable boot, reduce the wall and
+-- monotonic deadlines per context, then per clock. Includes idle and overdue.
+theorem clock_summary_exact (wall mono : List (List Int)) (w m : Int) :
+    clockDelay (wall.flatten.map (· - w) ++ mono.flatten.map (· - m)) =
+    clockDelay ((leastDue (wall.flatMap leastDue)).map (· - w) ++
+      (leastDue (mono.flatMap leastDue)).map (· - m)) := by
+  unfold clockDelay
+  simp only [List.foldl_append]
+  have shrink := due_axis w wall none
+  have finish := due_axis m mono
+  unfold addDue at shrink finish
+  rw [shrink, finish]
+
 def resourceBlocked (markers : List (List String)) : Bool := markers.any (fun row => !row.isEmpty)
 
 def calendarMaximum : Nat := 315569519999999
@@ -1448,6 +1504,7 @@ theorem mem_selected_head_is_observed (heads : List MemHead) (selected : Option 
 #print axioms borrowed_difference_is_exact
 #print axioms minimum_is_bounded
 #print axioms minimum_below_member
+#print axioms clock_summary_exact
 #print axioms lease_window_is_bounded
 #print axioms lease_respects_every_bound
 #print axioms missing_frame_expires

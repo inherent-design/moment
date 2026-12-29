@@ -1518,6 +1518,11 @@ def matrix_complete(active: Bool, qualified: Bool, joined: Bool, accepted: Bool,
 def matrix_revisit(changed: Bool, hard_consumer: Bool) -> Bool:
   Bool.or(changed, hard_consumer)
 
+# A withdrawal after publication calls for a fresh review. An older withdrawal
+# need not eclipse independent support visible when the decision was recorded.
+def support_contested(asserted: Bool, withdrawn: Bool, recorded: Rank, latest: Rank) -> Bool:
+  Bool.and(withdrawn, Bool.not(Bool.and(asserted, rank_le(latest, recorded))))
+
 # A receipt licenses a quotation only. Source currency and permission to act
 # are separate decisions outside the return view.
 def brief_action(selected: Bool, aligned: Bool, covered: Bool, settled: Bool, unique: Bool) -> Bool:

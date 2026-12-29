@@ -1,4 +1,6 @@
-import {workspaceTimeline} from './workspace-timeline.mjs';
+import {workspaceTimeline,inContinuation,isWorkHead} from './workspace-timeline.mjs';
+import {basisReference,supportChanged} from './work-support.mjs';
+import {compositionFresh} from './semantic-core.mjs';
 import {workLabel} from './work-summary.mjs';
 import {captureRead,retainedCapture} from './captures.mjs';
 import {publishHousekeeping,readHousekeeping} from './housekeeping-records.mjs';
@@ -117,9 +119,27 @@ function adapter(profile,session) {
     const {domain,description,home}=s,{target}=input;
     if(target.systemId!==description.systemId) notFound();
     const context=await domain('context.get',{contextId:target.contextId});
-    if(target.projectId && (!home.registry.projects.some(p=>p.id===target.projectId && p.contextIds?.includes(target.contextId)) || !associatedProjectIds(home,target.contextId).includes(target.projectId))) notFound();
+    function checkProject(selected) {
+      if(target.projectId && (selected.registry?.systemId!==target.systemId || !selected.registry.projects.some(p=>p.id===target.projectId && p.contextIds?.includes(target.contextId)) ||
+          !associatedProjectIds(selected,target.contextId).includes(target.projectId))) notFound();
+    }
+    checkProject(home);
     const incident=target.incidentId?await domain('incident.get',{contextId:target.contextId,incidentId:target.incidentId}):undefined;
     const attachment={...target,principalId:description.principalId,...(description.grants?.[target.contextId]?{grant:description.grants[target.contextId]}:{}),catalog:catalogIdentity};
+    // Each part of this packet takes an independent authenticated socket.
+    // Discard the whole selection if its scope or authority moved in between.
+    async function finish() {
+      const latest=await domain('context.get',{contextId:target.contextId});
+      if(latest.revision!==context.revision)
+        fail('REVISION_CONFLICT','Context changed during selection. Refresh the context.','refresh');
+      const current=await domain('system.describe',{protocolVersion:'0.1'});
+      if(current.systemId!==description.systemId || current.instanceId!==description.instanceId ||
+         current.catalog?.digest!==catalogIdentity.digest || current.principalId!==description.principalId ||
+         canonical(current.grants?.[target.contextId]??null)!==canonical(attachment.grant??null))
+        fail('REVISION_CONFLICT','Connection changed during selection. Refresh the attachment.','refresh');
+      if(target.projectId) checkProject(inspectHome({override:home.root}));
+      return packet;
+    }
     // This recognizes the one immutable server instruction, never a grant,
     // a project guideline, an assessment, or a cached workspace selection.
     const directives=bindingMap.get('workspace.read').directives;
@@ -175,7 +195,24 @@ function adapter(profile,session) {
         const resolved=await resolveReference(ref);
         if(!items.includes(resolved))items.push(resolved);
       }
-      const timeline=workspaceTimeline(selection,context.revision,items,incident);
+      // A resume index may quote a recorded action. Recheck the selected
+      // head's explicit local basis before pagination, without adding
+      // source bodies to the response or consulting a broader credential.
+      let contested;
+      if(selection.question==='resume' && selection.throughRevision===undefined && incident) {
+        const heads=items.filter(({field,item})=>field==='controls' && isWorkHead(item.value) && inContinuation(item,incident));
+        if(heads.length===1 && heads[0].item.revision===incident.revision) {
+          const head=heads[0].item,actual=[];
+          for(const {key} of head.value.basis) {
+            const {field,item}=await resolveReference(basisReference(key,head.value.work));
+            const stored=field==='records'?item.record:item;
+            actual.push({key,revision:stored.digest});
+            if(field==='records' && supportChanged(head,item.support))contested=head.ref.id;
+          }
+          if(!compositionFresh(head.value.basis,actual))contested=head.ref.id;
+        }
+      }
+      const timeline=workspaceTimeline(selection,context.revision,items,incident,contested);
       const entries=timeline.entries;
       timeline.entries=[];packet.timeline=timeline;
       // A recording cutoff is not a reconstruction of a prior incident value.
@@ -200,9 +237,7 @@ function adapter(profile,session) {
           timeline.entries.pop();packet.omittedRefs=prior;
         }
       }
-      if((await domain('context.get',{contextId:target.contextId})).revision!==context.revision)
-        fail('REVISION_CONFLICT','Timeline changed during selection. Refresh the context.','refresh');
-      return packet;
+      return finish();
     }
     // Check all explicit access before any byte/record omission, including entries
     // beyond the selected page. Never silently turn denied detail into omission.
@@ -245,7 +280,7 @@ function adapter(profile,session) {
     for(const [index,message] of messages.entries()) include('messages',message,candidates.length+index);
     // Keep the final bound explicit if the packet gains fields in the future.
     if(size()>maximumBytes) budgetFailure('Selected context and omission references exceed the byte budget; reduce detail or request a larger maximumBytes');
-    return packet;
+    return finish();
   }
   async function call(operation,input) {
     try {

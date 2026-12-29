@@ -1351,5 +1351,17 @@ def Laws.brief_requires_membership():
 def Laws.brief_holds_pending():
   {==}
 
+def Laws.support_after_recording():
+  {==}
+
+def Laws.support_without_survivor():
+  {==}
+
+def Laws.support_reviewed_again():
+  {==}
+
+def Laws.support_no_assertions():
+  {==}
+
 def Laws.brief_current():
   {==}

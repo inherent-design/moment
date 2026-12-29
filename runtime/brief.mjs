@@ -93,7 +93,8 @@ function briefView(scope,packet,index,explicit){
  if(missing)notes.push('Some references lack a body or index entry.');
  if(!ids.length)notes.push('No continuation is selected.');
  if(heads.length>1)notes.push('Several work heads are selected.');
- if(entries.some(e=>e.disputed||e.supersededBy.length))notes.push('Compare conflicting or superseding records.');
+ if(entries.some(e=>e.disputed && e.facet==='work-head'))notes.push('The recorded action is disputed. Check the work head’s sources for a change or withdrawal.');
+ else if(entries.some(e=>e.disputed||e.supersededBy.length))notes.push('Compare conflicting or superseding records.');
  if(head){
   const h=head.value;
   const aligned=head.revision===incident.revision&&status===h.state&&status==='open'&&h.work.projectId===scope.projectId;
@@ -148,15 +149,16 @@ function fit(b){
 export function briefText(b){
  const {scope,incident,selection,display,coverage}=b;
  const lines=[incident.status+' · context r'+b.asOf,'    Purpose · '+display.purpose,
-  'Project '+scope.projectId+' · system '+scope.systemId,'Context '+scope.contextId,
-  'Incident '+identify(incident),selection.kind+' · '+coverage.state+' · '+coverage.omitted+' omitted'];
+  'Continuation · '+selection.kind+' · '+coverage.state+' · '+coverage.omitted+' omitted',
+  'Pending operations · '+(b.pending??'unknown'),...b.notes];
+ if(display.shortened)lines.push('Shortened for display. Inspect the original.');
+ lines.push(display.recordedAction?'    Recorded next action · '+display.recordedAction:'No action inferred.',b.inspect);
+ if(display.quote)lines.push('    Recorded text · '+display.quote);
+ lines.push('Project '+scope.projectId+' · system '+scope.systemId,'Context '+scope.contextId,
+  'Incident '+identify(incident));
  if(selection.source)lines.push('Source '+selection.source.kind+' · '+identify(selection.source));
  else if(selection.requested)lines.push('Requested '+selection.requested);
  if(selection.ids.length)lines.push('References · '+selection.ids.join(', ')+
   (selection.ids.length<selection.total?' · '+(selection.total-selection.ids.length)+' more':''));
- if(display.quote)lines.push('    Recorded text · '+display.quote);
- lines.push('Pending operations · '+(b.pending??'unknown'),...b.notes);
- if(display.shortened)lines.push('Shortened for display. Inspect the original.');
- lines.push(display.recordedAction?'    Recorded next action · '+display.recordedAction:'No action inferred.',b.inspect);
  return lines.join('\n');
 }

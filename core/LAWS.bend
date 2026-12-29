@@ -1581,5 +1581,17 @@ law brief_requires_membership:
 law brief_holds_pending:
   {Core.brief_action(True{}, True{}, True{}, False{}, True{}) == False{} : Bool}
 
+law support_after_recording:
+  {Core.support_contested(True{}, True{}, Core.Rank{0, 1}, Core.Rank{0, 2}) == True{} : Bool}
+
+law support_without_survivor:
+  {Core.support_contested(False{}, True{}, Core.Rank{0, 2}, Core.Rank{0, 1}) == True{} : Bool}
+
+law support_reviewed_again:
+  {Core.support_contested(True{}, True{}, Core.Rank{0, 2}, Core.Rank{0, 1}) == False{} : Bool}
+
+law support_no_assertions:
+  {Core.support_contested(False{}, False{}, Core.Rank{0, 2}, Core.Rank{0, 0}) == False{} : Bool}
+
 law brief_current:
   {Core.brief_action(True{}, True{}, True{}, True{}, True{}) == True{} : Bool}

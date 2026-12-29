@@ -148,6 +148,27 @@ test('fractional monotonic deadlines preserve their frame when wall time later m
   assert.equal(f.get(q.intent.id).value.state,'unknown','Equality is expiration in either valid clock frame');
 });
 
+test('maintenance compares independent clocks, queued expiry, and a replaced boot',async t=>{
+  const {MaintenanceDeadlines}=await import('../runtime/maintenance-deadlines.mjs');
+  let wall=Date.now(),elapsed=0.25;
+  const clock={wall:()=>wall,monotonic:()=>elapsed,bootId:randomUUID()},f=fixture(t,{clock});
+  const index=new MaintenanceDeadlines(f.kernel);
+  f.store.notifications.on('commit',e=>index.changed(e.contextId));
+  const check=()=>assert.equal(index.nextDelay(),f.kernel.executions.nextDelay());
+  check();
+  const request=f.request();check();
+  assert.ok(index.nextDelay()>0);
+  f.running(request.intent.id);check();
+  const lease=index.nextDelay();
+  wall-=60000;elapsed+=1.125;check();
+  assert.equal(index.nextDelay(),lease-1.125);
+  clock.bootId=randomUUID();check();
+  assert.equal(index.nextDelay(),0);
+  f.kernel.executions.maintain(f.contextId);check();
+  assert.equal(f.get(request.intent.id).value.state,'unknown');
+  assert.equal(index.nextDelay(),null);
+});
+
 test('unknown work still wakes for its intent deadline and then rests after recording cancellation',t=>{
   let wall=Date.parse('2026-11-20T12:00:00.000Z'),elapsed=0;
   const clock={wall:()=>wall,monotonic:()=>elapsed,bootId:randomUUID()},f=fixture(t,{clock});

@@ -6,6 +6,7 @@ import {observeCheckoutLocation} from './projects.mjs';
 import {sealCursor,openCursor} from './cursors.mjs';
 import {boundLimits} from './authority.mjs';
 import * as core from './semantic-core.mjs';
+import {basisReference,supportChanged} from './work-support.mjs';
 import {ManagedArtifacts} from './managed-artifacts.mjs';
 import {buildManagedUseIndex} from './managed-use-index.mjs';
 import {managedProducerProfiles,qualifyProducerOutput,producerOutputRefs} from './managed-profiles.mjs';
@@ -123,13 +124,9 @@ export class ManagedWork {
   if(required.length>256)fail('LIMIT_EXCEEDED','Select at most256 source dependencies');
   const actual=[];
   for(const item of required){
-   if(item.key.startsWith('ref:')){
-    const parts=item.key.slice(4).split('/');if(parts.length!==3)fail('INVALID_ARGUMENT','Use a qualified reference dependency');
-    const ref={systemId:parts[0],contextId:parts[1],id:parts[2]};actual.push({key:item.key,revision:this.resolve(snapshot,ref,access).digest});
-   }else if(item.key.startsWith('checkout:')){
-    const checkout=this.entry(snapshot,'checkouts',item.key.slice(9),access).value;
-    actual.push({key:item.key,revision:digest(checkout)});
-   }else fail('INVALID_ARGUMENT','Source basis must identify a current qualified reference or checkout');
+   const ref=basisReference(item.key,{systemId:this.k.store.systemId,contextId:snapshot.context.id});
+   const revision=item.key.startsWith('checkout:')?digest(this.entry(snapshot,'checkouts',ref.id,access).value):this.resolve(snapshot,ref,access).digest;
+   actual.push({key:item.key,revision});
   }
   if(!core.compositionFresh(required,actual))fail('REVISION_CONFLICT','Declared source basis changed; read current evidence','refresh');
   for(const ref of dependencies)if(!required.some(item=>item.key===refKey(ref)))fail('INVALID_ARGUMENT','Declare the complete selected support basis');
@@ -188,6 +185,41 @@ export class ManagedWork {
    const item=objects(snapshot,name).find(item=>item.ref?.id===ref.id);if(item&&!this.visible(snapshot,item,access))fail('NOT_FOUND','Managed record dependencies are inaccessible');
   }
  }
+ contestedSupport(snapshot,head,principal,access){
+  const contextId=snapshot.context.id,sources=new Set(),named=new Set();
+  for(const {key} of head.value.basis){
+   if(key.startsWith('checkout:'))continue;
+   const ref=basisReference(key,head.value.work);
+   if(ref.contextId!==contextId)fail('NOT_FOUND','A required source needs its own context');
+   sources.add(ref.id);
+  }
+  if(!sources.size)return false;
+  const ids=new Set(sources);
+  // An assertion has a stable body even after withdrawal. Find it through
+  // its record, then require that exact assertion in the authorized result.
+  for(const {assertion} of snapshot.assertions)if(ids.has(assertion.ref.id)){
+   named.add(assertion.ref.id);
+   ids.add(assertion.value.record.id);
+  }
+  // Control and incident versions were already checked by currentBasis.
+  const records=snapshot.records.filter(r=>ids.has(r.ref.id)).map(r=>r.ref.id);
+  const grant=access.operator?undefined:this.k.ref(contextId,access.chain[0].id);
+  for(let i=0;i<records.length;i+=100){
+   const input={contextId,selector:{ids:records.slice(i,i+100),assertionStatus:'any'},limit:100};
+   const reader=this.k.authorize(snapshot,'graph.query',principal,input,grant);
+   const {items}=this.k.query(snapshot,input,principal,reader);
+   if(items.length!==input.selector.ids.length)fail('NOT_FOUND','A required record is unavailable');
+   for(const {record,support} of items){
+    if(sources.has(record.ref.id)&&supportChanged(head,support))return true;
+    for(const row of support){
+     const {assertion}=row;
+     if(named.delete(assertion.ref.id)&&supportChanged(head,[row]))return true;
+    }
+   }
+  }
+  if(named.size)fail('NOT_FOUND','A required assertion is unavailable');
+  return false;
+ }
  status(snapshot,input,principal,access){
   const previous=this.readFrame;this.readFrame=new Map([[snapshot.context.id,snapshot]]);
   try{return this.statusPage(snapshot,input,principal,access);}finally{this.readFrame=previous;}
@@ -213,7 +245,10 @@ export class ManagedWork {
     output.work=h.value;const reasons=[];
     if(current.incidentDigest!==incident.digest)reasons.push('Incident changed after this head was selected');
     if(h.value.state!==incident.value.status)reasons.push('Head state differs from the current incident');
-    try{this.currentBasis(workSnapshot,h.value.basis,workAccess,refs(h.value));}catch(error){if(!(error instanceof DomainError))throw error;reasons.push('Selected source basis is no longer current or accessible');}
+    try{
+     this.currentBasis(workSnapshot,h.value.basis,workAccess,refs(h.value));
+     if(this.contestedSupport(workSnapshot,h,principal,workAccess))reasons.push('Required support changed. Review the current evidence.');
+    }catch(error){if(!(error instanceof DomainError))throw error;reasons.push('Selected source basis is no longer current or accessible');}
     output.workApplicability={state:reasons.length?'historical':'current',head:h.ref,headDigest:h.digest,incidentDigest:incident.digest,reasons};
    }}
   }

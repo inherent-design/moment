@@ -115,8 +115,12 @@ export class Kernel {
       if (method === 'system.describe') return ok({ systemId: this.store.systemId, protocolVersion: '0.1', methods: [...methods], implementationVersion: packageMetadata.version, ...(input.includeCapabilities?{captureAdmission:'scoped-v1'}:{}), ...(input.includeCohorts?{captureCohorts:'indexed-v1'}:{}), ...(input.includeManagedNamespaces?{captureManagedNamespaces:'bound-v1'}:{}), ...(this.catalog?{catalog:this.catalog}:{}), ...(this.instanceId?{instanceId:this.instanceId}:{}) });
       if (method === 'context.create') return this.create(input, principalId);
       if (principalId!==this.ownerId && !boundGrant) fail('NOT_FOUND','Context is not accessible');
-      this.executions.maintain(input.contextId);
-      const current = this.store.read(input.contextId);
+      // Maintenance already reads the complete current snapshot. Use it only
+      // in this synchronous call when neither connection changed the store.
+      const version=this.store.externalVersion(),generation=this.store.contextCommits;
+      const observed=this.executions.maintain(input.contextId);
+      const current=observed && this.store.contextCommits===generation && this.store.externalVersion()===version
+        ? observed : this.store.read(input.contextId);
       const access = this.authorize(current, method, principalId, input, boundGrant);
       this.managed.requestAccess(current,method,input,access);
       if(method.startsWith('guidance.'))this.guidance.requestAccess(current,method,input,access);

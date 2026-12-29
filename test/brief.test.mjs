@@ -59,6 +59,24 @@ test('a recorded action needs every condition in the actual emitted predicates',
  }
 });
 
+test('a short brief puts the decision and any hold before the reference list',async()=>{
+ const f=fixture(),current=await f.read();
+ const changed=await f.read(undefined,(r,i)=>{if(i.timeline)r.value.timeline.entries[0].disputed=true;});
+ for(const b of [current,changed]){
+  const text=briefText(b);
+  const decision=b.display.recordedAction??'No action inferred.';
+  const first=text.split('\n').slice(0,8).join('\n');
+  assert.ok(first.includes(b.display.purpose));
+  assert.ok(first.includes('Continuation · head · covered · 0 omitted'));
+  assert.ok(first.includes('Pending operations · 0'));
+  assert.ok(first.includes(decision));
+  for(const note of b.notes)assert.ok(first.includes(note)&&text.indexOf(note)<text.indexOf(b.display.quote));
+  for(const id of [b.scope.projectId,b.incident.digest,b.selection.source.digest,...b.selection.ids]){
+   assert.ok(text.indexOf(id)>text.indexOf(decision));
+  }
+ }
+});
+
 test('a complete brief has one grant, a revision check, and an inert complete action',async()=>{
  const f=fixture(),b=await f.read();
  assert.equal(b.display.recordedAction,f.head.value.nextAction);

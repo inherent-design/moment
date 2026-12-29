@@ -78,6 +78,7 @@ test('SDK negotiates legacy and modern revisions and discovers the exact offline
     assert.equal(shape.type,'object');
     assert.deepEqual([...shape.required].sort(),['contextId','incidentId','systemId']);
     assert.match(describe('moment_guidance_read'),/historical/);
+    assert.match(describe('moment_workspace_read'),/resume entry marked disputed/);
     assert.match(f.client.getInstructions(),/Discussion, investigation, writing an intent and implementation/);
     assert.match(f.client.getInstructions(),/OUTCOME_UNKNOWN/);
     t.diagnostic(JSON.stringify({version,tools:listing.tools.length,instructionBytes:Buffer.byteLength(f.client.getInstructions()),

@@ -796,4 +796,5 @@ export function compositionFresh(required,actual) {
 
 export const matrixComplete=(active,qualified,joined,accepted,ready)=>coreBoolean(Core.matrix_complete(active,qualified,joined,accepted,ready));
 export const matrixRevisit=(changed,hard)=>coreBoolean(Core.matrix_revisit(changed,hard));
+export const supportContested=(asserted,withdrawn,recorded,latest)=>coreBoolean(Core.support_contested(asserted,withdrawn,rank(recorded),rank(latest)));
 export const briefAction=(selected,aligned,covered,settled,unique)=>coreBoolean(Core.brief_action(selected,aligned,covered,settled,unique));

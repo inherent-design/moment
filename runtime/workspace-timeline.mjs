@@ -62,7 +62,7 @@ function guidance(question,entries,heads,workNotes){
 
 // Only accept references already resolved under the caller's credential.
 // No graph walk, peer lookup, instruction adoption or current-policy inference.
-export function workspaceTimeline(selection,contextRevision,details,incident){
+export function workspaceTimeline(selection,contextRevision,details,incident,contested){
  const {question,throughRevision=contextRevision,focusId}=selection;
  if(throughRevision>contextRevision)fail('INVALID_ARGUMENT','Timeline cutoff exceeds the current context revision');
  const links=new Map(),atoms=new Map(),entries=[];
@@ -92,7 +92,8 @@ export function workspaceTimeline(selection,contextRevision,details,incident){
   }else if(kind==='control'&&isWorkHead(value)){
    entry.facet='work-head';
    if(short(value.summary))entry.summary=value.summary;
-   if(short(value.nextAction))entry.nextAction=value.nextAction;
+   if(ref.id===contested)entry.disputed=true;
+   else if(short(value.nextAction))entry.nextAction=value.nextAction;
    entry.state=value.state;
   }
  }
@@ -152,6 +153,7 @@ export function workspaceTimeline(selection,contextRevision,details,incident){
  // Give one unambiguous continuation head detail, leaving other originals indexed.
  const described=workHeads.length===1?workHeads:retained.length===1?retained:[];
  const workNotes=described.map(item=>'Work head '+item.ref.id+': '+workHeadGuidance(item,compared));
+ if(contested)workNotes.push('A required source changed or lost support. Review the original and its current evidence before using the recorded action.');
  if(workHeads.length>1)workNotes.push('Compare each recorded head with the incident identity, continuation, recording revision and state in its original. Recording order does not choose a decision.');
  return {selection,contextRevision,entries,...heads,guidance:guidance(question,entries,heads,workNotes)};
 }

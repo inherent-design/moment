@@ -205,30 +205,33 @@ export class Executions {
         if (!value.lease) changes.push({ namespace:'executionLeases',key:id,value:null });
       }
     }
-    if (!changes.length) return;
+    if (!changes.length) return snapshot;
     const mutation={ contextId,expectedRevision:snapshot.context.revision,idempotencyKey:`${k.clock.bootId}:${snapshot.context.revision}` };
     const batch={ mutation,principalId:k.ownerId,requestDigest:digest(mutation),changes:[],controlChanges:changes,outbox:[],response:{ kind:'commit-receipt' },events:changes.filter(item=>item.namespace==='executions').map(item=>({ id:randomUUID(),contextId,type:'execution.recovered',subjectRefs:[k.ref(contextId,item.key)],causeIds:[],payload:null })) };
     const committed=k.store.commit(batch,'$runtime.execution.maintenance');
     if (!committed.ok && committed.error.code!=='REVISION_CONFLICT') fail(committed.error.code,committed.error.message,committed.error.retry);
   }
   maintainAll() { for (const id of this.k.store.contextIds()) this.maintain(id); }
-  nextDelay() {
-    const k=this.k,observed=core.observeClock(k.clock),delays=[];
-    for (const id of k.store.contextIds()) {
-      const snapshot=k.store.read(id);
-      for (const stored of Object.values(snapshot.controlState.executions ?? {})) {
-        const value=stored.value;
-        if (value.lease && !terminal(value.state)) {
-          const meta=snapshot.controlState.executionLeases?.[value.intent.id];
-          if(!core.leaseFrame(meta,observed))delays.push(0);else delays.push(Date.parse(value.lease.expiresAt)-observed.wall,meta.monotonicDeadline-observed.monotonic);
+  deadlines(snapshot,observed,wall,monotonic) {
+    for (const {value} of Object.values(snapshot.controlState.executions ?? {})) {
+      if (value.lease && !terminal(value.state)) {
+        const meta=snapshot.controlState.executionLeases?.[value.intent.id];
+        if (!core.leaseFrame(meta,observed)) monotonic.push(0);
+        else {
+          wall.push(Date.parse(value.lease.expiresAt));
+          monotonic.push(meta.monotonicDeadline);
         }
-        if (core.executionQueued(value.state)) {
-          const deadlines=[Date.parse(this.capability(snapshot,value.intent.capability).value.expiresAt),...this.authorityExpiries(snapshot,value)];
-          delays.push(...deadlines.map(time=>time-observed.wall));
-        }
-        if(core.executionWaitsDeadline(value.state,value.cancellation)&&value.intent.limits.deadline)delays.push(Date.parse(value.intent.limits.deadline)-observed.wall);
       }
+      if (core.executionQueued(value.state)) {
+        wall.push(Date.parse(this.capability(snapshot,value.intent.capability).value.expiresAt),...this.authorityExpiries(snapshot,value));
+      }
+      if (core.executionWaitsDeadline(value.state,value.cancellation) && value.intent.limits.deadline)
+        wall.push(Date.parse(value.intent.limits.deadline));
     }
-    return core.timeDelay(delays);
+  }
+  nextDelay() {
+    const k=this.k,observed=core.observeClock(k.clock),wall=[],monotonic=[];
+    for (const id of k.store.contextIds()) this.deadlines(k.store.read(id),observed,wall,monotonic);
+    return core.timeDelay([...wall.map(d=>d-observed.wall),...monotonic.map(d=>d-observed.monotonic)]);
   }
 }

@@ -2,6 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import {DomainError} from '../runtime/json.mjs';
+import {join} from 'node:path';
+import {Store} from '../runtime/store.mjs';
+import {Kernel} from '../runtime/kernel.mjs';
+import {MaintenanceDeadlines} from '../runtime/maintenance-deadlines.mjs';
 import { setup,schema,atom,limits,incident,allowDelegated,grant,delegated } from './helpers.mjs';
 import { fixture as executionFixture,outcome,usage } from './execution-fixture.mjs';
 const evidence={ sources:[],artifactDigests:[],method:'Wake fixture' };
@@ -76,6 +80,90 @@ test('revocation between occurrence persistence and admission prevents the desti
   const status=f.status(scheduled.id).value;assert.equal(status.pendingOccurrenceIds.length,1);assert.equal(status.lastFault.code,'FORBIDDEN');
   assert.equal(f.store.events(f.contextId,0,1000).some(event=>event.type==='incident.update.committed' && event.causeIds.length),false);
   const revision=f.store.read(f.contextId).context.revision;assert.equal(f.advance(),false);assert.equal(f.store.read(f.contextId).context.revision,revision);
+});
+
+test('maintenance reuses idle wake times and replaces earlier or cancelled anchors',t=>{
+  let now=Date.now();
+  const f=fixture(t,{clock:{wall:()=>now,monotonic:()=>0,bootId:randomUUID()}});
+  const r=f.rule(),timer=ms=>f.put(r,{wake:{kind:'at',instant:new Date(now+ms).toISOString()}});
+  const index=new MaintenanceDeadlines(f.kernel);
+  f.store.notifications.on('commit',e=>index.changed(e.contextId));
+  const idle=randomUUID();
+  assert.ok(f.call('context.create',{id:idle,label:'Unrelated',bootstrapProfile:'owner-local',limits,idempotencyKey:randomUUID()}).ok);
+  const late=timer(4000),read=f.store.read.bind(f.store),seen=[];
+  f.store.read=(id,...rest)=>{seen.push(id);return read(id,...rest);};
+  const delay=(expected,reads)=>{
+    seen.length=0;
+    assert.equal(index.nextDelay(),expected);
+    assert.deepEqual(seen.sort(),reads.sort());
+    assert.equal(f.kernel.scheduler.nextDelay(),expected);
+  };
+  delay(4000,[f.contextId,idle]);
+  now+=100;delay(3900,[]);
+  const early=timer(200);
+  delay(200,[f.contextId]);
+  assert.ok(f.write('schedule.cancel',{scheduleId:early.id}).ok);
+  delay(3900,[f.contextId]);
+  now-=500;delay(4400,[]);
+  now+=4400;delay(0,[]);
+  f.advance();f.advance();
+  assert.equal(f.status(late.id).value.state,'completed');
+  assert.equal(f.status(early.id).value.state,'cancelled');
+  delay(null,[f.contextId]);
+  assert.equal(f.store.events(f.contextId,0,1000).filter(e=>e.type==='runtime.schedule.triggered').length,1);
+});
+
+test('missed commit, failed index rebuild, or restart cannot suppress a new wake',t=>{
+  let now=Date.now();
+  const f=fixture(t,{clock:{wall:()=>now,monotonic:()=>0,bootId:randomUUID()}});
+  const r=f.rule(),index=new MaintenanceDeadlines(f.kernel);
+  assert.equal(index.nextDelay(),null);
+  // No listener on the first write. A later observation must detect the gap.
+  const schedule=f.put(r,{wake:{kind:'at',instant:new Date(now+1000).toISOString()}});
+  f.store.notifications.on('commit',e=>index.changed(e.contextId));
+  f.trigger();
+  const read=f.store.read.bind(f.store);let attempts=0;
+  f.store.read=(...args)=>{if(!attempts++)throw Error('injected partial rebuild');return read(...args);};
+  assert.equal(index.nextDelay(),1000);
+  const prior=attempts;
+  now+=10;assert.equal(index.nextDelay(),990);
+  assert.ok(attempts>prior,'rebuild must retry even after full-scan fallback succeeds');
+  f.store.read=read;
+  now+=990;f.reopen();
+  const fresh=new MaintenanceDeadlines(f.kernel);
+  assert.equal(fresh.nextDelay(),0);
+  f.advance();assert.equal(f.status(schedule.id).value.state,'completed');
+  assert.equal(fresh.nextDelay(),null);
+});
+
+test('a commit on another connection invalidates both the wake plan and the observed read',t=>{
+  let now=Date.now();
+  const clock={wall:()=>now,monotonic:()=>0,bootId:randomUUID()};
+  const f=fixture(t,{clock}),{contextId}=f,rule=f.rule();
+  const index=new MaintenanceDeadlines(f.kernel);
+  assert.equal(index.nextDelay(),null);
+  const peer=new Store(join(f.directory,'store.sqlite'),f.systemId);
+  const kernel=new Kernel(peer,{ownerId:f.ownerId,cursorKey:f.kernel.cursorKey,clock});
+  const schedule=f.schedule(rule,{wake:{kind:'at',instant:new Date(now+300).toISOString()}});
+  const before=f.store.read(contextId).context.revision;
+  const maintain=f.kernel.executions.maintain.bind(f.kernel.executions);
+  let put;
+  f.kernel.executions.maintain=id=>{
+    const observed=maintain(id);
+    put=kernel.call('schedule.put',{contextId,expectedRevision:before,idempotencyKey:randomUUID(),schedule},f.ownerId);
+    return observed;
+  };
+  let seen;
+  try {seen=f.call('context.get',{contextId});}
+  finally {peer.close();f.kernel.executions.maintain=maintain;}
+  assert.equal(put.ok,true,JSON.stringify(put));
+  assert.equal(seen.value.revision,before+1);
+  assert.equal(index.nextDelay(),300);
+  now+=300;
+  assert.equal(index.nextDelay(),0);
+  f.advance();f.advance();
+  assert.equal(f.status(schedule.id).value.state,'completed');
+  assert.equal(index.nextDelay(),null);
 });
 
 test('due timers persist through restart and rearming an unchanged absolute anchor is refused',t=>{

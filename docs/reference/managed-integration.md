@@ -219,9 +219,11 @@ moment show "$incident" --context "$context" --checkout . --brief --ref "$record
 moment show --brief --schema > brief-v1.schema.json
 ```
 
-The brief fits in 2 KiB, including its final newline. Check the project, incident, context revision, coverage, and pending operations first. If the return lists several references, use the full `show --json` packet to choose a current ID. An explicit `--ref` can quote a text record. A historical reference outside the current continuation is refused.
+The brief fits in 2 KiB, including its final newline. Read the current purpose, coverage, pending operations, and any warning first. The recorded text can predate the warning. Check the exact project, system, context, incident, and source identifiers below it before acting. If the return lists several references, use the full `show --json` packet to choose a current ID. An explicit `--ref` can quote a text record. A historical reference outside the current continuation is refused.
 
 A recorded next action appears only for a single aligned open work head with complete coverage and no unsettled work or conflicting selection. A saved history entry from that same publication can accompany it. A shortened brief always withholds the action. Pending work can be unknown. Inspect the original and confirm the decision, checkout, and permissions before acting. For an uncertain write, check the receiving system before considering a retry. Keep independent commitments in view.
+
+A receipt can lose support without a change to the recorded words. For example, a reviewer can withdraw approval after the work head was published. The brief withholds the action and points you to the evidence. The original head and its history still show what the author recorded. An independent incident can continue.
 
 The command attaches the checkout, reads the selected incident without messages, and checks the revision again. A conflicting response or lost grant discards the result. Refresh the selection with the same caller. A successful `--json` result is a `moment.brief/1` object. The last command exports its schema offline. Associate saved results by filename and keep the protocol payload unchanged.
 
@@ -249,6 +251,16 @@ An unfocused resume index prioritizes a single visible head in the selected inci
 - **Recorded selection.** Plain output identifies the incident and work head by revision and digest and shows preserved publication-history references. Timeline guidance compares a single work head, or the sole included head retained in the incident continuation, with the selected incident's exact identity, continuation, recording revision, and state. With several heads, bounded guidance directs comparison of the indexed originals. A head outside that continuation or belonging to another incident is additional evidence. A later incident recording prompts a recheck even after an identical save or an edit and revert; revision order alone establishes no change in meaning. A cutoff that excludes the incident leaves this comparison unavailable. The stored bodies and digests remain unchanged.
 - **Changed work.** When authorized, request `managed.status` in the adopted coordination context with the project incident as `work`. Inspect `workApplicability`, the selected head digest, and the receiving checkout. A later edit can leave an earlier action visible as history. A missing or inaccessible source leaves the conclusion unverified.
 - **Publication refused.** Check the action, caller, project context, and incident with the policy owner. An older policy can admit an ordinary update while denying `work.publish`. Keep the existing account readable under its own permissions. Do not substitute an update for a refused publication.
+
+## Check evidence before continuing
+
+A workspace read checks the context revision, service instance, caller, selected grant, and project association again before returning. A conflict calls for a fresh read. A denied read calls for a permission check. Keep the same scope. A response describes a completed observation. Each later effect needs its own current authority and preconditions.
+
+On a `resume` timeline with no recording cutoff, Moment checks a sole selected work head recorded at the incident revision. It checks every local version in the declared basis before paging. A receiving decision can appear there even when the short requirements list leaves it out. For a checkout, this compares the recorded observation. Verify the actual checkout before using it.
+
+A changed digest, a later visible withdrawal, or only withdrawn support marks the head `disputed` and withholds the indexed action. Read the original before taking a different path. A page can omit the head and still carry the warning.
+
+Coverage is limited to the selected references under the reader’s grant. A record can exist without an assertion. Hidden evidence, unlisted dependencies, and the state of an external recipient cannot be inferred from a clean page. An inaccessible dependency can prevent a return. A separate `managed.status` read checks the recorded basis and can resolve an individually named assertion through the visible support for its record. It requires its own permission.
 
 ## Read a project timeline
 

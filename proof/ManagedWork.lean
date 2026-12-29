@@ -119,6 +119,13 @@ def matrixComplete (active qualified joined accepted ready : Bool) : Bool :=
 
 def matrixRevisit (changed hard : Bool) : Bool := decide (changed = true ∨ hard = true)
 
+def supportContested (asserted withdrawn : Bool) (recorded latest : Nat) : Bool :=
+  decide (withdrawn = true ∧ (recorded < latest ∨ asserted = false))
+
+theorem support_contested_iff (a w : Bool) (r l : Nat) :
+    supportContested a w r l = true ↔ w = true ∧ ¬(a = true ∧ l ≤ r) := by
+  cases a <;> cases w <;> simp [supportContested]
+
 def briefAction (member aligned covered settled unique : Bool) : Bool :=
   ![member, aligned, covered, settled, unique].contains false
 
@@ -228,6 +235,9 @@ def modelCases : IO Unit := do
     IO.println s!"case|managedReopen|{m}|{reopen (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4) (flag m 5)}"
     IO.println s!"case|managedAdmission|{m}|{admission (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4) (flag m 5)}"
   for m in List.range 4 do
+    for recorded in [1, 4294967296, 9007199254740991] do
+      for latest in [0, 1, 2, 4294967295, 4294967296, 9007199254740991] do
+        IO.println s!"case|supportContested|{m}|{recorded}|{latest}|{supportContested (flag m 0) (flag m 1) recorded latest}"
     IO.println s!"case|matrixRevisit|{m}|{matrixRevisit (flag m 0) (flag m 1)}"
   for m in List.range 32 do
     IO.println s!"case|matrixComplete|{m}|{matrixComplete (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
@@ -274,6 +284,7 @@ end Moment.Managed
 #print axioms Moment.Managed.missing_version_refuses
 #print axioms Moment.Managed.completion_iff
 #print axioms Moment.Managed.revisit_iff
+#print axioms Moment.Managed.support_contested_iff
 #print axioms Moment.Managed.brief_action_iff
 #print axioms Moment.Managed.admissions_sound
 #print axioms Moment.Managed.stabilized_iff

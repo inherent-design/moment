@@ -32,6 +32,9 @@ export class Store {
     this.db = new DatabaseSync(filename);
     chmodSync(filename, 0o600);
     this.systemId = systemId;
+    // Increment before notification, including when a listener fails. Local
+    // commits are invisible to PRAGMA data_version on this connection.
+    this.contextCommits=0;
     this.notifications=new EventEmitter();this.notifications.setMaxListeners(0);
     try {
       this.db.exec(`PRAGMA busy_timeout=${busyTimeoutMillis}; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;`);
@@ -128,6 +131,10 @@ export class Store {
     return readSnapshot(this.db,contextId,revision);
   }
 
+  externalVersion() {
+    return this.db.prepare('PRAGMA data_version').get().data_version;
+  }
+
   contextIds() {
     return this.db.prepare('SELECT DISTINCT context_id FROM context_revisions ORDER BY context_id').all().map(row=>row.context_id);
   }
@@ -154,6 +161,7 @@ export class Store {
       const commit = { transitionId: randomUUID(), contextId: context.id, previousRevision: 0, revision: 1, eventIds: [event.id] };
       this.db.prepare('INSERT INTO receipts VALUES (?, ?, ?, ?, ?, ?, ?)').run(principalId, this.systemId, 'context.create', key, requestDigest, canonical(value), canonical(commit));
       this.db.exec('COMMIT');
+      this.contextCommits++;
       this.notify(context.id,'context.create',[event]);
       return { ok: true, value };
     } catch (error) { try { this.db.exec('ROLLBACK'); } catch {} return resultError(error); }
@@ -194,6 +202,7 @@ export class Store {
       const commit = { transitionId: batch.commitId ?? randomUUID(), contextId: m.contextId, previousRevision: m.expectedRevision, revision, eventIds: events.map(event => event.id) };
       this.db.prepare('INSERT INTO receipts VALUES (?, ?, ?, ?, ?, ?, ?)').run(principalId, m.contextId, method, m.idempotencyKey, batch.requestDigest, canonical(batch.response), canonical(commit));
       this.db.exec('COMMIT');
+      this.contextCommits++;
       this.notify(m.contextId,method,events);
       return { ok: true, value: commit };
     } catch (error) { try { this.db.exec('ROLLBACK'); } catch {} return resultError(error); }

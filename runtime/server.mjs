@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, lstatSync, unlinkSync, chmodSync } from 'node:
 import { join } from 'node:path';
 import { Store } from './store.mjs';
 import { Kernel } from './kernel.mjs';
+import { MaintenanceDeadlines } from './maintenance-deadlines.mjs';
 import { authenticate } from './credentials.mjs';
 import { parseJson } from './wire.mjs';
 import { runtimeSocket } from './home.mjs';
@@ -113,7 +114,13 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
       pumping=false;if (failed) { maintenanceFailure();return; }armMaintenance();queuePump();
     };
     const verifier=new VerifierRuntime(kernel,root,{ onChange:queuePump });
-    const onCommit=event=>{const {contextId,method}=event;captureAssessment.committed(event);housekeeping?.committed(event);managedLifecycle?.committed(event);if (!method.startsWith('$runtime.schedule.') && !method.startsWith('$runtime.provider.')) queuePump(contextId);};
+    const deadlines=new MaintenanceDeadlines(kernel);
+    const onCommit=event=>{
+      const {contextId,method}=event;
+      deadlines.changed(contextId);
+      captureAssessment.committed(event);housekeeping?.committed(event);managedLifecycle?.committed(event);
+      if (!method.startsWith('$runtime.schedule.') && !method.startsWith('$runtime.provider.')) queuePump(contextId);
+    };
     store.notifications.on('commit',onCommit);
     const maintenanceFailure=()=>{
       clearTimeout(maintenanceTimer);
@@ -126,7 +133,7 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
       clearTimeout(maintenanceTimer);
       if (closed) return;
       try {
-        const delays=[kernel.executions.nextDelay(),kernel.scheduler.nextDelay(),housekeeping?.nextDelay()??null,housekeepingBackground?.nextDelay()??null,managedLifecycle?.nextDelay()??null].filter(value=>value!==null);
+        const delays=[deadlines.nextDelay(),housekeeping?.nextDelay()??null,housekeepingBackground?.nextDelay()??null,managedLifecycle?.nextDelay()??null].filter(value=>value!==null);
         if (delays.length) maintenanceTimer=setTimeout(runMaintenance,Math.min(...delays,2147483647));
       } catch { maintenanceFailure(); }
     };

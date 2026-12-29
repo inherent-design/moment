@@ -1,12 +1,15 @@
 import {checkFocusBytes} from './focus-budget.mjs';
 import Ajv from 'ajv/dist/2020.js';
 import { canonical, fail } from './json.mjs';
-import generated from './generated/bindings.json' with { type: 'json' };
+import {catalog} from './bindings.mjs';
 
 export { inputSchemas } from './input-schemas.mjs';
 
 const ajv = new Ajv({ strict: true, allErrors: false, ownProperties: true });
-const validators = new Map(generated.operations.filter(o => o.availability==='implemented').map(o => [o.id, ajv.compile(o.inputSchema.document)]));
+// The verified catalog is frozen. Cache code for its finite set of inputs,
+// never a caller's schema, value, or authorization.
+const documents = new Map(catalog.operations.filter(o => o.availability==='implemented').map(o => [o.id,o.inputSchema.document]));
+const validators = new Map();
 const bindings = new Set(['occurrence.id','occurrence.eventIds','schedule.id','contextId','event.ids','principalId', 'incidentId', 'action', 'resourceRefs', 'contextRevision', 'now', 'event.id', 'event.type', 'event.subjectRefs']);
 function validateCondition(condition) {
   let count = 0;
@@ -20,7 +23,7 @@ function validateCondition(condition) {
   visit(condition, 1);
 }
 export function validateInput(method, input) {
-  if (!validators.has(method)) fail('INVALID_ARGUMENT', `Method is not implemented: ${method}`);
+  if (!documents.has(method)) fail('INVALID_ARGUMENT', `Method is not implemented: ${method}`);
   const queue = [[input, 0]];
   while (queue.length) {
     const [value, depth] = queue.pop();
@@ -31,6 +34,7 @@ export function validateInput(method, input) {
   try { encoded = canonical(input); } catch { fail('INVALID_ARGUMENT', 'Input must be finite canonical JSON'); }
   if (Buffer.byteLength(encoded) > 1048576) fail('LIMIT_EXCEEDED', 'Input exceeds frame bound');
   if(method==='memory.focus')checkFocusBytes(input?.action);
+  if (!validators.has(method)) validators.set(method,ajv.compile(documents.get(method)));
   if (!validators.get(method)(input)) fail('INVALID_ARGUMENT', `Invalid ${method} input`);
   if (input.selector?.relationRole && !input.selector.relatedTo) fail('INVALID_ARGUMENT', 'A relation role requires a related reference');
   if (input.view?.selector?.relationRole && !input.view.selector.relatedTo) fail('INVALID_ARGUMENT', 'A relation role requires a related reference');

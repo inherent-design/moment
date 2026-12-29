@@ -7,6 +7,9 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { openHome } from '../runtime/home.mjs';
+import { serve } from '../runtime/server.mjs';
+import { Kernel } from '../runtime/kernel.mjs';
 import { createManaged } from '../runtime/managed.mjs';
 import { createClient,request } from '../runtime/client.mjs';
 import { issueCredential } from '../runtime/credentials.mjs';
@@ -15,9 +18,10 @@ import { start, stop } from './daemon-fixture.mjs';
 import { limits, incident } from './helpers.mjs';
 
 const evidence={sources:[],method:'Managed boundary test',artifactDigests:[]};
-async function fixture(t) {
-  const root=mkdtempSync(join(tmpdir(),'moment-context-')),child=await start(root);
-  t.after(async()=>{await stop(child);rmSync(root,{recursive:true,force:true});});
+async function fixture(t,{inProcess=false}={}) {
+  const root=mkdtempSync(join(tmpdir(),'moment-context-'));
+  const child=inProcess?await serve(root,openHome({override:root}).registry.systemId):await start(root);
+  t.after(async()=>{if(inProcess)await child.close();else await stop(child);rmSync(root,{recursive:true,force:true});});
   const client=createClient(root),contextId=randomUUID(),projectId=randomUUID(),location=join(root,'project');mkdirSync(location);
   const domain=async(method,input)=>{const result=await client.call(method,input);assert.equal(result.ok,true,JSON.stringify(result));return result.value;};
   await domain('context.create',{id:contextId,label:'Selected context',bootstrapProfile:'owner-local',idempotencyKey:'create',limits});
@@ -41,6 +45,189 @@ async function fixture(t) {
   };
   return {root,contextId,projectId,systemId,location,domain,write,createIncident,client,managed,delegate,owner};
 }
+
+test('a read cannot splice a corrected incident into a packet at the prior revision',async t=>{
+  const f=await fixture(t,{inProcess:true}),{contextId,systemId}=f;
+  const selected=await f.createIncident(),incidentId=selected.ref.id,target={systemId,contextId,incidentId};
+  const call=Kernel.prototype.call;
+  let correction;
+  t.mock.method(Kernel.prototype,'call',function(method,input,...rest){
+    const result=call.call(this,method,input,...rest);
+    if(!correction && method==='context.get' && input.contextId===contextId && result.ok)
+      correction=call.call(this,'incident.update',{contextId,incidentId,idempotencyKey:randomUUID(),expectedRevision:result.value.revision,
+        incident:{...selected.value,purpose:'Do not release the artifact'},evidence},f.owner.principalId);
+    return result;
+  });
+  const packet=await f.managed.call('workspace.read',{target,includeMessages:false});
+  assert.equal(correction?.ok,true,JSON.stringify(correction));
+  assert.equal(packet.error?.code,'REVISION_CONFLICT',JSON.stringify({context:packet.value?.context.revision,incident:packet.value?.incident.revision,error:packet.error}));
+  assert.equal(packet.error.retry,'refresh');
+  const fresh=await f.client.call('workspace.read',{target});
+  assert.equal(fresh.value.incident.value.purpose,'Do not release the artifact');
+  assert.equal(fresh.value.incident.revision,fresh.value.context.revision);
+});
+
+test('last-part grant loss, credential rebinding and project removal discard all earlier details',async t=>{
+  const f=await fixture(t,{inProcess:true}),{contextId,systemId,projectId}=f;
+  const incidentId=(await f.createIncident({purpose:'Selected detail'})).ref.id;
+  const target={contextId,systemId,projectId,incidentId};
+  const d=await f.delegate([incidentId]);
+  const other=await f.write('grant.issue',{grant:{...d.grant.value,id:randomUUID()}});
+  const call=Kernel.prototype.call;
+  let change;
+  t.mock.method(Kernel.prototype,'call',function(method,input,...rest){
+    const result=call.call(this,method,input,...rest);
+    if(change && method==='graph.query' && input.contextId===contextId && result.ok) {
+      const run=change;change=undefined;run(this);
+    }
+    return result;
+  });
+  const read=()=>d.managed.call('workspace.read',{target,includeMessages:false});
+  assert.equal((await read()).value.incident.ref.id,incidentId);
+  async function denied(inject,code) {
+    change=inject;
+    const packet=await read();
+    assert.equal(change,undefined);
+    assert.equal(packet.error?.code,code);
+    assert.equal(Object.hasOwn(packet,'value'),false);
+    assert.ok(!JSON.stringify(packet.error).includes('Selected detail'));
+  }
+  const registry=join(f.root,'registry.json'),initial=readFileSync(registry);
+  await denied(()=>writeFileSync(registry,JSON.stringify({...JSON.parse(initial),projects:[]})),'NOT_FOUND');
+  writeFileSync(registry,initial);
+  await denied(()=>writeFileSync(registry,JSON.stringify({...JSON.parse(initial),systemId:randomUUID()})),'NOT_FOUND');
+  writeFileSync(registry,initial);
+  const original=readFileSync(d.credentialFile);
+  await denied(()=>writeFileSync(d.credentialFile,JSON.stringify({...JSON.parse(original),grants:{[contextId]:other.ref}})),'REVISION_CONFLICT');
+  writeFileSync(d.credentialFile,original);
+  const expectedRevision=(await f.domain('context.get',{contextId})).revision;
+  let revoked;
+  await denied(kernel=>{
+    revoked=call.call(kernel,'grant.revoke',{contextId,expectedRevision,idempotencyKey:randomUUID(),grant:d.grant.ref,reason:'Late change'},f.owner.principalId);
+  },'FORBIDDEN');
+  assert.equal(revoked.ok,true);
+  assert.equal((await read()).error.code,'FORBIDDEN');
+  assert.equal((await f.client.call('workspace.read',{target})).ok,true);
+});
+
+for(const via of ['finding','evidence','basis'])test('a receiving decision in the '+via+' changes without editing the action',async t=>{
+  const {readBrief}=await import('../runtime/brief.mjs');
+  const f=await fixture(t,{inProcess:true}),{systemId,contextId,projectId}=f;
+  const main=await f.createIncident(),incidentId=main.ref.id,target={systemId,contextId,projectId,incidentId};
+  const receiver=await f.createIncident({purpose:'Receiver approval'});
+  const other=await f.createIncident({purpose:'Fixed source'});
+  const ref=receiver.ref,nextAction='Prepare a local copy';
+  const result=await f.write('work.publish',{id:randomUUID(),historyId:randomUUID(),incidentId,expectedIncidentDigest:main.digest,
+    head:{formatVersion:1,work:target,summary:'Approved for review',state:'open',nextAction,
+      basis:[{key:'ref:'+systemId+'/'+contextId+'/'+ref.id,revision:receiver.digest},
+        {key:'ref:'+systemId+'/'+contextId+'/'+other.ref.id,revision:other.digest}],
+      evidence:{...evidence,sources:via==='evidence'?[ref]:[other.ref]},
+      required:[],provisional:[],history:[],pendingOperations:[],
+      findings:via!=='finding'?[]:[{id:'review',text:'Read the receiving decision',status:'observed',
+        support:[{ref,use:'support',qualification:'Required check',availability:'present'}]}]}});
+  const change=receipt=>f.write('incident.update',{incidentId:receipt.ref.id,incident:{...receipt.value,status:'resting'},evidence});
+  const compare=async changed=>{
+    const status=await f.domain('managed.status',{contextId,work:target});
+    assert.equal(status.workApplicability.state,changed?'historical':'current');
+    const brief=await readBrief(f.managed,target,f.location);
+    assert.equal(brief.ok,true,JSON.stringify(brief.error));
+    assert.equal(brief.value.display.recordedAction,changed?undefined:nextAction);
+    const page=await f.managed.call('workspace.read',{target,timeline:{question:'resume'}});
+    const entry=page.value.timeline.entries.find(row=>row.ref.id===result.current.id);
+    assert.equal(!!entry.disputed,changed);
+    assert.equal(entry.nextAction,changed?undefined:nextAction);
+  };
+  await change(await f.createIncident({purpose:'Independent correction'}));
+  await compare(false);
+  await change(receiver);
+  await compare(true);
+  assert.equal((await f.domain('control.get',{contextId,ref:result.current})).value.nextAction,nextAction);
+});
+
+test('an individually named receipt loses applicability even if another assertion remains',async t=>{
+  const f=await fixture(t,{inProcess:true}),{systemId,contextId,projectId}=f;
+  const first=await f.createIncident(),incidentId=first.ref.id,target={systemId,contextId,projectId,incidentId};
+  const document={type:'string'},schema={name:'receipt.item',version:'1',digest:digest(document)};
+  await f.write('schema.publish',{schema,document});
+  const record={systemId,contextId,id:randomUUID()};
+  const claim=()=>({kind:'assertion.put',assertion:{id:randomUUID(),record,evidence}});
+  const chosen=claim();
+  await f.write('graph.transact',{changes:[{kind:'record.put',record:{kind:'atom',id:record.id,schema,value:'J'}},chosen,claim()]});
+  const item=(await f.domain('graph.query',{contextId,selector:{ids:[record.id],assertionStatus:'any'},limit:1})).items[0];
+  const receipt=item.support.find(row=>row.assertion.ref.id===chosen.assertion.id).assertion;
+  const ref=receipt.ref;
+  await f.write('work.publish',{id:randomUUID(),historyId:randomUUID(),incidentId,expectedIncidentDigest:first.digest,
+    head:{formatVersion:1,work:target,summary:'Specific receipt',state:'open',nextAction:'Review',
+      basis:[{key:'ref:'+systemId+'/'+contextId+'/'+ref.id,revision:receipt.digest}],evidence:{...evidence,sources:[ref]},
+      required:[{ref,use:'support',qualification:'Receipt',availability:'present'}],provisional:[],findings:[],history:[],pendingOperations:[]}});
+  const status=async()=>(await f.domain('managed.status',{contextId,work:target})).workApplicability.state;
+  const resume=async()=>{
+    // A workspace caller cannot query an assertion by id or borrow managed.status.
+    const result=await f.managed.call('workspace.read',{target,timeline:{question:'resume'}});
+    assert.equal(result.ok,false);assert.equal(result.error.code,'NOT_FOUND');
+  };
+  assert.equal(await status(),'current');
+  await resume();
+  await f.write('graph.transact',{changes:[{kind:'assertion.withdraw',assertionId:ref.id,reason:'Rejected J'}]});
+  assert.equal(await status(),'historical');
+  await resume();
+});
+
+test('resume sees a required withdrawal outside the page and preserves the signed recording',async t=>{
+  const {readBrief,briefText}=await import('../runtime/brief.mjs');
+  const f=await fixture(t,{inProcess:true}),{systemId,contextId,projectId}=f;
+  const first=await f.createIncident(),incidentId=first.ref.id,target={systemId,contextId,projectId,incidentId};
+  const document={type:'string'},schema={name:'support.claim',version:'1',digest:digest(document)};
+  await f.write('schema.publish',{schema,document});
+  const ref={systemId,contextId,id:randomUUID()},unrelated={...ref,id:randomUUID()};
+  const add=r=>({kind:'record.put',record:{kind:'atom',id:r.id,schema,value:'Receiving check'}});
+  const claim=r=>({kind:'assertion.put',assertion:{id:randomUUID(),record:r,evidence}});
+  const a=claim(ref),b=claim(ref),other=claim(unrelated);
+  await f.write('graph.transact',{changes:[add(ref),add(unrelated),a,b,other]});
+  const source=(await f.domain('graph.query',{contextId,selector:{ids:[ref.id],assertionStatus:'any'},limit:1})).items[0].record;
+  const publish=async()=>{
+    const before=await f.domain('incident.get',{contextId,incidentId});
+    return f.write('work.publish',{id:randomUUID(),historyId:randomUUID(),incidentId,expectedIncidentDigest:before.digest,
+      head:{formatVersion:1,work:target,summary:'Receiving check recorded',state:'open',nextAction:'Prepare a local copy',
+        basis:[{key:'ref:'+systemId+'/'+contextId+'/'+ref.id,revision:source.digest}],evidence:{...evidence,sources:[ref]},
+        required:[{ref,use:'support',qualification:'Receipt',availability:'present'}],provisional:[],findings:[],history:[],pendingOperations:[]}});
+  };
+  const withdraw=assertion=>f.write('graph.transact',{changes:[{kind:'assertion.withdraw',assertionId:assertion.assertion.id,reason:'Corrected at source'}]});
+  const status=async()=>(await f.domain('managed.status',{contextId,work:target})).workApplicability.state;
+  const brief=async()=>{
+    const r=await readBrief(f.managed,target,f.location);
+    assert.equal(r.ok,true,JSON.stringify(r.error));return r.value.display.recordedAction;
+  };
+  const head=await publish();
+  const original=()=>f.domain('control.get',{contextId,ref:head.current});
+  const prior=await original();
+  await withdraw(other);
+  assert.equal(await status(),'current');
+  assert.equal(await brief(),prior.value.nextAction);
+  await withdraw(a);
+  const page=async more=>(await f.managed.call('workspace.read',{target,limit:1,timeline:{question:'resume',...more}})).value;
+  const held=(await page()).timeline.entries[0];
+  assert.equal(held.disputed,true);
+  assert.equal(held.nextAction,undefined);
+  assert.equal(held.digest,prior.digest);
+  const hidden=await page({originalId:head.history.id});
+  assert.deepEqual(hidden.omittedRefs,[head.current]);
+  assert.match(hidden.timeline.guidance,/required source changed/);
+  const report=(await readBrief(f.managed,target,f.location)).value;
+  assert.match(report.notes.join(' '),/disputed.*withdrawal/);
+  assert.match(briefText(report),/disputed[\s\S]+Recorded text · Receiving check recorded/);
+  assert.equal(await brief(),undefined);
+  assert.equal(await status(),'historical');
+  assert.deepEqual(await original(),prior);
+  await publish();
+  assert.equal(await status(),'current');
+  assert.equal(await brief(),prior.value.nextAction);
+  await withdraw(b);
+  await publish();
+  assert.equal(await status(),'historical');
+  assert.equal(await brief(),undefined);
+  assert.deepEqual(await original(),prior);
+});
 
 test('a brief fences one incident on the selected grant, never borrowing a context neighbor',async t=>{
   const {readBrief}=await import('../runtime/brief.mjs');

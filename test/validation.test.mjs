@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 import { validateInput, compileDocument } from '../runtime/validation.mjs';
 
 const id = randomUUID();
@@ -9,6 +10,30 @@ const literal = value => ({ kind: 'literal', value });
 const condition = { kind: 'equal', left: literal(true), right: literal(true) };
 const limits = { concurrentExecutions: 1, cpuMillis: 1, memoryBytes: 1, outputBytes: 1, modelTokens: 0, apiSpendMicrounits: 0, currency: 'USD' };
 const policy = { id, rules: [{ id: 'rule', effect: 'permit', actions: ['graph.query'], when: condition }], limits, evidence: { sources: [], method: 'fixture', artifactDigests: [] } };
+
+test('a fresh process compiles each implemented input only on demand and refuses invalid requests',()=>{
+  // Run separately so import order and validation in other tests cannot warm this cache.
+  execFileSync(process.execPath,['--input-type=module','-e',`
+    import assert from 'node:assert/strict';
+    import Ajv from 'ajv/dist/2020.js';
+    import {catalog} from './runtime/bindings.mjs';
+    const implemented=catalog.operations.filter(o=>o.availability==='implemented');
+    const inputs=new Map(implemented.map(o=>[o.inputSchema.document,o.id]));
+    const compiled=[],compile=Ajv.prototype.compile;
+    Ajv.prototype.compile=function(schema,...args){
+      if(inputs.has(schema))compiled.push(inputs.get(schema));
+      return compile.call(this,schema,...args);
+    };
+    const {validateInput}=await import('./runtime/validation.mjs');
+    assert.deepEqual(compiled,[]);
+    assert.throws(()=>validateInput('not.an.operation',{}),{code:'INVALID_ARGUMENT'});
+    assert.deepEqual(compiled,[]);
+    for(const {id} of implemented){
+      for(let attempt=0;attempt<2;attempt++)assert.throws(()=>validateInput(id,null),{code:'INVALID_ARGUMENT'});
+    }
+    assert.deepEqual(compiled,implemented.map(o=>o.id));
+  `],{cwd:new URL('../',import.meta.url),stdio:'pipe',timeout:15000});
+});
 
 test('actual API validation accepts correct input and rejects forged fields and missing guards', () => {
   validateInput('context.get', { contextId: id });
