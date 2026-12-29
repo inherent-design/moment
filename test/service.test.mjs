@@ -131,12 +131,19 @@ test('owned abrupt restart retains identity, exact receipts, incidents and crede
 test('catalog mismatch and an unowned socket path refuse replacement',async t=>{
   const f=fixture(t);assert.equal((await f.service.ensure()).ok,true);
   const mismatch=createService({root:f.root,expectedCatalog:{...catalogIdentity,digest:'sha256:'+'0'.repeat(64)}});
-  assert.equal((await mismatch.inspect()).state,'incompatible');
-  assert.equal((await mismatch.ensure()).error.code,'UNSUPPORTED_VERSION');
-  assert.equal((await f.service.inspect()).state,'ready');
+  const before=await f.service.inspect(),incompatible=await mismatch.inspect(),refusal=await mismatch.ensure();
+  assert.equal(incompatible.state,'incompatible');
+  assert.equal(incompatible.instanceId,before.instanceId);
+  assert.match(incompatible.reason,/different catalogs.*same Moment build/);
+  assert.equal(refusal.error.code,'UNSUPPORTED_VERSION');
+  assert.equal(refusal.error.message,incompatible.reason);
+  assert.equal(refusal.error.retry,'reconcile');
+  assert.deepEqual(await f.service.inspect(),before);
   const state=await f.service.inspect();await f.service.stop(state.instanceId);await retired(f.service);
   writeFileSync(join(f.root,'runtime/moment.sock'),'not a socket',{mode:0o600});
-  assert.equal((await f.service.inspect()).state,'incompatible');
+  const unowned=await mismatch.inspect();
+  assert.equal(unowned.state,'incompatible');
+  assert.doesNotMatch(unowned.reason,/different catalogs/);
   assert.equal((await f.service.ensure()).ok,false);
 });
 

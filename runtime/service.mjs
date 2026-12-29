@@ -72,7 +72,15 @@ export function createService({ root, credentialFile=process.env.MOMENT_CREDENTI
           const value=reply.result?.ok?reply.result.value:undefined;
           if(readCredential(selectedFile).token!==credential.token)return health('unavailable','Selected credential changed during readiness; inspect using its current identity');
           const currentClaim=claimAt(home.root);
-          if (!value || value.protocolVersion!=='0.1' || value.systemId!==home.registry.systemId || !value.instanceId || value.catalog?.digest!==expectedCatalog.digest || !currentClaim?.live || currentClaim.nonce!==value.instanceId) return health('incompatible','Service identity, protocol or catalog differs; inspect it with the raw operator interface',{...(value?.instanceId?{instanceId:value.instanceId}:{}),...(value?.catalog?{catalog:value.catalog}:{})});
+          const sameService=value?.protocolVersion==='0.1' && value.systemId===home.registry.systemId &&
+            value.instanceId && currentClaim?.live && currentClaim.nonce===value.instanceId;
+          if (!sameService || value.catalog?.digest!==expectedCatalog.digest) {
+            // Diagnose a catalog mismatch only for the authenticated live owner.
+            const reason=sameService && value.catalog?.digest && expectedCatalog.digest
+              ? 'The client and service use different catalogs. Check that the CLI, hooks, and service use the same Moment build'
+              : 'Service identity, protocol, or catalog could not be verified. Inspect the selected service with the raw operator interface';
+            return health('incompatible',reason,{...(value?.instanceId?{instanceId:value.instanceId}:{}),...(value?.catalog?{catalog:value.catalog}:{})});
+          }
           return health('ready','Authenticated service is ready',{instanceId:value.instanceId,catalog:value.catalog});
         } catch(error) {
           if (!['OUTCOME_UNKNOWN','ENOENT'].includes(error.code)) return health('unavailable','Selected credentials are unavailable; repair that credential without falling back to the owner');

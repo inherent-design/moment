@@ -16,6 +16,7 @@ import {enqueueManagedHook,pendingManagedHooks,readManagedHook,acknowledgeManage
 import {managedHookContractDigest} from '../runtime/managed-hooks.mjs';
 import {publishPrivate} from '../runtime/private-files.mjs';
 import {createService} from '../runtime/service.mjs';
+import {createClient} from '../runtime/client.mjs';
 import {readJsonInput} from '../runtime/input.mjs';
 import {ManagedHost} from '../runtime/managed-host.mjs';
 
@@ -167,12 +168,19 @@ test('native raw input above its finite envelope reports the stage and admits no
  assert.deepEqual(pendingManagedHooks(f.root),[]);assert.equal(existsSync(join(f.root,'runtime','store.sqlite')),false);
 });
 
-test('context callbacks leave a durable original when readiness or context delivery does not answer',async t=>{
- for(const blocked of ['readiness','delivery','malformed']){
+test('context callbacks retain the original when delivery stalls or the service cannot be verified',async t=>{
+ for(const blocked of ['readiness','delivery','malformed','catalog','identity']){
  const f=fixture(t),children=[],service=createService({root:f.root,onSpawn:child=>children.push(child)}),connections=new Set();let proxy;
  const socket=join(f.root,'runtime','moment.sock'),backend=join(f.root,'runtime','held.sock');let moved=false;
  try{
   const ready=await service.ensure();assert.equal(ready.ok,true,JSON.stringify(ready));configureHook(f);
+  let description;
+  if(blocked==='catalog'||blocked==='identity'){
+   description=await createClient(f.root).call('system.describe',{protocolVersion:'0.1'});
+   assert.equal(description.value.instanceId,ready.value.instanceId);
+   description.value.catalog.digest='sha256:'+'0'.repeat(64);
+   if(blocked==='identity')description.value.instanceId=randomUUID();
+  }
   renameSync(socket,backend);moved=true;proxy=net.createServer(front=>{
    connections.add(front);front.on('error',()=>{});front.on('close',()=>connections.delete(front));
    let buffered=Buffer.alloc(0),selected=false;
@@ -180,6 +188,10 @@ test('context callbacks leave a durable original when readiness or context deliv
     if(selected)return;buffered=Buffer.concat([buffered,part]);const lines=buffered.toString().split('\n');if(lines.length<3)return;selected=true;
     const request=JSON.parse(lines[1]);
     if(blocked==='malformed'){front.end(JSON.stringify({jsonrpc:'2.0',id:'not-the-original-request',result:{ok:true,value:{}}})+'\n');return;}
+    if(description){
+     assert.equal(request.method,'system.describe');
+     front.end(JSON.stringify({jsonrpc:'2.0',id:request.id,result:description})+'\n');return;
+    }
     if(blocked==='readiness'||request.method==='host.observe')return;
     const back=net.createConnection(backend);connections.add(back);back.on('error',()=>front.destroy());back.on('close',()=>connections.delete(back));
     front.removeAllListeners('data');back.once('connect',()=>{back.write(buffered);front.pipe(back);});back.pipe(front);front.once('close',()=>back.destroy());
@@ -189,6 +201,14 @@ test('context callbacks leave a durable original when readiness or context deliv
   const result=await runHook(f,{hook_event_name:'SessionStart',session_id:'owned-slow-context',hook_event_id:'original-slow-context'});
   assert.equal(result.code,0,JSON.stringify(result));assert.ok(result.elapsedMillis<4500,JSON.stringify(result));
   if(blocked==='malformed')assert.match(JSON.parse(result.stdout).systemMessage,/CAPABILITY_UNAVAILABLE.*Reason:.*readiness response/,JSON.stringify(result));
+  else if(description){
+   const {systemMessage,hookSpecificOutput}=JSON.parse(result.stdout);
+   assert.equal(hookSpecificOutput,undefined);
+   assert.match(systemMessage,/saved this hook event.*UNSUPPORTED_VERSION.*Do not repeat/);
+   assert.doesNotMatch(systemMessage,/\.\. Continue/);
+   if(blocked==='catalog')assert.match(systemMessage,/different catalogs.*same Moment build\. Continue/);
+   else assert.doesNotMatch(systemMessage,/different catalogs/);
+  }
   else assert.deepEqual(JSON.parse(result.stdout),{},JSON.stringify(result));
   t.diagnostic(JSON.stringify({blocked,elapsedMillis:result.elapsedMillis,originalRetained:true}));
   const rows=pendingManagedHooks(f.root);assert.equal(rows.length,1);assert.equal(readManagedHook(rows[0].path).event.hook_event_id,'original-slow-context');
