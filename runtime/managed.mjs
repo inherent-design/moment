@@ -115,7 +115,7 @@ function adapter(profile,session) {
     const {label,labelTruncated,...target}=selected;
     return {kind:'attached',attachment:{...target,systemId:description.systemId,principalId:description.principalId,...(description.grants?.[target.contextId]?{grant:description.grants[target.contextId]}:{}),catalog:catalogIdentity}};
   }
-  async function read(s,input) {
+  async function read(s,input,beforeRecheck) {
     const {domain,description,home}=s,{target}=input;
     if(target.systemId!==description.systemId) notFound();
     const context=await domain('context.get',{contextId:target.contextId});
@@ -129,6 +129,9 @@ function adapter(profile,session) {
     // Each part of this packet takes an independent authenticated socket.
     // Discard the whole selection if its scope or authority moved in between.
     async function finish() {
+      // Only the local bridge supplies this observation. Leave the last
+      // context and authority reads inside the receiver's measured interval.
+      beforeRecheck?.();
       const latest=await domain('context.get',{contextId:target.contextId});
       if(latest.revision!==context.revision)
         fail('REVISION_CONFLICT','Context changed during selection. Refresh the context.','refresh');
@@ -282,7 +285,7 @@ function adapter(profile,session) {
     if(size()>maximumBytes) budgetFailure('Selected context and omission references exceed the byte budget; reduce detail or request a larger maximumBytes');
     return finish();
   }
-  async function call(operation,input) {
+  async function call(operation,input,beforeRecheck) {
     try {
       if(!exposed.includes(operation)) fail('FORBIDDEN','Operation is not exposed in this profile; inspect moment agents');
       // Kernel input admission stays in the authenticated native boundary so
@@ -307,7 +310,7 @@ function adapter(profile,session) {
           const owner=readCredential(join(s.home.root,'runtime/owner.json'));if(s.description.principalId!==owner.principalId)fail('FORBIDDEN','Project association requires the selected local operator');
           value=await registerProject(s.home,s.domain,input);
         }
-        else if(operation==='workspace.read') value=await read(s,input);
+        else if(operation==='workspace.read') value=await read(s,input,beforeRecheck);
         else value=await s.domain(operation,input);
       }
       validateBoundary(operation,'output',value);

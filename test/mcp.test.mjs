@@ -101,6 +101,7 @@ test('SDK negotiates legacy and modern revisions and discovers the exact offline
     const result=await f.client.callTool({name:'moment_bindings_discover',arguments:{operationId:'workspace.read'}});
     assert.equal(result.isError,false);assert.equal(result.structuredContent.result.ok,true);
     assert.equal(result._meta['moment/protocolVersion'],version);
+    assert.equal(result._meta['moment/readPreparationMs'],undefined);
     assert.deepEqual(JSON.parse(result.content[0].text),result.structuredContent);
     assert.equal(existsSync(root),false);
     await f.client.close();assert.equal(f.diagnostics(),'');
@@ -429,6 +430,9 @@ test('the actual SDK bridge retains selected delegate scope, current revocation 
   const missing=await connect(t,root,'2025-06-18','continuity',join(root,'missing.json'));
   const refused=await missing.client.callTool({name:'moment_workspace_attach',arguments:{contextId,incidentId}});
   assert.equal(refused.structuredContent.result.error.code,'UNAUTHENTICATED');assert.equal((await owner.call('context.get',{contextId})).ok,true);
+  const unreadable=await missing.client.callTool({name:'moment_workspace_read',arguments:{target:{systemId:system.systemId,contextId,incidentId}}});
+  assert.equal(unreadable.structuredContent.result.error.code,'UNAUTHENTICATED');
+  assert.equal(unreadable._meta['moment/readPreparationMs'],undefined);
 });
 
 test('timeline through MCP distinguishes a moved programme, inherited intent and a blocked observation',async t=>{
@@ -457,6 +461,9 @@ test('timeline through MCP distinguishes a moved programme, inherited intent and
  const invoke=async args=>{
   const response=await client.callTool({name:'moment_workspace_read',arguments:{target,maximumBytes:60000,...args}});
   assert.equal(response.structuredContent?.result.ok,true,JSON.stringify(response.structuredContent?.result.error??response.content[0]).slice(0,400));
+  const prepare=response._meta['moment/readPreparationMs'];
+  assert.ok(Number.isSafeInteger(prepare)&&prepare>=0,'read preparation is measured on this successful call');
+  assert.ok(!JSON.stringify(response.structuredContent).includes('moment/readPreparationMs'));
   assert.deepEqual(JSON.parse(response.content[0].text),response.structuredContent);
   return response.structuredContent.result.value;
  };
@@ -486,6 +493,7 @@ test('timeline through MCP distinguishes a moved programme, inherited intent and
  assert.equal(single.omittedRefs.length,3);
  const refused=await client.callTool({name:'moment_workspace_read',arguments:{target,maximumBytes:Buffer.byteLength(JSON.stringify(single))-1,timeline:single.timeline.selection}});
  assert.equal(refused.structuredContent.result.error.code,'LIMIT_EXCEEDED');
+ assert.equal(refused._meta['moment/readPreparationMs'],undefined);
  const bytes=v=>Buffer.byteLength(JSON.stringify(v));
  assert.ok(bytes(combined)<bytes(timeline)+bytes(detail));
  assert.ok(bytes(timeline)<bytes(full));

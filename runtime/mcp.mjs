@@ -43,9 +43,15 @@ function buildMcpServer({root,credentialFile,profile='continuity'}={}) {
       annotations:{readOnlyHint:binding.mode==='read',destructiveHint:binding.mode!=='read',idempotentHint:binding.retryIdentity!=='none',openWorldHint:false},
       _meta:{'moment/catalog':catalogIdentity.digest,'moment/operation':operation,'moment/input':binding.inputSchema.ref.digest,'moment/output':binding.outputSchema.ref.digest},
     },async input=>{
-      let result;
+      let result,preparation;
+      const started=performance.now();
       if(active>=32) result={ok:false,error:{code:'LIMIT_EXCEEDED',message:'Bridge already has 32 active calls; wait for their outcomes before sending more',retry:'never',details:null}};
-      else {active++;try {result=await managed.call(operation,input);} finally {active--;}}
+      else {
+        active++;
+        try {
+          result=await managed.call(operation,input,()=>{preparation=Math.floor(performance.now()-started);});
+        } finally {active--;}
+      }
       const envelope=()=>({operation,catalog:catalogIdentity,result});
       if(result.error?.code==='OUTCOME_UNKNOWN' && Buffer.byteLength(JSON.stringify(result.error.details))>16384) {
         try { result={...result,error:{...result.error,details:retainRequest(inspectHome(root===undefined?{}:{override:root}).root,result.error.details)}}; }
@@ -58,8 +64,9 @@ function buildMcpServer({root,credentialFile,profile='continuity'}={}) {
         result={ok:false,error:{code:mutation?'OUTCOME_UNKNOWN':'LIMIT_EXCEEDED',message:mutation?'Admitted response cannot fit; reconcile the exact request before retrying':'Response exceeds the bridge bound; request a smaller page or selected detail',retry:mutation?'reconcile':'never',details}};
       }
       const value=envelope();validateBoundary(operation,'envelope',value);
-      return {content:[{type:'text',text:JSON.stringify(value)}],structuredContent:value,isError:!result.ok,
-        _meta:{'moment/protocolVersion':server.server.getNegotiatedProtocolVersion()}};
+      const meta={'moment/protocolVersion':server.server.getNegotiatedProtocolVersion()};
+      if(result.ok && preparation!==undefined) meta['moment/readPreparationMs']=preparation;
+      return {content:[{type:'text',text:JSON.stringify(value)}],structuredContent:value,isError:!result.ok,_meta:meta};
     });
   }
   return server;
