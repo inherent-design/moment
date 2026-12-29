@@ -421,12 +421,12 @@ Require confirmed retirement; a stop acknowledgment alone is insufficient. If th
 For an installation managed by pnpm, install the exact release and check which launcher your shell selects.
 
 ```sh
-pnpm add --global @inherent.design/moment@0.2.0-preview.19
+pnpm add --global @inherent.design/moment@0.2.0-preview.20
 command -v moment
 moment version
 ```
 
-Confirm `Moment 0.2.0-preview.19` before updating MCP. If a wrapper or checkout comes first on `PATH`, select the intended launcher explicitly. For a different version or a release age restriction, see [installation](../../README.md#install).
+Confirm `Moment 0.2.0-preview.20` before updating MCP. If a wrapper or checkout comes first on `PATH`, select the intended launcher explicitly. For a different version or a release age restriction, see [installation](../../README.md#install).
 
 Preview the registration using the actual Codex and Moment homes. These examples use the standard locations and require the pinned Node.js runtime.
 

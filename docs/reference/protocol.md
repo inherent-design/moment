@@ -34,7 +34,7 @@ Owner-local `memory.*` operations use a separate session store. `memory.configur
 
 ### Use the JavaScript client
 
-Add `@inherent.design/moment` to the project at the same version as the [installed CLI](../../README.md#install). For this release, run `pnpm add --save-exact @inherent.design/moment@0.2.0-preview.19`. Import `createClient` from `@inherent.design/moment/client`. Use the absolute home shown by `moment status --details`. Start the matching service first. This client never starts a service.
+Add `@inherent.design/moment` to the project at the same version as the [installed CLI](../../README.md#install). For this release, run `pnpm add --save-exact @inherent.design/moment@0.2.0-preview.20`. Import `createClient` from `@inherent.design/moment/client`. Use the absolute home shown by `moment status --details`. Start the matching service first. This client never starts a service.
 
 ```js
 import { createClient } from '@inherent.design/moment/client';
@@ -58,7 +58,9 @@ Inspect `ok` before reading `value`. A selection can require a choice. A success
 
 ### Local read guard
 
-An opt-in macOS reader can check whether a context changed while a reply was in transit. In an isolated installation, set `MOMENT_LOCAL_READ_GUARDS=1` on the service and on the MCP bridge. The reader requests `_meta["moment/readGuard"] = 1` on `workspace.read`. The bridge requests the same transport metadata on the final authenticated `context.get`. A successful guarded response includes the short socket name in that metadata. It leaves the catalog value, operation schemas, and tool text unchanged. Use matching builds. An older service can refuse the extension.
+An opt-in macOS reader can check whether a context changed while a reply was in transit. In an isolated installation with a short, private store path, run `MOMENT_LOCAL_READ_GUARDS=1 moment start` while the service is stopped. Set the same variable on the MCP bridge. A bridge that starts the service on demand leaves guards off. Starting an already running instance leaves its settings unchanged. Omit the variable at the next service launch to disable guards.
+
+The reader requests `_meta["moment/readGuard"] = 1` on `workspace.read`. The bridge requests the same transport metadata on the final authenticated `context.get`. A successful guarded response includes the short socket name in that metadata. It leaves the catalog value, operation schemas, and tool text unchanged. Use matching builds. An older service can refuse the extension.
 
 The reader must already know the canonical, owner-only runtime directory. Accept only `r-` followed by 32 lowercase hexadecimal digits. A nonblocking connection to this local socket is the final observation. Send no data. A missing guard, connection failure, or untrusted path cannot authorize sharing. Ordinary inspection remains available without the extension.
 

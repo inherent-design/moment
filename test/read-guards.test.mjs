@@ -6,7 +6,10 @@ import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import { ReadGuards } from '../runtime/read-guards.mjs';
 import { request } from '../runtime/client.mjs';
-import { start, stop } from './daemon-fixture.mjs';
+import { createService } from '../runtime/service.mjs';
+import { execFileSync } from 'node:child_process';
+import { cli, start, stop } from './daemon-fixture.mjs';
+import { limits as contextLimits } from './helpers.mjs';
 
 function fixture(t) {
   // Darwin limits socket paths to 103 bytes, including in long CI homes.
@@ -44,6 +47,53 @@ test('local guards share one scope, isolate viewers and cap outstanding listener
   guards.close();
   assert.equal(get(),undefined);
   assert(!existsSync(join(root,replacement)));
+});
+
+test('only a newly launched service takes the explicit macOS read guard setting',async t=>{
+  const root=fixture(t),contextId=randomUUID();
+  const action=(command,flag)=>{
+    const env={...process.env,MOMENT_HOME:root};
+    if(flag===undefined)delete env.MOMENT_LOCAL_READ_GUARDS;
+    else env.MOMENT_LOCAL_READ_GUARDS=flag;
+    const result=JSON.parse(execFileSync(process.execPath,[cli.pathname,command,'--json'],{env,timeout:30000}));
+    assert.equal(result.ok,true);
+    return result.value;
+  };
+  const observe=async enabled=>{
+    let name;
+    const read=await request(root,'context.get',{contextId},{onReadGuard:value=>{name=value;}});
+    assert.equal(read.result?.ok,true);
+    if(!enabled||process.platform!=='darwin')return assert.equal(name,undefined);
+    assert.match(name,/^r-[0-9a-f]{32}$/);
+    assert.ok(await reachable(join(root,'runtime',name)));
+  };
+  try{
+    const first=action('start');
+    const created=await request(root,'context.create',{id:contextId,label:'Local reader',bootstrapProfile:'owner-local',idempotencyKey:randomUUID(),limits:contextLimits});
+    assert.equal(created.result?.ok,true);
+    await observe(false);
+    assert.equal(action('start','1').health.instanceId,first.health.instanceId);
+    await observe(false);
+    action('restart','1');
+    await observe(true);
+    action('restart','true');
+    await observe(false);
+    assert.ok(action('stop').retired);
+    action('start','1');
+    await observe(true);
+    assert.ok(action('stop').retired);
+    // A client can opt in to requesting guards without choosing the
+    // startup settings of the shared service it wakes on demand.
+    const prior=process.env.MOMENT_LOCAL_READ_GUARDS;
+    try{
+      process.env.MOMENT_LOCAL_READ_GUARDS='1';
+      assert.ok((await createService({root}).ensure()).ok);
+      await observe(false);
+    }finally{
+      if(prior===undefined)delete process.env.MOMENT_LOCAL_READ_GUARDS;
+      else process.env.MOMENT_LOCAL_READ_GUARDS=prior;
+    }
+  }finally{assert.ok(action('stop').retired);}
 });
 
 test('a real grant revocation or server loss closes the named reader before reuse',{skip:process.platform!=='darwin'},async t=>{

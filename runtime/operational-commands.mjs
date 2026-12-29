@@ -106,7 +106,9 @@ export async function runOperationalCommand(command,args) {
   });
   if(command==='version'||command==='--version')
     return emit('VersionEnvelope',{ok:true,value:catalogIdentity},v=>print('Moment '+v.implementationVersion));
-  const service=createService();
+  // A bridge or hook asking for a read must not opt a shared service in on demand.
+  const localReadGuards=(command==='start'||command==='restart') && process.env.MOMENT_LOCAL_READ_GUARDS==='1';
+  const service=createService({localReadGuards});
   if(command==='status'){
     const summary=!!contextId&&!json;
     const value=await status(await service.inspect(),contextId,summary);

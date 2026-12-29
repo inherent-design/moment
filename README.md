@@ -9,13 +9,13 @@ Use Moment from the command line, a [typed client](docs/reference/protocol.md#us
 Moment is a preview for macOS and Linux. Use Node.js 26.13.0 and pnpm 12.18.0, the versions in [mise.toml](mise.toml). The service hasn't been qualified on Windows. Some capture operations require macOS.
 
 ```sh
-pnpm add --global @inherent.design/moment@0.2.0-preview.19
+pnpm add --global @inherent.design/moment@0.2.0-preview.20
 moment version
 moment status
 moment --help
 ```
 
-Look for `Moment 0.2.0-preview.19`. Soon after publication, pnpm can select an older version for `@preview` under its [minimum release age](https://pnpm.io/settings/dependency-resolution#minimumreleaseage) policy. If your policy requires a wait, install after that interval. If the command reports another version, check `command -v moment` before connecting a client.
+Look for `Moment 0.2.0-preview.20`. Soon after publication, pnpm can select an older version for `@preview` under its [minimum release age](https://pnpm.io/settings/dependency-resolution#minimumreleaseage) policy. If your policy requires a wait, install after that interval. If the command reports another version, check `command -v moment` before connecting a client.
 
 On a fresh installation, expect **Moment is stopped**. These checks leave an empty home alone. You can [connect Codex](#connect-codex) now or run `moment start` to initialize the store and start the service yourself. Installing the package leaves existing launchers, client settings, and session memory preferences alone.
 
@@ -25,7 +25,7 @@ The default store is `~/.local/share/moment/`, with `~/.moment/` as its user-fac
 
 The library passed. Did the app that uses it pass too? Try the [matrix example](docs/reference/matrices.md#check-a-draft) before starting the service. Save it as `work.json`, then run `moment matrix review --file work.json`. You'll see what the author recorded, what still blocks the claim, and a question to take back to the evidence.
 
-Returning to a registered checkout? Use a [brief](docs/reference/managed-integration.md#read-a-brief) to see whether the saved next step still belongs to the current decision.
+Returning to a registered checkout? Use a [brief](docs/reference/managed-integration.md#read-a-brief) to see whether the saved next step still belongs to the current decision. If a reviewer withdrew approval, the original record can look unchanged. The brief checks the cited evidence and can withhold the next step.
 
 ## Check a running installation
 
@@ -39,7 +39,7 @@ Returning to a registered checkout? Use a [brief](docs/reference/managed-integra
 | One full purpose and its continuation | `moment show INCIDENT --context ID` |
 | Review the selected timeline before resuming | `moment show INCIDENT --context ID --resume` |
 
-If a hook reports a problem, continue your conversation. Check the [intake diagnostics](docs/reference/managed-integration.md#diagnosing-incomplete-continuity) before taking action. Repeating a user operation can duplicate its effects. A fresh, unmanaged installation has no hook intake to report.
+A hook can save a message even when the agent receives no context. If a hook reports a problem, continue your conversation and check the [intake diagnostics](docs/reference/managed-integration.md#diagnosing-incomplete-continuity). Repeating a user operation can duplicate its effects. A fresh, unmanaged installation has no hook intake to report.
 
 **Upgrading a script?** `moment status --json` now reports service health. For the previous work details, select `moment status --context ID --json`. For short, paged summaries, use `moment list --context ID --json`. See [the command reference](docs/reference/managed-integration.md#human-commands-and-installer) for the response fields.
 

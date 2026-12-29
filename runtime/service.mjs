@@ -43,10 +43,14 @@ function claimAt(root) {
     try { process.kill(claim.pid,0);return {...claim,startup,live:true}; } catch(error) { if(error.code==='ESRCH') return {...claim,startup,live:false};throw error; }
   } finally { db.close(); }
 }
-const minimumEnvironment = root => Object.fromEntries(Object.entries({ PATH:process.env.PATH,HOME:process.env.HOME,USER:process.env.USER,LOGNAME:process.env.LOGNAME,TMPDIR:process.env.TMPDIR,LANG:process.env.LANG,LC_ALL:process.env.LC_ALL,MOMENT_HOME:root }).filter(([,v])=>v!==undefined));
+const minimumEnvironment = (root,localReadGuards) => Object.fromEntries(Object.entries({
+  PATH:process.env.PATH,HOME:process.env.HOME,USER:process.env.USER,LOGNAME:process.env.LOGNAME,
+  TMPDIR:process.env.TMPDIR,LANG:process.env.LANG,LC_ALL:process.env.LC_ALL,MOMENT_HOME:root,
+  MOMENT_LOCAL_READ_GUARDS:process.platform==='darwin' && localReadGuards===true?'1':undefined,
+}).filter(([,v])=>v!==undefined));
 
 /** Shared service custody. Process liveness is observation, never authority to kill. */
-export function createService({ root, credentialFile=process.env.MOMENT_CREDENTIAL_FILE, startupMillis=10000, expectedCatalog=catalogIdentity, onSpawn=()=>{} }={}) {
+export function createService({ root, credentialFile=process.env.MOMENT_CREDENTIAL_FILE, startupMillis=10000, expectedCatalog=catalogIdentity, localReadGuards=false, onSpawn=()=>{} }={}) {
   if (!Number.isInteger(startupMillis) || startupMillis<100 || startupMillis>120000) throw new Error('Startup deadline must be 100–120000 ms');
   const homeOptions=root===undefined?{}:{override:root};
   const pendingReadiness=new Map();
@@ -134,7 +138,7 @@ export function createService({ root, credentialFile=process.env.MOMENT_CREDENTI
           const fd=openSync(logPath,constants.O_CREAT|constants.O_WRONLY|constants.O_TRUNC|constants.O_NOFOLLOW,0o600);
           let child;
           try {
-            child=spawn(process.execPath,[new URL('./managed-service.mjs',import.meta.url).pathname],{detached:true,env:minimumEnvironment(home.root),stdio:['ignore',fd,fd]});startedChild=child;
+            child=spawn(process.execPath,[new URL('./managed-service.mjs',import.meta.url).pathname],{detached:true,env:minimumEnvironment(home.root,localReadGuards),stdio:['ignore',fd,fd]});startedChild=child;
             const release=()=>{try{releaseStartup?.();}catch{/* Preserve uncertain custody; inspection refuses another launch. */}};
             child.on('error',release);child.once('exit',release);child.unref();onSpawn(child);
             releaseStartup.launched(child.pid);
