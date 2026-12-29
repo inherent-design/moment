@@ -1595,3 +1595,39 @@ law support_no_assertions:
 
 law brief_current:
   {Core.brief_action(True{}, True{}, True{}, True{}, True{}) == True{} : Bool}
+
+law guard_current:
+  {Core.guard_basis(True{}, True{}, True{}, True{}, True{}) == True{} : Bool}
+
+law guard_historical:
+  {Core.guard_basis(False{}, True{}, True{}, True{}, True{}) == False{} : Bool}
+
+law guard_context_deadline:
+  {Core.guard_basis(True{}, False{}, True{}, True{}, True{}) == False{} : Bool}
+
+law guard_policy_deadline:
+  {Core.guard_basis(True{}, True{}, False{}, True{}, True{}) == False{} : Bool}
+
+law guard_grant_expiry:
+  {Core.guard_basis(True{}, True{}, True{}, False{}, True{}) == False{} : Bool}
+
+law guard_observes_clock:
+  {Core.guard_basis(True{}, True{}, True{}, True{}, False{}) == False{} : Bool}
+
+law association_retired:
+  {Core.association_view(False{}, True{}, True{}, True{}, True{}) == "closed" : String}
+
+law association_blind:
+  {Core.association_view(True{}, False{}, True{}, True{}, True{}) == "unavailable" : String}
+
+law association_changed:
+  {Core.association_view(True{}, True{}, False{}, True{}, True{}) == "refresh" : String}
+
+law association_expired:
+  {Core.association_view(True{}, True{}, True{}, False{}, True{}) == "refresh" : String}
+
+law association_gap:
+  {Core.association_view(True{}, True{}, True{}, True{}, False{}) == "selection-only" : String}
+
+law association_witness:
+  {Core.association_view(True{}, True{}, True{}, True{}, True{}) == "associated" : String}

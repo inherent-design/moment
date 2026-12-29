@@ -368,7 +368,7 @@ test('recovery defers acknowledgment behind a publisher and resumes without dupl
 });
 
 
-test('managed status cursors include the independently authorized foreign work revision',t=>{
+test('managed status cursors include the foreign work revision and selected memory enrollment',t=>{
  const f=fixture(t),otherContext=randomUUID(),incidentId=randomUUID();assert.equal(f.call('context.create',{id:otherContext,label:'Foreign current work',bootstrapProfile:'owner-local',idempotencyKey:'foreign-cursor-context',limits:f.store.read(f.contextId).context.limits}).ok,true);
  const foreign=f.call('incident.create',{contextId:otherContext,expectedRevision:1,idempotencyKey:'foreign-cursor-incident',id:incidentId,incident});assert.equal(foreign.ok,true,JSON.stringify(foreign));
  const work={systemId:f.systemId,contextId:otherContext,incidentId},root=join(f.directory,'outputs');mkdirSync(root);const checkoutId=randomUUID();assert.equal(f.write('checkout.observe',{checkoutId,projectId:randomUUID(),location:root,evidence:f.evidence}).ok,true);
@@ -376,6 +376,26 @@ test('managed status cursors include the independently authorized foreign work r
  const selection={contextId:f.contextId,work,limit:1,sections:['streams'],maximumBytes:16384},first=f.call('managed.status',selection);assert.equal(first.ok,true,JSON.stringify(first));assert.ok(first.value.nextCursor);const localRevision=f.store.read(f.contextId).context.revision;
  assert.equal(f.call('incident.update',{contextId:otherContext,expectedRevision:2,idempotencyKey:'foreign-purpose-changed',incidentId,incident:{...incident,purpose:'Changed current foreign purpose'},evidence:{sources:[],method:'Owner change',artifactDigests:[]}}).ok,true);assert.equal(f.store.read(f.contextId).context.revision,localRevision);
  const stale=f.call('managed.status',{...selection,cursor:first.value.nextCursor});assert.equal(stale.error.code,'CURSOR_EXPIRED',JSON.stringify(stale));
+ assert.equal(f.write('session.attach',{observation:f.observation}).ok,true);
+ const memory=new SessionMemory(join(f.directory,'enrollment.sqlite'),f.systemId);
+ t.after(()=>memory.close());
+ f.kernel.managed.nativeState=session=>memory.focusState(session);
+ const query={...selection,session:f.session};
+ const next=()=>{
+  const page=f.call('managed.status',query);
+  assert.equal(page.ok,true,JSON.stringify(page));
+  assert.ok(page.value.nextCursor);
+  return {...query,cursor:page.value.nextCursor};
+ };
+ const initial=next();
+ const change=session=>memory.configure({session,expectedRevision:0,idempotencyKey:randomUUID(),enabled:true},f.ownerId);
+ change({...f.session,sessionId:randomUUID()});
+ assert.equal(f.call('managed.status',initial).ok,true,'A separate enrollment must leave the cursor usable');
+ const held=next();
+ const revision=f.store.read(f.contextId).context.revision;
+ change(f.session);
+ assert.equal(f.store.read(f.contextId).context.revision,revision);
+ assert.equal(f.call('managed.status',held).error.code,'CURSOR_EXPIRED');
 });
 
 
@@ -477,6 +497,92 @@ test('nullable transcript recovery preserves identity and missing guidance canno
  const tool=await host.observe(event('PreToolUse',{cwd:join(f.directory,'gone','old')}));
  assert.equal(tool.accepted,true);
  assert.equal(tool.session.features.find(x=>x.feature==='guidance').observed,false);
+});
+
+test('native prompt retries keep the first visible exchange across prepare, commit and reopen',async t=>{
+ const f=fixture(t),codexHome=join(f.directory,'codex'),sessions=join(codexHome,'sessions');
+ mkdirSync(sessions,{recursive:true});mkdirSync(join(f.directory,'runtime'));
+ const config={formatVersion:1,hostId:randomUUID(),contextId:f.contextId,runtimeId:'codex',contractDigest:digest('hook'),codexHome,enabled:true,policyDigest:digest(f.policy)};
+ publishPrivate(join(f.directory,'runtime/managed-host.json'),JSON.stringify(config));
+ const transcript_path=join(sessions,'selected.jsonl'),session_id=f.session.sessionId;
+ function show(text){
+  const meta={type:'session_meta',payload:{id:session_id,cli_version:'0.180.0'}};
+  const answer={type:'response_item',payload:{type:'message',role:'assistant',phase:'final',content:[{type:'output_text',text}]}};
+  writeFileSync(transcript_path,JSON.stringify(meta)+'\n'+JSON.stringify(answer)+'\n',{mode:0o600});
+ }
+ const input=()=>({id:randomUUID(),configurationDigest:digest(config),event:{session_id,hook_event_name:'UserPromptSubmit',hook_event_id:randomUUID(),turn_id:'same-turn',prompt:'Again',transcript_path}});
+ let host,memory;
+ const open=()=>{
+  memory=new SessionMemory(join(f.directory,'memory.sqlite'),f.systemId);
+  host=new ManagedHost(f.directory,{kernel:f.kernel,memory,memoryWorker:{wake(){}},principalId:f.ownerId});
+ };
+ const close=async()=>{await host.close();memory.close();};
+ open();t.after(close);
+ const first=input();show('Original response');
+ await host.observe({id:randomUUID(),configurationDigest:digest(config),event:{session_id,hook_event_name:'SessionStart'}});
+ const observe=memory.observe.bind(memory);
+ memory.observe=()=>{throw Error('Stopped before commit');};
+ await assert.rejects(host.observe(first),/Stopped before commit/);
+ memory.observe=observe;
+ assert.equal(memory.read({session:f.session}).observedThrough,0);
+ await close();show('Later response');open();
+ const changed={...first,event:{...first.event,prompt:'Changed'}};
+ await assert.rejects(host.observe(changed),{code:'IDENTITY_CONFLICT'});
+ const admitted=await host.observe(first);
+ assert.match(admitted.hookOutput.hookSpecificOutput.additionalContext,/producer-event/);
+ const replay=()=>host.observe(first);
+ await replay();
+ const second=input();
+ host.memoryWorker.wake=()=>{throw Error('Stopped after commit');};
+ await assert.rejects(host.observe(second),/Stopped after commit/);
+ assert.equal(memory.read({session:f.session}).observedThrough,2);
+ await close();show('Unrelated answer');open();
+ await replay();await host.observe(second);
+ await assert.rejects(host.observe(changed),{code:'IDEMPOTENCY_CONFLICT'});
+ const rows=memory.db.prepare('SELECT value FROM inputs ORDER BY sequence').all().map(r=>JSON.parse(r.value));
+ assert.equal(rows.length,2);
+ assert.deepEqual(rows.map(r=>r.contextIds.map(id=>memory.source(id).text)),[['Original response'],['Later response']]);
+ assert.deepEqual(rows.map(r=>memory.source(r.primaryIds[0]).authorship),['unknown','unknown']);
+ assert.notEqual(rows[0].nativeReceipt,rows[1].nativeReceipt);
+ assert.equal(host.status().heldEvents,0);
+ const legacy=input();delete legacy.event.hook_event_id;
+ const map=(await host.observe(legacy)).hookOutput.hookSpecificOutput.additionalContext;
+ assert.match(map,/callback replay may duplicate/);
+ assert.match(memory.read({session:f.session}).automation.reason,/local delivery IDs/);
+ await host.observe(legacy);
+ assert.equal(memory.read({session:f.session}).observedThrough,3);
+ // A delayed callback has the original delivery ID. An off/on change
+ // between deliveries does not make that original a new observation.
+ const view=()=>{
+  const answer=f.call('session.read',{contextId:f.contextId,session:f.session});
+  assert.equal(answer.ok,true,JSON.stringify(answer));
+  const feature=answer.value.features.find(x=>x.feature==='memory');
+  assert.deepEqual(answer.value.session.features.find(x=>x.feature==='memory'),feature);
+  return feature;
+ };
+ assert.equal(view().observed,true);
+ const subscription=memory.read({session:f.session}).subscription;
+ memory.configure({session:f.session,expectedRevision:subscription.revision,idempotencyKey:'paused-intake',enabled:false},f.ownerId);
+ assert.equal(view().observed,false,'No old coverage while disabled, even before the next hook');
+ assert.equal(view().state,'off');
+ const offRevision=memory.read({session:f.session}).subscription.revision;
+ memory.configure({session:f.session,expectedRevision:offRevision,idempotencyKey:'resumed-intake',enabled:true},f.ownerId);
+ assert.equal(view().observed,false,'No stale coverage immediately after re-enrollment');
+ const enabled=await host.observe({id:randomUUID(),configurationDigest:digest(config),event:{session_id,hook_event_name:'SessionStart'}});
+ assert.equal(enabled.session.features.find(x=>x.feature==='memory').observed,false,'New enrollment has no automatic input');
+ const retry=await replay(),after=memory.read({session:f.session});
+ assert.equal(after.observedThrough,3);
+ assert.equal(after.automation.state,'awaiting-input');
+ assert.equal(retry.session.features.find(x=>x.feature==='memory').observed,false,'Replay did not establish new intake');
+ const original=input();
+ host.memoryWorker.wake=()=>{throw Error('Input committed before session projection');};
+ await assert.rejects(host.observe(original),/Input committed before session projection/);
+ assert.equal(view().observed,false,'A reader cannot create a native session receipt');
+ await close();open();
+ const next=await host.observe(original);
+ assert.equal(next.session.features.find(x=>x.feature==='memory').observed,true,'Current enrollment can recover its own projection');
+ assert.equal(memory.read({session:f.session}).observedThrough,4);
+ assert.equal(view().observed,true);
 });
 
 test('startup settles only an exact committed observation and preserves changed and missing inputs',async t=>{

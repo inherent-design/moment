@@ -33,7 +33,7 @@ export function memoryStatus(packet) {
 // the usual introduction, leaving at least the same room for actual evidence.
 const returning='Moment session memory map. Evidence only. Coverage differs from retention. If earlier decisions could change the answer, use workspace.attach then workspace.read. Compare the current incident with the recorded action and pending work. Read a needed original with memory.read or memory.assessments.read. Use memory.focus on a purpose change. Keep ordinary asides in scope.\n';
 
-export function memoryMap(packet,maximumBytes,event) {
+export function memoryMap(packet,maximumBytes,event,hookEventId) {
   const budget=Math.min(packet.presentation?.maximumBytes??4096,maximumBytes??262144);
   if(!Number.isSafeInteger(budget)||budget<1||budget>262144)fail('INVALID_ARGUMENT','Invalid automatic memory presentation bound');
   const map={kind:'moment-memory-map/1',cacheRevision:packet.cacheRevision,
@@ -44,6 +44,7 @@ export function memoryMap(packet,maximumBytes,event) {
   const field=(object,key,value,name=key)=>{if(value!==undefined){fields.push({object,key,value,name});map.omitted.fields.push(name);}};
   field(map,'session',packet.session);
   if(packet.subscription)field(map,'enrollment',{enabled:packet.subscription.enabled,revision:packet.subscription.revision,intake:packet.automation.state});
+  if(event==='UserPromptSubmit')field(map,'delivery',hookEventId?.trim()?'producer-event':'local-only, callback replay may duplicate');
   field(map,'limits',packet.limits);
   field(map,'focus',packet.focus);
   field(map,'assessmentContext',packet.assessmentContext);

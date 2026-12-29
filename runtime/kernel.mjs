@@ -27,6 +27,20 @@ const publicContext=(value,includeAuthority=false)=>{
   return includeAuthority?{...context,authorityRevision:authorityRevision??0}:context;
 };
 
+// Observe all clock operands, including conditions for other operations
+// that contributed to a managed selection at this revision.
+function observesClock(condition){
+  switch(condition.kind){
+    case 'all':case 'any':return condition.terms.some(observesClock);
+    case 'not':return observesClock(condition.term);
+    case 'exists':return false;
+    case 'equal':case 'lessOrEqual':case 'related':
+      return [condition.left,condition.right,condition.from,condition.to]
+        .some(v=>v?.kind==='binding'&&v.name==='now');
+    default:return true;
+  }
+}
+
 /** In-process API. principalId must come from an authenticated transport binding. */
 export class Kernel {
   constructor(store, { ownerId, cursorKey, clock, catalog, instanceId,guidance }) {
@@ -107,7 +121,7 @@ export class Kernel {
       : 'Current policy does not admit this operation');
     return access;
   }
-  call(method, input, principalId, boundGrant, scheduled) {
+  call(method, input, principalId, boundGrant, scheduled, onGuardBasis) {
     try {
       if (!principalId) fail('UNAUTHENTICATED', 'Authenticated principal required');
       if (!methods.includes(method)) fail('INVALID_ARGUMENT', 'Method is not implemented');
@@ -171,7 +185,15 @@ export class Kernel {
           control('executions',execution.id,this.stored(input.contextId,prepared.execution,revision,principalId,execution.id));
           control('executionOrigins',execution.id,prepared.origin);batch.outbox.push(execution);batch.response=prepared.execution;break;
         }
-        case 'context.get': return ok(publicContext(snapshot.context,input.includeAuthorityRevision===true));
+        case 'context.get': {
+          if(onGuardBasis){
+            const policy=this.lookup(current,current.context.policy).value;
+            onGuardBasis(core.guardBasis(input.atRevision===undefined,current.context.limits.deadline===undefined,
+              policy.limits.deadline===undefined,access.chain.every(g=>g.expiresAt===undefined&&g.limits.deadline===undefined),
+              !policy.rules.some(rule=>observesClock(rule.when))));
+          }
+          return ok(publicContext(snapshot.context,input.includeAuthorityRevision===true));
+        }
         case 'context.limits': {
           const totals=this.executions.totals(current);
           if (!core.sameText(input.limits.currency,current.context.limits.currency)) fail('FORBIDDEN','A resource revision cannot redenominate retained accounting');

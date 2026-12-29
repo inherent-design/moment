@@ -3,6 +3,7 @@ import {test} from 'node:test';import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync,existsSync,readdirSync,chmodSync,statSync,symlinkSync,unlinkSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';import {randomUUID} from 'node:crypto';
 import {SessionMemory} from '../runtime/session-memory.mjs';import {CodexMemoryProvider,configuredMemoryProvider,readMemoryAccessSession} from '../runtime/codex-memory.mjs';import {MemoryWorker} from '../runtime/memory-worker.mjs';
 import {bytesDigest,digest} from '../runtime/json.mjs';
+import {openCodexTransport} from '../runtime/codex-transport.mjs';
 import {NativeLabor} from '../runtime/native-labor.mjs';
 
 function fixture(t,scenario='normal') {
@@ -15,6 +16,24 @@ function fixture(t,scenario='normal') {
   const observe=()=>memory.observe({session,deliveryId:randomUUID(),message:{text:'Maybe preserve this original wording.',authorship:'human'}});
   return {root,memory,binary,credentialFile,provider,session,observe,workers};
 }
+test('an account notification retires a reader even between identical anonymous observations',async t=>{
+  const {root,binary}=fixture(t);
+  const transport=await openCodexTransport({binary,workspace:root,env:{HOME:root,CODEX_HOME:root}});
+  t.after(()=>transport.close());
+  const account=()=>transport.call('account/read',{refreshToken:false});
+  assert.equal((await account()).account,null);
+  assert.equal(transport.lifetime.aborted,false);
+  await transport.call('fixture/changeAccount',{});
+  assert.equal((await account()).account,null);
+  assert.equal(transport.lifetime.aborted,true);
+  assert.equal(transport.failure(),undefined);
+  // The transport owner may still manage its own explicit login.
+  assert.equal((await transport.call('account/login/start',{type:'chatgptAuthTokens',
+    accessToken:'fixture',chatgptAccountId:'normal'})).type,'chatgptAuthTokens');
+  assert.equal((await account()).account.type,'chatgpt');
+  assert.equal(transport.lifetime.aborted,true);
+});
+
 async function until(memory,session,predicate) {
   const deadline=performance.now()+5000;
   do {const packet=memory.read({session});if(predicate(packet))return packet;await new Promise(resolve=>setTimeout(resolve,10));}while(performance.now()<deadline);

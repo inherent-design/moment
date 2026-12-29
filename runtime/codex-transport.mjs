@@ -29,6 +29,13 @@ export async function openCodexTransport({binary,env,workspace,version='unknown'
     'app-server','--listen','stdio://'],{cwd:workspace,env,stdio:['pipe','pipe','pipe']});
   const pending=new Map(),events=new EventEmitter();let sequence=0,buffer=Buffer.alloc(0),closed=false,retirement,failure,stderrBytes=0,refusedRequests=0;
   events.setMaxListeners(0);
+  // A reader must lose this generation even while it waits on another port.
+  const session=new AbortController();
+  events.once('failure',()=>session.abort());
+  // account/read describes a provider view. A login followed by logout
+  // can leave both replies anonymous. Retire the observing generation
+  // even then. The owner still controls the transport and its work.
+  events.once('account/updated',()=>session.abort());
   const rejectAll=error=>{failure??=error;for(const waiter of pending.values()){clearTimeout(waiter.timer);waiter.reject(error);}pending.clear();events.emit('failure',error);};
   child.stderr.on('data',bytes=>{stderrBytes+=bytes.length;});
   child.once('error',()=>rejectAll(Error('Owned Codex process could not start')));
@@ -73,6 +80,6 @@ export async function openCodexTransport({binary,env,workspace,version='unknown'
   try {
     await call('initialize',{clientInfo:{name:'moment-session-memory',version:'0.1.0'},capabilities:{experimentalApi:true}});send({method:'initialized',params:{}});
     if((await call('account/read',{refreshToken:false})).account!==null)throw Error('Owned Codex unexpectedly inherited an account');
-    return {call,events,child,close,diagnostics:()=>({stderrBytes,refusedRequests}),failure:()=>failure};
+    return {call,events,child,close,local:'owned-stdio',lifetime:session.signal,diagnostics:()=>({stderrBytes,refusedRequests}),failure:()=>failure};
   } catch(error) {await close();throw error;}
 }

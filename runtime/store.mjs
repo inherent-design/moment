@@ -124,7 +124,7 @@ export class Store {
     this.db.prepare("DELETE FROM metadata WHERE key='daemonClaim' AND value=?").run(canonical(claim));
   }
 
-  close() { this.db.close(); }
+  close() { this.readGuards?.close();this.db.close(); }
   integrity() { return this.db.prepare('PRAGMA integrity_check').get().integrity_check; }
 
   read(contextId, revision) {
@@ -201,6 +201,7 @@ export class Store {
       writeSnapshot(this.db,snapshot);
       const commit = { transitionId: batch.commitId ?? randomUUID(), contextId: m.contextId, previousRevision: m.expectedRevision, revision, eventIds: events.map(event => event.id) };
       this.db.prepare('INSERT INTO receipts VALUES (?, ?, ?, ?, ?, ?, ?)').run(principalId, m.contextId, method, m.idempotencyKey, batch.requestDigest, canonical(batch.response), canonical(commit));
+      this.readGuards?.invalidate(m.contextId);
       this.db.exec('COMMIT');
       this.contextCommits++;
       this.notify(m.contextId,method,events);

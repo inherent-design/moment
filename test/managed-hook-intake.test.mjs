@@ -137,6 +137,20 @@ test('ordinary native tool callbacks retain events without probing or starting a
  }
 });
 
+test('a recorded pre-tool review runs no optional intake and cannot hide the next live call',async t=>{
+ const f=fixture(t);configureHook(f);
+ const raw={hook_event_name:'PreToolUse',session_id:'recorded-review',tool_name:'Bash',tool_use_id:'same-call',tool_input:{command:'echo hello'}};
+ const review=await runHook(f,{...raw,review_only:true});
+ assert.equal(review.code,0);assert.deepEqual(JSON.parse(review.stdout),{});
+ assert.equal(pendingManagedHooks(f.root).length,0);
+ const actual=await runHook(f,{...raw,hook_event_id:'live-only'});
+ assert.equal(actual.code,0);assert.deepEqual(JSON.parse(actual.stdout),{});
+ const rows=pendingManagedHooks(f.root);assert.equal(rows.length,1);
+ const event=readManagedHook(rows[0].path).event;
+ assert.equal(event.tool_use_id,raw.tool_use_id);assert.equal(event.hook_event_id,'live-only');
+ assert.equal(event.toolInputDigest,digest(raw.tool_input));
+});
+
 test('native tool callbacks reduce bounded large tool replies before journaling while ordinary command input stays bounded',async t=>{
  const f=fixture(t);configureHook(f);const large='PRIVATE_TOOL_REPLY_SENTINEL:'+ 'x'.repeat(2*1048576);
  const raw={hook_event_name:'PostToolUse',session_id:'owned-large-tool-session',hook_event_id:'original-large-tool',tool_name:'owned-tool',tool_input:{instruction:'owned input'},tool_response:large};

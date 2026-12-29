@@ -56,6 +56,16 @@ Inspect `ok` before reading `value`. A selection can require a choice. A success
 
 `request`, `moment call`, and the socket itself accept native methods. Sending an adapter name such as `workspace.read` directly to the socket yields “Method not found.” Use the client’s `call` method, or the [configured MCP profile](managed-integration.md#mcp-projection-and-results) when it exposes the operation.
 
+### Local read guard
+
+An opt-in macOS reader can check whether a context changed while a reply was in transit. In an isolated installation, set `MOMENT_LOCAL_READ_GUARDS=1` on the service and on the MCP bridge. The reader requests `_meta["moment/readGuard"] = 1` on `workspace.read`. The bridge requests the same transport metadata on the final authenticated `context.get`. A successful guarded response includes the short socket name in that metadata. It leaves the catalog value, operation schemas, and tool text unchanged. Use matching builds. An older service can refuse the extension.
+
+The reader must already know the canonical, owner-only runtime directory. Accept only `r-` followed by 32 lowercase hexadecimal digits. A nonblocking connection to this local socket is the final observation. Send no data. A missing guard, connection failure, or untrusted path cannot authorize sharing. Ordinary inspection remains available without the extension.
+
+The service can share a listener only for the same context revision, principal, and grant. It holds at most 64 listeners for up to 30 seconds each and closes affected listeners before committing a context change. A rollback can require a fresh read. A historical read, a deadline or expiry in the checked authority, or a policy that consults the clock cannot receive a guard. The service can decline when the socket path is too long or capacity is exhausted.
+
+This check relies on the single writer and a trusted private directory. It covers changes in the service up to the connection observation. It cannot recall a request, validate an external credential-file edit, or cover changes after that observation. An earlier display, cache age, or elapsed-time estimate alone cannot substitute for a current check.
+
 ## Scalar and content rules
 
 Object and principal IDs are lowercase UUIDs. A policy clause’s local `rules[].id` is a string label, matching the installed `owner-local` clause. Revisions, sequences, counters, sizes, and limits are nonnegative JavaScript-safe integers; fencing tokens and committed revisions start at one. Instants use RFC 3339 UTC with `Z` and up to three fractional digits for the initial runtime's millisecond clock. Digests are `sha256:` followed by 64 lowercase hexadecimal digits. Canonical JSON hashing follows RFC 8785; artifact digests hash decoded bytes. Binary artifacts use strict RFC 4648 base64 without whitespace. The maximum decoded artifact size through this API is 512 KiB; larger storage transport is deferred.

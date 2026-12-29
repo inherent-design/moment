@@ -110,6 +110,12 @@ Moment owns its production definitions, codecs, laws and conformance here. The e
 
 [Matrix snapshots](matrices.md) are authored evidence. The executable predicates in `core/semantics.bend` decide completion and whether to revisit a cell. Native code validates the finite graph and supplies the five gate observations, iterating from an empty completed set. The Bend laws cover all gates present, an unmet prerequisite, a hard consumer, and contextual adjacency alone. In `proof/ManagedWork.lean`, admission starts empty on a fixed finite graph. Each step adds one new cell with all local gates satisfied and all hard prerequisites already admitted. Every admission has a finite derivation, at most one addition per cell is possible, and a stabilized set contains exactly the derivable cells. A cycle cannot certify itself. This result assumes fixed observations. It cannot establish the accuracy of an author's claim, the availability of a cited artifact, or the behavior of the recipient.
 
+## Reading across services
+
+The executable `guard_basis` decision requires a current read and authority free of deadlines, grant expiry, and clock-dependent rules. The separate `association_view` decision requires a live caller, matching scope, consistent observations, and a successful local check before disclosing a selection. Without a confirmed history boundary the project selection can still be read independently. The correspondence checks enumerate all 32 Boolean inputs for each decision against `proof/ManagedWork.lean`.
+
+The native ports must establish those observations. In particular the producer must retire the [local read guard](protocol.md#local-read-guard) before commit and the consumer must check it before use. The pure laws cannot establish that ordering, infer conversation history from matching text, or guarantee a future effect.
+
 ## Quoting a next action
 
 The brief predicate requires membership, alignment, coverage, settlement, and a unique decision. The CLI checks the attachment, incident, continuation, record identities, and final revision before rendering. It can still omit an action for a dispute or a size limit. These checks describe the selected records at the observed revision. A later edit, a change outside the store, and authority to execute an action all need separate consideration.

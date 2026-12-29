@@ -10,6 +10,11 @@ createInterface({input:process.stdin}).on('line',line=>{
   const request=JSON.parse(line),{id,method,params}=request;if(id===undefined)return;
   let result;
   if(method==='initialize') result={userAgent:'memory-fixture'};
+  else if(method==='fixture/changeAccount') {
+    notify('account/updated',{authMode:'apiKey',planType:null});
+    notify('account/updated',{authMode:null,planType:null});
+    result={};
+  }
   else if(method==='account/read') result={account:logged?{type:'chatgpt'}:null};
   else if(method==='account/login/start') {
     if(params.chatgptAccountId==='missing-login'){send({id,error:{code:-32601,message:'PRIVATE_UPSTREAM_SENTINEL'}});return;}

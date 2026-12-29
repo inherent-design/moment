@@ -161,6 +161,9 @@ export class ManagedWork {
   }
   if(!matched)fail('IDENTITY_CONFLICT','Checkout is not independently associated with this project; register a clone or relocated root explicitly');
  }
+ sameEnrollment(feature,subscription){
+  return feature.basis.some(b=>b.key==='memory-enrollment'&&b.revision===String(subscription.revision));
+ }
  featureStatus(policy,observation,overrides,coverage={}){
   return managedFeatures.map(feature=>{
    const requested=!!policy?.enabled&&policy.defaults[feature]&&overrides?.[feature]!=='disabled';
@@ -169,7 +172,9 @@ export class ManagedWork {
    const admitted=decision==='enabled'&&scope,observed=admitted&&coverage.observedFeatures?.includes(feature)===true;
    const reason=decision==='enabled'&&!scope?'scope-required':decision;
    const partial=admitted&&coverage.partialFeatures?.includes(feature),gaps=partial?['Ordinary unwrapped tools, escaped children and remote effects remain outside the foreground producer observation']:[];
-   return {feature,requested,configured:!!policy,admitted,loaded,observed,state:admitted?(partial?'partial':'ready'):reason==='scope-required'?'awaiting-scope':decision==='off-explicit'||decision==='excluded-kind'||!requested?'off':decision==='awaiting-host'?'awaiting-host':decision==='resource-held'?'held':'unavailable',reasonCode:partial?'foreground-port-only':reason,reason:admitted?(partial?'The native foreground producer port is available; ambient tools remain uncovered':'Qualified current integration is available'):reason==='scope-required'?'Select the applicable work, source or producer stream':decision==='awaiting-host'?'Awaiting an actual qualified host event':decision,basis:policy?[{key:'managed-policy',revision:digest(policy)}]:[],omitted:[...(observed?[]:['No actual event coverage established for this feature']),...gaps]};
+   const basis=policy?[{key:'managed-policy',revision:digest(policy)}]:[];
+   if(feature==='memory'&&coverage.subscription)basis.push({key:'memory-enrollment',revision:String(coverage.subscription.revision)});
+   return {feature,requested,configured:!!policy,admitted,loaded,observed,state:admitted?(partial?'partial':'ready'):reason==='scope-required'?'awaiting-scope':decision==='off-explicit'||decision==='excluded-kind'||!requested?'off':decision==='awaiting-host'?'awaiting-host':decision==='resource-held'?'held':'unavailable',reasonCode:partial?'foreground-port-only':reason,reason:admitted?(partial?'The native foreground producer port is available; ambient tools remain uncovered':'Qualified current integration is available'):reason==='scope-required'?'Select the applicable work, source or producer stream':decision==='awaiting-host'?'Awaiting an actual qualified host event':decision,basis,omitted:[...(observed?[]:['No actual event coverage established for this feature']),...gaps]};
   });
  }
  visible(snapshot,stored,access){
@@ -227,8 +232,18 @@ export class ManagedWork {
  statusPage(snapshot,input,principal,access){
   if(input.session)this.private(access);
   let selected=input.session?snapshot.controlState.managedSessions?.[sessionKey(input.session)]?.value:undefined;
-  if(selected?.binding?.state==='current'&&this.nativeFocus&&selected.focusRevision!==this.nativeFocus(input.session)){selected={...selected,binding:{...selected.binding,state:'superseded',reason:'Native memory focus changed after this work binding'}};delete selected.work;}
+  const native=input.session&&this.nativeState?.(input.session);
+  const focus=native?(native.focus?.revision??0):null,subscription=native?.subscription;
+  if(selected?.binding?.state==='current'&&native&&selected.focusRevision!==focus){selected={...selected,binding:{...selected.binding,state:'superseded',reason:'Native memory focus changed after this work binding'}};delete selected.work;}
   const policy=this.policy(snapshot),limits=policy?.resources??managedDefaultResources;
+  // A subscription can change without a context commit or a hook call.
+  // A read may withdraw old coverage, never manufacture a new observation.
+  const memory=selected?.features.find(f=>f.feature==='memory');
+  if(memory&&subscription?.revision&&!this.sameEnrollment(memory,subscription)){
+   const overrides=subscription.enabled?selected.overrides:{...selected.overrides,memory:'disabled'};
+   const current=this.featureStatus(policy,{sessionKind:selected.kind},overrides,{authenticated:true,subscription}).find(f=>f.feature==='memory');
+   selected={...selected,features:selected.features.map(f=>f===memory?current:f)};
+  }
   const output={streams:[],runs:[],participations:[],maintenance:[],features:selected?.features??[],coverage:'selected',omitted:[],limits,atRevision:snapshot.context.revision};
   if(input.includeProfiles)output.profiles=managedProducerProfiles();
   if(input.includeUseIndex){
@@ -267,8 +282,8 @@ export class ManagedWork {
    rows.push({field:'maintenance',item:{...stored,value:projected}});
   }
   rows.sort((a,b)=>(a.field+'/'+a.item.ref.id).localeCompare(b.field+'/'+b.item.ref.id));
-  const basis=digest({contexts:[...this.readFrame].map(([id,value])=>[id,value.context.revision]).sort((a,b)=>a[0].localeCompare(b[0])),focus:input.session&&this.nativeFocus?this.nativeFocus(input.session):null,projects:this.readFrame.projectUsed&&this.projectRegistry?digest(this.projectRegistry()):null});
-  if(cursor&&cursor.basis!==basis)fail('CURSOR_EXPIRED','Selected work, project association or native focus changed; start a fresh selection','refresh');
+  const basis=digest({contexts:[...this.readFrame].map(([id,value])=>[id,value.context.revision]).sort((a,b)=>a[0].localeCompare(b[0])),focus,...(selected&&subscription?{enrollment:subscription.revision}:{}),projects:this.readFrame.projectUsed&&this.projectRegistry?digest(this.projectRegistry()):null});
+  if(cursor&&cursor.basis!==basis)fail('CURSOR_EXPIRED','Selected work, project association, native focus or enrollment changed. Start a fresh selection.','refresh');
   bounded(output,maximumBytes,'Required managed status');let next=offset;
   for(;next<rows.length&&next-offset<limit;next++){
    const row=rows[next];output[row.field].push(row.item.value);

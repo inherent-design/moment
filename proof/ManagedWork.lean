@@ -140,6 +140,34 @@ theorem brief_action_iff (m a c s u : Bool) :
     briefAction m a c s u = true ↔ m = true ∧ a = true ∧ c = true ∧ s = true ∧ u = true := by
   cases m <;> cases a <;> cases c <;> cases s <;> cases u <;> decide
 
+/-- The guard expires on writer events. Decline it if a clock can
+    invalidate the observed admission without any such event. -/
+def guardBasis (latest context policy grants clockFree : Bool) : Bool :=
+  latest && context && policy && grants && clockFree
+
+theorem guard_basis (a b c d e : Bool) :
+    guardBasis a b c d e = true ↔
+    a = true ∧ b = true ∧ c = true ∧ d = true ∧ e = true := by
+  cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> decide
+
+/-- A visible decision is not evidence of inheritance. The native port supplies
+    identity, live demand, source observations, and the final local guard. -/
+def associationView (wanted scope current guarded history : Bool) : String :=
+  if !wanted then "closed"
+  else if !scope then "unavailable"
+  else if !(current && guarded) then "refresh"
+  else if !history then "selection-only"
+  else "associated"
+
+theorem association_disclosure (w s c g h : Bool) :
+    (associationView w s c g h = "associated" ∨ associationView w s c g h = "selection-only") ↔
+    w = true ∧ s = true ∧ c = true ∧ g = true := by
+  cases w <;> cases s <;> cases c <;> cases g <;> cases h <;> decide
+
+theorem association_history (w s c g : Bool) :
+    associationView w s c g false ≠ "associated" := by
+  cases w <;> cases s <;> cases c <;> cases g <;> decide
+
 section Closure
 
 variable {n : Nat} {gates : Fin n → Prop} {needs : Fin n → Fin n → Prop}
@@ -241,6 +269,8 @@ def modelCases : IO Unit := do
     IO.println s!"case|matrixRevisit|{m}|{matrixRevisit (flag m 0) (flag m 1)}"
   for m in List.range 32 do
     IO.println s!"case|matrixComplete|{m}|{matrixComplete (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
+    IO.println s!"case|guardBasis|{m}|{guardBasis (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
+    IO.println s!"case|associationView|{m}|{associationView (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
     IO.println s!"case|briefAction|{m}|{briefAction (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
     IO.println s!"case|managedHandoff|{m}|{handoff (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
 
@@ -286,6 +316,9 @@ end Moment.Managed
 #print axioms Moment.Managed.revisit_iff
 #print axioms Moment.Managed.support_contested_iff
 #print axioms Moment.Managed.brief_action_iff
+#print axioms Moment.Managed.guard_basis
+#print axioms Moment.Managed.association_disclosure
+#print axioms Moment.Managed.association_history
 #print axioms Moment.Managed.admissions_sound
 #print axioms Moment.Managed.stabilized_iff
 #print axioms Moment.Managed.admissions_bounded

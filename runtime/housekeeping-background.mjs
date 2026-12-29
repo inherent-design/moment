@@ -65,6 +65,11 @@ export class HousekeepingBackground{
  }
  nextDelay(){return this.closed||this.state.state==='unavailable'||!this.config?.enabled&&!this.preparation.family?.config?.enabled?null:Math.max(0,Math.ceil(Math.min(this.nextReconcile??Infinity,this.budgetUntil??Infinity)-this.now()));}
  maintain(){const selected=this.config?.enabled?this.config:this.preparation.family?.config;if(this.closed||this.state.state==='unavailable'||!selected?.enabled)return;if(this.now()>=(this.nextReconcile??Infinity)){this.nextReconcile=this.now()+selected.reconciliationMillis;this.wake();}if(this.now()>=(this.budgetUntil??Infinity)){this.budgetUntil=undefined;this.wake();}}
+ deferRefresh(){
+  if(!this.foreground())return false;
+  this.state={state:'yielded',reason:'Waiting for foreground work or its capacity reservation before reviewing the producer family'};
+  return true;
+ }
  async drain(){
   const seen=new Set();
   while(!this.closed&&(this.config?.enabled||this.preparation.family?.needsRefresh())){
@@ -72,9 +77,13 @@ export class HousekeepingBackground{
     // Cold pending families may have no epoch route yet. Load persisted holds
     // before checking foreground work or unfinished cutover operations.
     if(this.preparation.family?.needsRefresh())this.preparation.ensureLedger();
-    if(this.preparation.family?.needsRefresh()&&!Object.values(this.saved?.jobs??{}).some(job=>job.current)&&!this.foreground()){
+    if(this.preparation.family?.needsRefresh()&&!Object.values(this.saved?.jobs??{}).some(job=>job.current)){
+     // A pending family may have no route yet. A current occurrence still
+     // goes through the cancellation and recovery path below.
+     if(this.deferRefresh())return;
      if(this.preparation.ledger?.status().operations.some(row=>!['complete','cancelled'].includes(row.phase)))fail('OUTCOME_UNKNOWN','An existing coordination operation must settle before a family epoch can change');
      await this.preparation.idle();
+     if(this.closed||this.deferRefresh())return;
      if(await this.preparation.family.refresh()){
       this.preparation.reload();await this.preparation.idle();this.preparation.wake();await this.preparation.idle();this.reload();seen.delete(this.preparation.family.route()?.id);
      }

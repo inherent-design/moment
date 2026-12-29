@@ -1365,3 +1365,39 @@ def Laws.support_no_assertions():
 
 def Laws.brief_current():
   {==}
+
+def Laws.guard_current():
+  {==}
+
+def Laws.guard_historical():
+  {==}
+
+def Laws.guard_context_deadline():
+  {==}
+
+def Laws.guard_policy_deadline():
+  {==}
+
+def Laws.guard_grant_expiry():
+  {==}
+
+def Laws.guard_observes_clock():
+  {==}
+
+def Laws.association_retired():
+  {==}
+
+def Laws.association_blind():
+  {==}
+
+def Laws.association_changed():
+  {==}
+
+def Laws.association_expired():
+  {==}
+
+def Laws.association_gap():
+  {==}
+
+def Laws.association_witness():
+  {==}

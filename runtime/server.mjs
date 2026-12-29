@@ -12,6 +12,7 @@ import { parseJson } from './wire.mjs';
 import { runtimeSocket } from './home.mjs';
 import { publishPrivate } from './private-files.mjs';
 import { catalogIdentity, validateBoundary } from './bindings.mjs';
+import { ReadGuards } from './read-guards.mjs';
 import { serviceMethods } from './operations.mjs';
 import { validateInput } from './validation.mjs';
 import { VerifierRuntime } from './providers/bytes-runtime.mjs';
@@ -73,6 +74,8 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
     let selectedGuidance;
     try{selectedGuidance={...configureGuidance(root),...guidanceOptions};}
     catch{selectedGuidance={fileRoots:[],provider:{unavailableReason:'Guidance component custody is unavailable; other store operations remain usable'}};}
+    if (process.platform==='darwin' && process.env.MOMENT_LOCAL_READ_GUARDS==='1')
+      store.readGuards=new ReadGuards(join(root,'runtime'));
     const kernel=new Kernel(store,{ ownerId:auth.principalId,cursorKey:auth.cursorKey,catalog:catalogIdentity,instanceId:claim.nonce,guidance:selectedGuidance });
     captureAssessment=new CaptureAssessmentRuntime(root,async(method,input)=>{
       const result=kernel.call(method,input,auth.principalId);if(!result.ok)throw new DomainError(result.error.code,result.error.message,result.error.retry);return result.value;
@@ -180,7 +183,9 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
         let request;
         try { request=parseJson(new TextDecoder('utf-8',{ fatal:true }).decode(buffer.subarray(0,end))); }
         catch { error(null,-32700,'Parse error');return; }
-        if (!request || typeof request!=='object' || Array.isArray(request) || request.jsonrpc!=='2.0' || typeof request.id!=='string' || !request.id.length || Buffer.byteLength(request.id)>128 || typeof request.method!=='string' || !Object.hasOwn(request,'params') || Object.keys(request).some(key=>!['jsonrpc','id','method','params'].includes(key))) { error(null,-32600,'Invalid request');return; }
+        const guard=request?.method==='context.get' && request._meta?.['moment/readGuard']===1 &&
+          Object.keys(request._meta).length===1;
+        if (!request || typeof request!=='object' || Array.isArray(request) || request.jsonrpc!=='2.0' || typeof request.id!=='string' || !request.id.length || Buffer.byteLength(request.id)>128 || typeof request.method!=='string' || !Object.hasOwn(request,'params') || Object.keys(request).some(key=>!['jsonrpc','id','method','params'].includes(key) && !(guard && key==='_meta'))) { error(null,-32600,'Invalid request');return; }
         const description=kernel.call('system.describe',{ protocolVersion:'0.1' },auth.principalId).value;
         if (![...description.methods,...serviceMethods].includes(request.method)) { error(request.id,-32601,'Method not found');return; }
         handled=true;
@@ -268,9 +273,10 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
           // valid, preserve the kernel's domain result and its recovery details.
           validateBoundary(request.method,'input',request.params);
           const grant=session.grants?.[request.params?.contextId];
-          let result;
+          let result,stableBasis=false;
+          const onGuardBasis=guard && store.readGuards?ok=>{stableBasis=ok;}:undefined;
           if(request.method==='session.bind')try{result={ok:true,value:await managedHost.bind(structuredClone(request.params),session.principalId,grant)};}catch(error){if(!(error instanceof DomainError))throw error;result=resultError(error);}
-          else result=kernel.call(request.method,request.params,session.principalId,grant);
+          else result=kernel.call(request.method,request.params,session.principalId,grant,undefined,onGuardBasis);
           if(request.method==='system.describe' && result.ok) {
             result.value.methods.push(...serviceMethods);result.value.principalId=session.principalId;
             if(session.grants) result.value.grants=session.grants;
@@ -284,7 +290,8 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
             try { validateBoundary(request.method,'output',result.value); }
             catch { throw new Error('Implementation output does not match the installed contract'); }
           }
-          const frame=JSON.stringify({ jsonrpc:'2.0',id:request.id,result })+'\n';
+          const name=stableBasis && result.ok && store.readGuards?.issue(request.params.contextId,result.value.revision,session.principalId,grant);
+          const frame=JSON.stringify({ jsonrpc:'2.0',id:request.id,result,...(name?{_meta:{'moment/readGuard':name}}:{}) })+'\n';
           if (Buffer.byteLength(frame)>1048576) { error(request.id,-32603,'Response exceeds frame limit; use a smaller page');return; }
           handled=true;socket.end(frame);
         } catch(fault) { error(request.id,fault.code==='INVALID_ARGUMENT'?-32602:-32603,fault.code==='INVALID_ARGUMENT'?'Invalid params':'Internal error'); }
@@ -298,7 +305,7 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
     memoryWorker.wake();
     for (const id of store.contextIds()) queuePump(id);
     closeService=async()=>{
-      if (closed) return;closed=true;clearTimeout(maintenanceTimer);clearImmediate(pumpHandle);store.notifications.off('commit',onCommit);
+      if (closed) return;closed=true;store.readGuards?.close();clearTimeout(maintenanceTimer);clearImmediate(pumpHandle);store.notifications.off('commit',onCommit);
       for (const socket of sockets) socket.destroy();
       await managedLifecycle.close();await managedHost.close();await managedProducer.close();nativeLabor.close();housekeeping.closed=true;await captureAssessment.close();await housekeepingBackground.close();await housekeeping.close();await verifier.close();await guidanceWorker.close();await memoryWorker.close();memory.close();
       await new Promise(resolve=>server.close(resolve));store.releaseWriter(claim);store.close();

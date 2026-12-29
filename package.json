@@ -12,6 +12,7 @@
     "moment": "node runtime/cli.mjs",
     "test:hook-intake:burst": "node scripts/test.mjs --script verification/hook-intake-burst.mjs",
     "test:codex-protocol": "node scripts/test.mjs --script scripts/codex-isolated-probe.mjs",
+    "test:codex-association": "node scripts/test.mjs --script scripts/codex-association-check.mjs",
     "test:codex-fork": "node scripts/test.mjs --script scripts/codex-fork-check.mjs",
     "test:codex-native": "node scripts/test.mjs --script scripts/codex-native-check.mjs",
     "generate:bindings": "node scripts/generate-bindings.mjs",

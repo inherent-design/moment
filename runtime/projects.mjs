@@ -30,6 +30,20 @@ function git(cwd, args) {
   catch { return undefined; }
 }
 
+// A committed checkout can report the three observations in one process.
+// Keep the original path for unborn HEADs and filenames containing newlines.
+// The independent HEAD and directory-identity checks still run below.
+function gitLocation(cwd,withHead=false) {
+  const batch=git(cwd,['rev-parse','--show-toplevel','--git-common-dir',...withHead?['--verify','HEAD']:[]]);
+  if(!batch&&!withHead)return [];
+  const fields=batch?.split('\n');
+  if(fields?.length===(withHead?3:2) && fields.every(x=>x && x===x.trim() && !x.includes('\r')) &&
+     isAbsolute(fields[0]) && (!withHead || /^[a-f0-9]{40,64}$/.test(fields[2])))return fields;
+  const top=git(cwd,['rev-parse','--show-toplevel']);
+  if(!top)return [];
+  return [top,git(cwd,['rev-parse','--git-common-dir']),withHead?git(cwd,['rev-parse','--verify','HEAD']):undefined];
+}
+
 const inside=(roots,path)=>roots.some(root=>{
  const part=relative(root,path);
  return !isAbsolute(part)&&part!=='..'&&!part.startsWith('..'+sep);
@@ -83,21 +97,19 @@ export function observeCheckoutLocation(location,readRoots,{aliases=readRoots}={
  if(!fits(commonDir))fail('FORBIDDEN','Git common directory lies outside admitted read roots');
  const rootIdentity=identity(root),commonDirIdentity=identity(commonDir),gitDirIdentity=identity(gitDir);
  if(realpathSync(commonDir)!==commonDir)fail('IDENTITY_CONFLICT','Common Git directory resolves differently');
- const top=git(root,['rev-parse','--show-toplevel']),common=git(root,['rev-parse','--git-common-dir']);
+ const [top,common,head]=gitLocation(root,true);
  if(!top||!common)fail('CAPABILITY_UNAVAILABLE','Git could not qualify this checkout metadata');
  if(realpathSync(top)!==root||realpathSync(isAbsolute(common)?common:resolve(root,common))!==commonDir)fail('IDENTITY_CONFLICT','Git observations disagree with admitted metadata');
- const head=git(root,['rev-parse','--verify','HEAD']);
  if(head!==undefined&&!/^[a-f0-9]{40,64}$/.test(head))fail('UNSUPPORTED_VERSION','Git HEAD representation is unsupported');
  if(head!==git(root,['rev-parse','--verify','HEAD'])||JSON.stringify(rootIdentity)!==JSON.stringify(identity(root))||JSON.stringify(commonDirIdentity)!==JSON.stringify(identity(commonDir))||JSON.stringify(gitDirIdentity)!==JSON.stringify(identity(gitDir)))fail('REVISION_CONFLICT','Checkout changed during observation','refresh');
  return {path:root,kind:'git-worktree',rootIdentity,commonDir,commonDirIdentity,gitDir,gitDirIdentity,...(head?{head}:{}),origins:[]};
 }
 function inspectProject(location) {
   const path = canonicalPath(location);
-  const worktree = git(path, ['rev-parse', '--show-toplevel']);
+  const [worktree,common] = gitLocation(path);
   if (!worktree) return { path, kind: 'directory', origins: [] };
-  const common = git(worktree, ['rev-parse', '--git-common-dir']);
   const origin = git(worktree, ['config', '--get', 'remote.origin.url']);
-  return { path: canonicalPath(worktree), kind: 'git-worktree', commonDir: canonicalPath(isAbsolute(common) ? common : resolve(worktree, common)), origins: origin ? [normalizeOrigin(origin)] : [] };
+  return { path: canonicalPath(worktree), kind: 'git-worktree', commonDir: canonicalPath(isAbsolute(common) ? common : resolve(path, common)), origins: origin ? [normalizeOrigin(origin)] : [] };
 }
 
 /** Discovery reports candidates; it never relocates, merges, grants, or edits a project. */

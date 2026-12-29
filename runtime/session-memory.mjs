@@ -313,12 +313,12 @@ export class SessionMemory {
     this.db.prepare('INSERT INTO associations VALUES (?,?)').run(memorySessionKey(associatedSession),value.id);
     return value;
   }
-  admit(input,kind,prepare) {
+  admit(input,kind,prepare,nativeReceipt) {
     text(input.deliveryId,'delivery identity',128);const key=memorySessionKey(input.session),identity=digest({kind,input});
     return this.transaction(()=>{
       const prior=this.db.prepare('SELECT digest,value FROM inputs WHERE session_key=? AND delivery_id=?').get(key,input.deliveryId);
       if(prior) {
-        if(prior.digest!==identity) fail('IDEMPOTENCY_CONFLICT','Memory delivery identity already names another input');
+        if(prior.digest!==identity || (nativeReceipt!==undefined && JSON.parse(prior.value).nativeReceipt!==nativeReceipt)) fail('IDEMPOTENCY_CONFLICT','Memory delivery identity already names another input');
         const value=JSON.parse(prior.value),binding=this.continuity.inputBinding(key,value.sequence);return {session:input.session,sequence:value.sequence,deliveryId:value.deliveryId,sourceIds:value.primaryIds,contextIds:value.contextIds,status:value.status,workingSetId:binding.workingSetId,admittedFocusRevision:binding.focusRevision,replayed:true};
       }
       if(input.automatic){
@@ -335,7 +335,7 @@ export class SessionMemory {
       if(choice==='MemoryTargetAmbiguous')fail('INVALID_ARGUMENT','A fresh operator input after focus changes needs an explicit workingSetId');
       if(choice==='MemoryInputFull')fail('LIMIT_EXCEEDED','Session memory input/receipt retention is full');
       if(choice==='MemoryBacklogFull')fail('LIMIT_EXCEEDED','Session memory backlog is full; this input was not observed');
-      const selection=prepare(state,target),value={key,session:input.session,sequence:state.nextSequence,deliveryId:input.deliveryId,digest:identity,kind,primaryIds:selection.primaryIds,contextIds:selection.contextIds,status:selection.skip?'skipped':'pending',observedAt:now(),...(input.automatic?{automatic:input.automatic}:{})};
+      const selection=prepare(state,target),value={key,session:input.session,sequence:state.nextSequence,deliveryId:input.deliveryId,digest:identity,kind,...(nativeReceipt?{nativeReceipt}:{}),primaryIds:selection.primaryIds,contextIds:selection.contextIds,status:selection.skip?'skipped':'pending',observedAt:now(),...(input.automatic?{automatic:input.automatic}:{})};
       if(!selection.skip)this.admitProcessing(key);
       const usage=this.inputMetadataUsage();
       // Keep space for bounded failure/reconciliation fields of every admitted
@@ -352,11 +352,20 @@ export class SessionMemory {
       return {session:input.session,sequence:value.sequence,deliveryId:value.deliveryId,sourceIds:value.primaryIds,contextIds:value.contextIds,status:value.status,workingSetId:target.id,admittedFocusRevision:focus.revision,replayed:false};
     });
   }
-  hasExactObservation(input) {
-    const row=this.db.prepare('SELECT digest FROM inputs WHERE session_key=? AND delivery_id=?').get(memorySessionKey(input.session),input.deliveryId);
-    return row?.digest===digest({kind:'message',input});
+  // Private host receipt, retained and charged with the input. This never
+  // changes the exact-input rule for explicit memory.observe calls.
+  nativeReceipt(session,deliveryId) {
+    const row=this.db.prepare('SELECT value FROM inputs WHERE session_key=? AND delivery_id=?').get(memorySessionKey(session),deliveryId);
+    if(!row)return;
+    const input=JSON.parse(row.value);
+    return {receipt:input.nativeReceipt??null,subscriptionRevision:input.automatic?.subscriptionRevision};
   }
-  observe(input) {
+  hasExactObservation(input,nativeReceipt) {
+    const row=this.db.prepare('SELECT digest,value FROM inputs WHERE session_key=? AND delivery_id=?').get(memorySessionKey(input.session),input.deliveryId);
+    return row?.digest===digest({kind:'message',input}) && JSON.parse(row.value).nativeReceipt===nativeReceipt;
+  }
+  observe(input,nativeReceipt) {
+    if(nativeReceipt!==undefined && (!input.automatic || !/^(event|journal):sha256:[0-9a-f]{64}$/.test(nativeReceipt)))fail('INVALID_ARGUMENT','Invalid private native input receipt');
     exact(input,['session','deliveryId','message'],['exchange','automatic','workingSetId']);
     if(input.workingSetId!==undefined)text(input.workingSetId,'destination working-set identity',128);
     if(input.automatic!==undefined){exact(input.automatic,['subscriptionRevision']);integer(input.automatic.subscriptionRevision,1,Number.MAX_SAFE_INTEGER,'automatic subscription revision');}
@@ -367,7 +376,7 @@ export class SessionMemory {
     return this.admit(input,'message',()=>{
       const contextIds=(input.exchange??[]).map(message=>this.addSource(input.session,message,'referenced-exchange').id);
       return {primaryIds:[this.addSource(input.session,input.message,'submission',input.session,contextIds).id],contextIds,skip:core.memoryObservation(input.message.authorship)==='MemoryObservationSkip'};
-    });
+    },nativeReceipt);
   }
   rebuild(input) {
     exact(input,['session','deliveryId','sourceIds'],['expectedRevision','captures','workingSetId','expectedWorkingSetRevision']);
@@ -691,6 +700,8 @@ export class SessionMemory {
       :automationState==='MemoryAutomationUnavailable'?{state:'unavailable',reason:automationIssue}
       :automationState==='MemoryAutomationObserved'?{state:'input-observed',reason:'Automatic intake was observed for this enrollment; processing coverage is reported separately.'}
       :{state:'awaiting-input',reason:'Enabled for future input; no automatic intake is observed for this enrollment. Host integration installation, trust and loaded state are separate prerequisites.'};
+    if(automation.state==='input-observed' && inputs.some(i=>i.automatic?.subscriptionRevision===subscription.revision && !i.nativeReceipt?.startsWith('event:')))
+      automation.reason='Some inputs have only local delivery IDs. A repeated host callback may count as another input.';
     const lastAssessment=this.assessmentDescriptor(state?.lastAssessment,key),activeAssessment=this.assessmentDescriptor(activeSet?.lastAssessment,key),selectedAssessment=this.assessmentDescriptor(target?.lastAssessment,key);
     const packet={session,subscription,automation,exists:!!state,historyCoverage:'selected-inputs',cacheRevision:state?.revision??0,processedThrough:state?.processedThrough??0,observedThrough:state?(state.nextSequence-1):0,entries,pending:inputs.filter(item=>core.memoryPending(item.status)).map(item=>({sequence:item.sequence,status:item.status,workingSetId:this.continuity.inputBinding(key,item.sequence).workingSetId,...(active?.key===key && active.sequence===item.sequence?{dispatchId:active.id}:{})})),gaps:gaps.slice(-100).map(item=>({sequence:item.sequence,status:item.status,workingSetId:this.continuity.inputBinding(key,item.sequence).workingSetId,...(item.error?{error:item.error}:{})})),gapCount:gaps.length,omittedGapCount:Math.max(0,gaps.length-100),sources:[],omittedSourceIds:[...selected],...(focus?{focus}:{}),...(target?{workingSet:this.workingSetDescriptor(target)}:{}),...(includeWorkingSets?{workingSets:this.continuity.workingSets(key).map(value=>({id:value.id,revision:value.revision,purposeKey:value.purposeKey,label:value.label,active:value.id===focus?.workingSetId}))}:{}),...(activeAssessment?{activeAssessment}:{}),...(selectedAssessment?{selectedAssessment}:{}),...(lastAssessment?{lastAssessment}:{}),...(worker?{worker}:{})};
     const assessmentContext=this.assessmentContext(target);if(assessmentContext)packet.assessmentContext=assessmentContext;

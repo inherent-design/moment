@@ -35,8 +35,9 @@ async function connectedSession(root,options) {
   const home=inspectHome({override:root});
   if(!home.registry)fail('NOT_FOUND','Select an initialized Moment home');
   const client=createClient(home.root,options);
-  const domain=async(method,input)=>{
-    const result=await client.call(method,input);
+  const domain=async(method,input,onReadGuard)=>{
+    const connection=onReadGuard?createClient(home.root,{...options,onReadGuard}):client;
+    const result=await connection.call(method,input);
     if(!result.ok) throw Object.assign(new DomainError(result.error.code,result.error.message,result.error.retry),{details:result.error.details});
     return result.value;
   };
@@ -115,7 +116,7 @@ function adapter(profile,session) {
     const {label,labelTruncated,...target}=selected;
     return {kind:'attached',attachment:{...target,systemId:description.systemId,principalId:description.principalId,...(description.grants?.[target.contextId]?{grant:description.grants[target.contextId]}:{}),catalog:catalogIdentity}};
   }
-  async function read(s,input,beforeRecheck) {
+  async function read(s,input,beforeRecheck,onReadGuard) {
     const {domain,description,home}=s,{target}=input;
     if(target.systemId!==description.systemId) notFound();
     const context=await domain('context.get',{contextId:target.contextId});
@@ -132,7 +133,7 @@ function adapter(profile,session) {
       // Only the local bridge supplies this observation. Leave the last
       // context and authority reads inside the receiver's measured interval.
       beforeRecheck?.();
-      const latest=await domain('context.get',{contextId:target.contextId});
+      const latest=await domain('context.get',{contextId:target.contextId},onReadGuard);
       if(latest.revision!==context.revision)
         fail('REVISION_CONFLICT','Context changed during selection. Refresh the context.','refresh');
       const current=await domain('system.describe',{protocolVersion:'0.1'});
@@ -285,7 +286,7 @@ function adapter(profile,session) {
     if(size()>maximumBytes) budgetFailure('Selected context and omission references exceed the byte budget; reduce detail or request a larger maximumBytes');
     return finish();
   }
-  async function call(operation,input,beforeRecheck) {
+  async function call(operation,input,beforeRecheck,onReadGuard) {
     try {
       if(!exposed.includes(operation)) fail('FORBIDDEN','Operation is not exposed in this profile; inspect moment agents');
       // Kernel input admission stays in the authenticated native boundary so
@@ -310,7 +311,7 @@ function adapter(profile,session) {
           const owner=readCredential(join(s.home.root,'runtime/owner.json'));if(s.description.principalId!==owner.principalId)fail('FORBIDDEN','Project association requires the selected local operator');
           value=await registerProject(s.home,s.domain,input);
         }
-        else if(operation==='workspace.read') value=await read(s,input,beforeRecheck);
+        else if(operation==='workspace.read') value=await read(s,input,beforeRecheck,onReadGuard);
         else value=await s.domain(operation,input);
       }
       validateBoundary(operation,'output',value);

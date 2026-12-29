@@ -13,18 +13,21 @@ function unknown(original,transport) {
 }
 
 /** One authenticated RPC per socket; ambiguous failures preserve the original request. */
-export function request(root,method,params,{ token,credentialFile=process.env.MOMENT_CREDENTIAL_FILE,timeoutMillis,id=randomUUID() }={}) {
+export function request(root,method,params,{ token,credentialFile=process.env.MOMENT_CREDENTIAL_FILE,timeoutMillis,id=randomUUID(),onReadGuard,waitSignal }={}) {
   if (token===undefined) token=readCredential(credentialFile ?? join(root,'runtime','owner.json')).token;
   // Snapshot before yielding: caller mutation must not change dispatched bytes or
   // the request retained for receipt reconciliation. Credentials are separate.
   let original,encoded;
   try {
     original=parseJson(canonical({ jsonrpc:'2.0',id,method,params }));
-    encoded=JSON.stringify(original);
+    encoded=JSON.stringify(method==='context.get' && onReadGuard?{...original,_meta:{'moment/readGuard':1}}:original);
     if (typeof id!=='string' || !id.length || Buffer.byteLength(id)>128 || Buffer.byteLength(encoded)>1048576) throw new Error('Request exceeds frame bound');
   } catch { const error=new Error('Invalid or oversized RPC input');error.code='INVALID_ARGUMENT';throw error; }
   return new Promise((resolve,reject)=>{
-    const socket=net.createConnection(join(root,'runtime','moment.sock'));
+    // Only an optional event wait can be abandoned this way. Never treat
+    // cancellation of a transport as cancellation of a dispatched effect.
+    const path=join(root,'runtime','moment.sock');
+    const socket=method==='events.read' && waitSignal?net.createConnection({path,signal:waitSignal}):net.createConnection(path);
     let buffer=Buffer.alloc(0),finished=false,connected=false;
     const fail=cause=>{ if (finished) return;finished=true;socket.destroy();reject(unknown(original,{connected,...(['ECONNREFUSED','ENOENT','ETIMEDOUT'].includes(cause?.code)?{code:cause.code}:{})})); };
     const timeout=timeoutMillis ?? (method==='host.produce'?86430000:method==='events.read' && Number.isInteger(params?.waitMillis)?Math.max(10000,Math.min(31000,params.waitMillis+1000)):10000);
@@ -43,6 +46,9 @@ export function request(root,method,params,{ token,credentialFile=process.env.MO
         if(reply.result) {
           try { validateBoundary(method,'envelope',{operation:method,catalog:catalogIdentity,result:reply.result}); } catch { fail();return; }
         }
+        const name=reply._meta?.['moment/readGuard'];
+        if(method==='context.get' && reply.result?.ok && typeof name==='string' && /^r-[0-9a-f]{32}$/.test(name))
+          onReadGuard?.(name);
         finished=true;socket.destroy();resolve(reply);
       } catch { fail(); }
     });

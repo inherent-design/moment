@@ -42,8 +42,10 @@ function buildMcpServer({root,credentialFile,profile='continuity'}={}) {
       inputSchema:domainInput,outputSchema:fromJsonSchema(binding.envelopeSchema),
       annotations:{readOnlyHint:binding.mode==='read',destructiveHint:binding.mode!=='read',idempotentHint:binding.retryIdentity!=='none',openWorldHint:false},
       _meta:{'moment/catalog':catalogIdentity.digest,'moment/operation':operation,'moment/input':binding.inputSchema.ref.digest,'moment/output':binding.outputSchema.ref.digest},
-    },async input=>{
-      let result,preparation;
+    },async (input,ctx)=>{
+      let result,preparation,guard;
+      const observe=operation==='workspace.read' && process.env.MOMENT_LOCAL_READ_GUARDS==='1' &&
+        ctx?.mcpReq?._meta?.['moment/readGuard']===1;
       const started=performance.now();
       if(active>=32) result={ok:false,error:{code:'LIMIT_EXCEEDED',message:'Bridge already has 32 active calls; wait for their outcomes before sending more',retry:'never',details:null}};
       else {
@@ -52,7 +54,7 @@ function buildMcpServer({root,credentialFile,profile='continuity'}={}) {
           result=await managed.call(operation,input,()=>{
             prepareReadResponse();
             preparation=Math.floor(performance.now()-started);
-          });
+          },observe?name=>{guard=name;}:undefined);
         } finally {active--;}
       }
       const envelope=()=>({operation,catalog:catalogIdentity,result});
@@ -68,6 +70,7 @@ function buildMcpServer({root,credentialFile,profile='continuity'}={}) {
       }
       const value=envelope();validateBoundary(operation,'envelope',value);
       const meta={'moment/protocolVersion':server.server.getNegotiatedProtocolVersion()};
+      if(result.ok && guard) meta['moment/readGuard']=guard;
       if(result.ok && preparation!==undefined) meta['moment/readPreparationMs']=preparation;
       return {content:[{type:'text',text:JSON.stringify(value)}],structuredContent:value,isError:!result.ok,_meta:meta};
     });

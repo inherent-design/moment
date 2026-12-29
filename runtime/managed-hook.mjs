@@ -17,12 +17,17 @@ async function run(){
  // Native callbacks can wrap a bounded tool reply more than once. This
  // transient envelope is separate from the unchanged retained/RPC bounds.
  stage='input';const raw=await readJsonInput('-',{maximumBytes:8388608});
+ // Codex also checks a previously recorded call against mandatory hooks.
+ // That review did not execute another tool. Decline only our own intake.
+ if(raw.hook_event_name==='PreToolUse'&&raw.review_only===true)return {};
  // Keep routine tool output and environment values out of the intake journal.
  const fields=['hook_event_name','hook_event_id','session_id','agent_id','transcript_path','cwd','turn_id','prompt','tool_name','tool_use_id'];
  const event=Object.fromEntries(fields.filter(k=>raw[k]!==undefined).map(k=>[k,raw[k]]));
  if(typeof event.session_id!=='string')return {};
  if(raw.tool_input!==undefined)event.toolInputDigest=digest(raw.tool_input);
  if(raw.tool_response!==undefined)event.toolResultDigest=digest(raw.tool_response);
+ // Empty extension values cannot distinguish independent submissions.
+ if(typeof event.hook_event_id==='string'&&!event.hook_event_id.trim())delete event.hook_event_id;
  const identity=typeof event.hook_event_id==='string'?digest([config.hostId,event.session_id,event.agent_id??null,event.hook_event_name,event.hook_event_id]).slice(7,39):undefined;
  const input={id:identity?`${identity.slice(0,8)}-${identity.slice(8,12)}-${identity.slice(12,16)}-${identity.slice(16,20)}-${identity.slice(20)}`:randomUUID(),configurationDigest:digest(config),event};
  stage='intake';const path=await enqueueManagedHook(home.root,input);stage='delivery';

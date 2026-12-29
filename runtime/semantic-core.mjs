@@ -798,3 +798,11 @@ export const matrixComplete=(active,qualified,joined,accepted,ready)=>coreBoolea
 export const matrixRevisit=(changed,hard)=>coreBoolean(Core.matrix_revisit(changed,hard));
 export const supportContested=(asserted,withdrawn,recorded,latest)=>coreBoolean(Core.support_contested(asserted,withdrawn,rank(recorded),rank(latest)));
 export const briefAction=(selected,aligned,covered,settled,unique)=>coreBoolean(Core.brief_action(selected,aligned,covered,settled,unique));
+export function guardBasis(latest,context,policy,chain,clockFree){
+ if(![latest,context,policy,chain,clockFree].every(v=>typeof v==='boolean'))fail('INVALID_ARGUMENT','Read guard requires observed Boolean facts');
+ return coreBoolean(Core.guard_basis(latest,context,policy,chain,clockFree));
+}
+export function associationView(wanted,scope,current,guarded,history){
+ if(![wanted,scope,current,guarded,history].every(v=>typeof v==='boolean'))fail('INVALID_ARGUMENT','Association requires observed Boolean facts');
+ return Core.association_view(wanted,scope,current,guarded,history);
+}

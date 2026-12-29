@@ -23,9 +23,11 @@ test('cold pending family loads retained foreground capacity before refreshing i
  assert.equal(preparation.ledger,undefined,'No epoch routing has loaded the persisted coordination ledger yet');
  const background=new HousekeepingBackground(f.root,preparation,f.domain,{watchFiles:false});preparation.onChange=()=>background.wake();t.after(async()=>{await background.close();await preparation.close();});
  await background.idle();
+ assert.equal(background.status().state,'yielded');
  assert.equal(readFileSync(preparation.family.statePath,'utf8'),before,'Foreground capacity must preserve the pending family and original epoch');
  assert.deepEqual(preparation.ledger.status().reservations.map(row=>row.id),[hold.reservation.id]);
  preparation.release({kind:'capacity',reservation:hold.reservation,expectedRevision:preparation.ledger.revision(),idempotencyKey:randomUUID()});await background.idle();
+ assert.notEqual(background.status().state,'yielded');
  assert.equal(preparation.family.saved.pending,false);assert.equal(preparation.family.saved.children.length,1);assert.equal(preparation.ledger.status().reservations.length,0);
 });
 

@@ -1527,3 +1527,16 @@ def support_contested(asserted: Bool, withdrawn: Bool, recorded: Rank, latest: R
 # are separate decisions outside the return view.
 def brief_action(selected: Bool, aligned: Bool, covered: Bool, settled: Bool, unique: Bool) -> Bool:
   Bool.and(selected, Bool.and(aligned, Bool.and(covered, Bool.and(settled, unique))))
+
+# A revision listener only covers changes ordered by the writer. An old
+# snapshot or a permission that can change with time needs a fresh read.
+def guard_basis(latest: Bool, context: Bool, policy: Bool, chain: Bool, clock_free: Bool) -> Bool:
+  Bool.and(latest, Bool.and(context, Bool.and(policy, Bool.and(chain, clock_free))))
+
+# A private read can establish current work independently of visible ancestry.
+# Missing provenance never supplies a parent, execution right or inherited goal.
+def association_view(wanted: Bool, scope: Bool, current: Bool, guarded: Bool, history: Bool) -> String:
+  Bool.pick(String, Bool.not(wanted), "closed",
+    Bool.pick(String, Bool.not(scope), "unavailable",
+      Bool.pick(String, Bool.and(current, guarded),
+        Bool.pick(String, history, "associated", "selection-only"), "refresh")))

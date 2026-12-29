@@ -5714,6 +5714,14 @@ function $brief_action(_selected_0, _aligned_0, _covered_0, _settled_0, _unique_
   return $Bool_and(_selected_0, $$Bool_and(_aligned_0, $$Bool_and(_covered_0, $$Bool_and(_settled_0, _unique_0))));
 }
 
+function $guard_basis(_latest_0, _context_0, _policy_0, _chain_0, _clock_free_0) {
+  return $Bool_and(_latest_0, $$Bool_and(_context_0, $$Bool_and(_policy_0, $$Bool_and(_chain_0, _clock_free_0))));
+}
+
+function $association_view(_wanted_0, _scope_0, _current_0, _guarded_0, _history_0) {
+  return $Bool_pick($$Bool_not(_wanted_0), "closed", $$Bool_pick($$Bool_not(_scope_0), "unavailable", $$Bool_pick($$Bool_and(_current_0, _guarded_0), $$Bool_pick(_history_0, "associated", "selection-only"), "refresh")));
+}
+
 function $String_eq(_a_0, _b_0) {
   return $Cmp_is_eq($$String_order(_a_0, _b_0));
 }
@@ -6912,4 +6920,6 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "matrix_revisit": run_lib((a0,a1) => run_loop($matrix_revisit(a0,a1)), 2),
   "support_contested": run_lib((a0,a1,a2,a3) => run_loop($support_contested(a0,a1,a2,a3)), 4),
   "brief_action": run_lib((a0,a1,a2,a3,a4) => run_loop($brief_action(a0,a1,a2,a3,a4)), 5),
+  "guard_basis": run_lib((a0,a1,a2,a3,a4) => run_loop($guard_basis(a0,a1,a2,a3,a4)), 5),
+  "association_view": run_lib((a0,a1,a2,a3,a4) => str_out(run_loop($association_view(a0,a1,a2,a3,a4))), 5),
 };

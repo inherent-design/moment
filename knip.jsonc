@@ -23,6 +23,7 @@
     "verification/managed-package-smoke.mjs",
     "scripts/codex-isolated-probe.mjs",
     "scripts/codex-fork-check.mjs",
+    "scripts/codex-association-check.mjs",
     "scripts/codex-managed-hooks-probe.mjs",
     "scripts/codex-native-check.mjs",
     "scripts/codex-mcp-native-check.mjs",
