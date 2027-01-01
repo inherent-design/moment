@@ -1242,6 +1242,20 @@ def memFocusChanged (created edited : Bool) (target current : String) : Bool := 
 def memConfigure (revision expected receipts maximum : Nat) (current requested : Bool) : String :=
   if revision != expected then "MemoryConfigurationStale" else if receipts ≥ maximum then "MemoryConfigurationFull"
   else if revision == 0 || current != requested then "MemoryConfigurationChange" else "MemoryConfigurationSame"
+def memProjection (sessions bytes : Nat) : String :=
+  if sessions > 4096 then "MemoryHintFull"
+  else if sessions > 128 ∨ bytes > 131072 then "MemoryHintIndexed" else "MemoryHintDirect"
+def memJournalRoom (files maximum reserved budget : Nat) : String :=
+  match decide (files < maximum), decide (reserved ≤ budget) with
+  | true, true => "MemoryRoomReady"
+  | false, true => "MemoryRoomCount"
+  | true, false => "MemoryRoomBytes"
+  | false, false => "MemoryRoomBoth"
+def memJournal (active : Bool) (state terminal receipt : String) (matched saved unchanged : Bool) : String :=
+  if active || !matched || state != "committed" || terminal != "completed" || receipt != "succeeded" then "MemoryJournalKeep"
+  else if !saved then "MemoryJournalCopy" else if unchanged then "MemoryJournalRelease" else "MemoryJournalKeep"
+def memCapacityWake (scope : String) (same room : Bool) : Bool :=
+  if scope == "session" then same else scope == "processing" && (same || room)
 def memDisable (enabled automatic : Bool) (status : String) : Bool := !enabled && automatic && status == "pending"
 def memEnrollment (enabled : Bool) (revision expected : Nat) : String :=
   if !enabled then "MemoryEnrollmentDisabled" else if revision != expected then "MemoryEnrollmentStale" else "MemoryEnrollmentReady"
@@ -1306,6 +1320,27 @@ theorem mem_equal_focus_still_needs_projection (a : Nat) : memFocusHeader a a = 
 theorem mem_full_existing_set_is_reusable (count maximum : Nat) : memFocusSelect true false count maximum = "MemoryReuseSet" := rfl
 theorem mem_pending_release_keeps_custody (released current : String) (replacement : Option String) : memFocusRelease true true released current replacement = "MemoryReleasePending" := rfl
 theorem mem_initial_opt_out_is_recorded : memConfigure 0 0 0 1 false false = "MemoryConfigurationChange" := rfl
+theorem mem_projection_total (sessions bytes : Nat) (h : sessions ≤ 4096) :
+    memProjection sessions bytes ≠ "MemoryHintFull" := by
+  unfold memProjection
+  rw [ite_eq_right (Nat.not_lt.mpr h)]
+  split <;> decide
+theorem mem_room_reserves_both (files maximum reserved budget : Nat) :
+    memJournalRoom files maximum reserved budget = "MemoryRoomReady" ↔ files < maximum ∧ reserved ≤ budget := by
+  by_cases c : files < maximum <;> by_cases b : reserved ≤ budget <;> simp [memJournalRoom,c,b]
+theorem mem_release_requires_handoff (active : Bool) (state terminal receipt : String) (matched saved unchanged : Bool) :
+    memJournal active state terminal receipt matched saved unchanged = "MemoryJournalRelease" ↔
+      active = false ∧ state = "committed" ∧ terminal = "completed" ∧ receipt = "succeeded" ∧
+      matched = true ∧ saved = true ∧ unchanged = true := by
+  cases active <;> cases matched <;> cases saved <;> cases unchanged <;>
+    simp [memJournal, and_assoc] <;> split <;> decide
+theorem mem_capacity_exact (scope : String) (same room : Bool) :
+    memCapacityWake scope same room = true ↔ (scope = "session" ∧ same = true) ∨
+      (scope = "processing" ∧ (same = true ∨ room = true)) := by
+  by_cases h : scope = "session"
+  · subst scope
+    simp [memCapacityWake]
+  · simp [memCapacityWake, h]
 theorem mem_disable_preserves_uncertainty : memDisable false true "unknown" = false := rfl
 theorem mem_disabled_cannot_admit (revision expected : Nat) : memEnrollment false revision expected = "MemoryEnrollmentDisabled" := rfl
 theorem mem_explicit_target_survives_focus_change (focus : Nat) : memAdmission true true false focus 1 1 0 1 = "MemoryInputReady" := rfl
@@ -1363,6 +1398,10 @@ theorem mem_selected_head_is_observed (heads : List MemHead) (selected : Option 
 #print axioms mem_full_existing_set_is_reusable
 #print axioms mem_pending_release_keeps_custody
 #print axioms mem_initial_opt_out_is_recorded
+#print axioms mem_projection_total
+#print axioms mem_room_reserves_both
+#print axioms mem_release_requires_handoff
+#print axioms mem_capacity_exact
 #print axioms mem_disable_preserves_uncertainty
 #print axioms mem_disabled_cannot_admit
 #print axioms mem_explicit_target_survives_focus_change
@@ -3080,6 +3119,26 @@ def foundationalCases : IO Unit := do
     for edited in [false,true] do
       for same in [false,true] do
         IO.println s!"case|memFocusChanged|{created}|{edited}|{same}|{Moment.memFocusChanged created edited "target" (if same then "target" else "other")}"
+  for count in [0,1,127,128,129,4096,4097,9007199254740991] do
+    for bytes in [0,131071,131072,131073,9007199254740991] do
+      IO.println s!"case|memProjection|{count}|{bytes}|{Moment.memProjection count bytes}"
+  for files in [0,1,4095,4096,4097,9007199254740991] do
+    for maximum in [1,4096] do
+      for reserved in [0,16777215,16777216,16777217,9007199254740991] do
+        for budget in [16777216,9007199254740991] do
+          IO.println s!"case|memJournalRoom|{files}|{maximum}|{reserved}|{budget}|{Moment.memJournalRoom files maximum reserved budget}"
+  for active in [false,true] do
+    for state in ["result-observed","completion-unknown","committed"] do
+      for terminal in ["failed","interrupted","completed"] do
+        for receipt in ["succeeded","failed","cancelled"] do
+          for matched in [false,true] do
+            for saved in [false,true] do
+              for unchanged in [false,true] do
+                IO.println s!"case|memJournal|{active}|{state}|{terminal}|{receipt}|{matched}|{saved}|{unchanged}|{Moment.memJournal active state terminal receipt matched saved unchanged}"
+  for scope in ["session","processing","storage","unknown"] do
+    for same in [false,true] do
+      for room in [false,true] do
+        IO.println s!"case|memCapacityWake|{scope}|{same}|{room}|{Moment.memCapacityWake scope same room}"
   let memCounts := [0,1,9007199254740991]
   for revision in memCounts do
     for expected in memCounts do

@@ -4,17 +4,19 @@ import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync,existsSync,readd
 import {SessionMemory} from '../runtime/session-memory.mjs';import {CodexMemoryProvider,configuredMemoryProvider,readMemoryAccessSession} from '../runtime/codex-memory.mjs';import {MemoryWorker} from '../runtime/memory-worker.mjs';
 import {bytesDigest,digest} from '../runtime/json.mjs';
 import {openCodexTransport} from '../runtime/codex-transport.mjs';
+import {spawnSync} from 'node:child_process';
+import {linkSync,renameSync} from 'node:fs';
 import {NativeLabor} from '../runtime/native-labor.mjs';
 
 function fixture(t,scenario='normal') {
-  const root=mkdtempSync(join(tmpdir(),'mcp-')),memory=new SessionMemory(join(root,'memory.sqlite'),randomUUID());
+  const root=mkdtempSync(join(tmpdir(),'mcp-')),systemId=randomUUID(),memory=new SessionMemory(join(root,'memory.sqlite'),systemId);
   const binary=join(root,scenario==='lost-interruption'?'codex $HOME checker.mjs':'codex.mjs');writeFileSync(binary,'#!'+process.execPath+'\n'+readFileSync(new URL('./codex-memory-fixture.mjs',import.meta.url)),{mode:0o700});
   const credentialFile=join(root,'access.json'),claims=Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+3600})).toString('base64url');
   writeFileSync(credentialFile,JSON.stringify({tokens:{access_token:'fixture.'+claims+'.signature',account_id:scenario,refresh_token:'UNSELECTED_REFRESH_SENTINEL'}}),{mode:0o600});
   const provider=new CodexMemoryProvider(root,{binary,credentialFile}),session={runtimeId:'native-protocol-fixture',sessionId:randomUUID()};
   const workers=[];t.after(async()=>{for(const worker of workers)await worker.close();await provider.close();try{memory.close();}catch{}rmSync(root,{recursive:true,force:true});});
   const observe=()=>memory.observe({session,deliveryId:randomUUID(),message:{text:'Maybe preserve this original wording.',authorship:'human'}});
-  return {root,memory,binary,credentialFile,provider,session,observe,workers};
+  return {root,memory,systemId,binary,credentialFile,provider,session,observe,workers};
 }
 test('an account notification retires a reader even between identical anonymous observations',async t=>{
   const {root,binary}=fixture(t);
@@ -308,4 +310,154 @@ test('profile5 retained completion settles after renderer upgrade without redisp
   const worker=new MemoryWorker(f.memory,{provider:upgraded,recover:true});f.workers.push(worker);worker.wake();await until(f.memory,f.session,p=>p.processedThrough===1);await worker.running;assert.equal(upgraded.native,undefined);
   const detail=f.memory.readAssessments({session:f.session,assessmentId:dispatch.id,maximumBytes:262144});assert.equal(detail.assessment.renderedInput,legacy);assert.equal(detail.assessment.nativeProfile.version,5);assert.equal(detail.assessment.outcome.receipt.provider.id,'codex-memory/app-server-v2/5');
   assert.equal(JSON.parse(readFileSync(join(f.root,'runtime/session-memory-native/jobs',dispatch.id+'.json'),'utf8')).state,'committed');
+});
+
+test('one journal slot sustains repeated distinct receipts while keeping the exact committed records',async t=>{
+  const f=fixture(t),labor=new NativeLabor(f.root);t.after(()=>labor.close());
+  const provider=new CodexMemoryProvider(f.root,{binary:f.binary,credentialFile:f.credentialFile,maximumJournals:1});
+  let calls=0;const invoke=provider.invoke.bind(provider);provider.invoke=(...args)=>{calls++;return invoke(...args);};
+  const worker=new MemoryWorker(f.memory,{provider:labor.provider('memory',provider)});f.workers.push(worker);
+  const previous=[];
+  for(let n=1;n<=4;n++){
+    f.observe();worker.wake();
+    const packet=await until(f.memory,f.session,p=>p.processedThrough===n||worker.status().state==='unavailable');
+    await worker.running;
+    assert.equal(packet.processedThrough,n,worker.status().reason);
+    assert.equal(calls,n);assert.equal(labor.holder,undefined);assert.equal(f.memory.active(),undefined);
+    assert.equal(packet.gaps.length,0);assert.equal(packet.pending.length,0);
+    for(const {id,bytes} of previous){
+      assert.equal(existsSync(provider.jobPath(id)),false);
+      assert.deepEqual(f.memory.journalHistory(id),bytes);
+      const detail=f.memory.readAssessments({session:f.session,assessmentId:id,maximumBytes:262144});
+      assert.equal(detail.assessment.outcome.receipt.status,'succeeded');
+    }
+    const id=packet.lastAssessment.dispatchId;
+    previous.push({id,bytes:readFileSync(provider.jobPath(id))});
+    assert.deepEqual(readdirSync(join(provider.directory,'jobs')),[id+'.json']);
+  }
+});
+
+async function completed(t) {
+  const f=fixture(t);f.observe();
+  const worker=new MemoryWorker(f.memory,{provider:f.provider});f.workers.push(worker);worker.wake();
+  const packet=await until(f.memory,f.session,p=>p.processedThrough===1);await worker.running;
+  const id=packet.lastAssessment.dispatchId,path=f.provider.jobPath(id),bytes=readFileSync(path);
+  const one=(overrides={})=>{
+    const target=new CodexMemoryProvider(f.root,{binary:f.binary,credentialFile:f.credentialFile,maximumJournals:1,...overrides});
+    t.after(()=>target.close());return target;
+  };
+  return {...f,id,path,bytes,job:JSON.parse(bytes),one};
+}
+
+test('journal preservation requires a committed receipt, complete assessment and unchanged exclusive file',async t=>{
+  const f=await completed(t),ready=f.one(),copy=f.memory.preserveJournal.bind(f.memory);
+  const blocked=async()=>{
+    await assert.rejects(ready.ready(copy),{code:'LIMIT_EXCEEDED'});
+    assert.equal(ready.native,undefined);assert.equal(ready.lastJournalCheck.blockedBy,'files');
+    assert.equal(f.memory.journalHistory(f.id),undefined);
+  };
+  for(const change of [
+    {state:'completion-unknown'},{state:'result-observed'},{terminalTurn:{...f.job.terminalTurn,status:'failed'}},
+    {receiptStatus:'failed'},{assessmentId:randomUUID()},{turnId:'different'},{component:'guidance'},{profileVersion:3},
+    {nativeVersion:'different'},{session:{...f.session,sessionId:randomUUID()}},{sequence:2},{cacheRevision:999},
+    {model:'different'},{nativeOutputDigest:digest(null)},{outputDigest:digest(null)},{nativePromptDigest:digest(null)},
+    {nativeSchemaDigest:digest(null)},{inputDigest:digest(null)},{usage:{}},{rawOutput:'still here'},{futureField:true}
+  ]){
+    const text=JSON.stringify({...f.job,...change});writeFileSync(f.path,text);await blocked();assert.equal(readFileSync(f.path,'utf8'),text);
+  }
+  writeFileSync(f.path,f.bytes);
+  const alias=join(f.root,'also-needed');linkSync(f.path,alias);await blocked();unlinkSync(alias);
+  mkdirSync(f.job.instance,{mode:0o700});await blocked();rmSync(f.job.instance,{recursive:true});
+  const other={runtimeId:f.session.runtimeId,sessionId:randomUUID()};
+  f.memory.observe({session:other,deliveryId:randomUUID(),message:{text:'Independent duty',authorship:'human'}});
+  const active=f.memory.claim({id:'another',model:'test'});f.memory.unknown(active.id,'No authoritative result.');
+  await blocked();assert.deepEqual(readFileSync(f.path),f.bytes);assert.equal(f.memory.active().id,active.id);
+});
+
+test('a different inode after durable handoff stays put, even for identical bytes',async t=>{
+  const f=await completed(t),provider=f.one(),replacement=f.path+'.swap';
+  await assert.rejects(provider.ready((id,bytes,unchanged)=>f.memory.preserveJournal(id,bytes,()=>{
+    writeFileSync(replacement,bytes,{mode:0o600,flag:'wx'});renameSync(replacement,f.path);
+    return unchanged();
+  })),{code:'LIMIT_EXCEEDED'});
+  assert.deepEqual(f.memory.journalHistory(f.id),f.bytes);assert.deepEqual(readFileSync(f.path),f.bytes);
+  const altered=Buffer.concat([f.bytes,Buffer.from('\n')]);writeFileSync(f.path,altered);
+  await assert.rejects(provider.ready(f.memory.preserveJournal.bind(f.memory)),{code:'LIMIT_EXCEEDED'});
+  assert.deepEqual(f.memory.journalHistory(f.id),f.bytes);assert.deepEqual(readFileSync(f.path),altered);
+});
+
+test('storage faults and worker death on either side of the journal commit leave recoverable evidence',async t=>{
+  const f=await completed(t),file=join(f.root,'memory.sqlite'),before=f.memory.retainedSettlement(f.id);
+  f.memory.db.exec("CREATE TEMP TRIGGER injected BEFORE INSERT ON metadata BEGIN SELECT RAISE(ABORT,'storage failure'); END");
+  await assert.rejects(f.one().ready(f.memory.preserveJournal.bind(f.memory)),/storage failure/);
+  assert.deepEqual(readFileSync(f.path),f.bytes);assert.equal(f.memory.journalHistory(f.id),undefined);
+  for(const worker of f.workers)await worker.close();
+  f.memory.close();
+  for(const mode of ['uncommitted','committed','released']){
+    // Terminate the fixture process at the real SQLite commit or file boundary.
+    const source=`
+      import {SessionMemory} from '${new URL('../runtime/session-memory.mjs',import.meta.url).href}';
+      import {reserveJournal} from '${new URL('../runtime/memory-journals.mjs',import.meta.url).href}';
+      const [file,system,directory,mode]=process.argv.slice(1),m=new SessionMemory(file,system);
+      if(mode==='uncommitted'){
+        const transaction=m.transaction.bind(m);
+        m.transaction=fn=>transaction(()=>{if(fn())process.exit(74);throw Error('handoff not attempted');});
+      }
+      reserveJournal(directory,{maximumJournals:1,maximumJournalBytes:16777216},524288,
+        (id,bytes,unchanged)=>m.preserveJournal(id,bytes,()=>{if(mode==='committed')process.exit(75);return unchanged();}),
+        result=>{if(mode==='released'&&result.transferred===1)process.exit(76);});
+    `;
+    const child=spawnSync(process.execPath,['--input-type=module','-e',source,file,f.systemId,f.provider.directory,mode],{timeout:10000,encoding:'utf8'});
+    assert.equal(child.status,{uncommitted:74,committed:75,released:76}[mode],child.stderr);
+    const reopened=new SessionMemory(file,f.systemId);
+    try{
+      assert.deepEqual(reopened.retainedSettlement(f.id),before);
+      assert.deepEqual(reopened.journalHistory(f.id),mode==='uncommitted'?undefined:f.bytes);
+      assert.equal(reopened.active(),undefined);assert.equal(reopened.read({session:f.session}).processedThrough,1);
+      if(mode==='released')assert.equal(existsSync(f.path),false);else assert.deepEqual(readFileSync(f.path),f.bytes);
+    }finally{reopened.close();}
+  }
+});
+
+test('byte reservation distinguishes a hard ceiling from a recoverable pressure check',async t=>{
+  const f=await completed(t),retain=f.memory.preserveJournal.bind(f.memory);
+  for(const [maximumJournals,blockedBy] of [[1,'both'],[2,'bytes']]){
+    const provider=f.one({maximumJournals,maximumJournalBytes:524287});
+    await assert.rejects(provider.ready(retain),{code:'LIMIT_EXCEEDED'});
+    assert.equal(provider.lastJournalCheck.blockedBy,blockedBy);assert.equal(provider.lastJournalCheck.transferred,0);
+    assert.deepEqual(readFileSync(f.path),f.bytes);
+  }
+  const provider=f.one({maximumJournals:2,maximumJournalBytes:524288});
+  await provider.ready(retain);await provider.idle();
+  assert.equal(provider.lastJournalCheck.blockedBy,'none');assert.equal(provider.lastJournalCheck.transferred,1);
+  assert.deepEqual(f.memory.journalHistory(f.id),f.bytes);
+});
+
+test('a redirected native directory cannot create a jobs directory in another owner',async t=>{
+  const f=fixture(t),foreign=join(f.root,'foreign');
+  mkdirSync(foreign,{mode:0o700});mkdirSync(join(f.root,'runtime'),{mode:0o700});
+  symlinkSync(foreign,f.provider.directory);
+  await assert.rejects(f.provider.ready(),{code:'IDENTITY_CONFLICT'});
+  assert.deepEqual(readdirSync(foreign),[]);
+});
+
+test('an unreadable assessment basis blocks journal handoff, even with a successful receipt',async t=>{
+  const f=await completed(t),m=f.memory,trace=m.continuity.manifest(f.id),basis=m.continuity.value(trace.basis);
+  const association=[trace.key,basis.sourceIds[0]];
+  const preserve=()=>m.preserveJournal(f.id,f.bytes,()=>true);
+  assert.equal(m.db.prepare('DELETE FROM associations WHERE session_key=? AND source_id=?').run(...association).changes,1);
+  assert.throws(preserve,{code:'IDENTITY_CONFLICT'});
+  assert.equal(m.journalHistory(f.id),undefined);
+  m.db.prepare('INSERT INTO associations VALUES (?,?)').run(...association);
+  const receipt=m.receipt(f.id);
+  const replace=m.db.prepare('UPDATE receipts SET value=? WHERE id=?');
+  replace.run(JSON.stringify({...receipt,resultDigest:digest('changed')}),f.id);
+  assert.equal(preserve(),false);assert.equal(m.journalHistory(f.id),undefined);
+  replace.run(JSON.stringify(receipt),f.id);
+  assert.equal(preserve(),true);assert.deepEqual(m.journalHistory(f.id),f.bytes);
+  replace.run(JSON.stringify({...receipt,resultDigest:digest('changed')}),f.id);
+  assert.throws(()=>m.journalHistory(f.id),{code:'IDENTITY_CONFLICT'});
+  assert.equal(preserve(),false);assert.deepEqual(readFileSync(f.path),f.bytes);
+  replace.run(JSON.stringify(receipt),f.id);
+  assert.deepEqual(m.journalHistory(f.id),f.bytes);
 });

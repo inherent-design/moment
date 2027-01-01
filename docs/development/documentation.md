@@ -14,6 +14,8 @@ The organization follows the relevant practices reviewed in the local Skyweave a
 
 ## Check a change through its readers
 
+For changes with several recipients, [start a change](../reference/matrices.md#start-a-change) from the owning decision. Choose the affected surfaces. If a field changes, check the argument or success value, generated binding, actual tool advertisement, [editor copy](../reference/managed-integration.md#use-a-schema-in-an-editor) where provided, and an older caller. Try a returning session with a relevant correction and an unrelated request. Keep help supplied by the reviewer separate from what the reader could discover.
+
 Before committing, name the decision that changes for the caller. Follow it from the contract through the runtime to the exposed tool, examples, and affected tests. Check a failure as well as a successful result. If the CLI reports that a hook event was saved, for example, a reader should be able to tell separately whether live delivery succeeded and whether repeating the action is safe.
 
 For a handoff, select the project and checkout receiving the work. Follow the [guidance source](../reference/guidance.md#source-backed-candidate-service) and check its version before relying on it. The [project timeline](../reference/managed-integration.md#read-a-project-timeline) can identify recorded uses. Check actual callers for dependencies missing from that history. If a remembered example and current behavior disagree, identify which release each describes and keep the unresolved difference visible.

@@ -717,6 +717,64 @@ law memory_initial_opt_out_is_an_observation:
   {Core.memory_configure(Budget.BudgetCount{0, 0}, Budget.BudgetCount{0, 0}, Budget.BudgetCount{0, 0}, Budget.BudgetCount{0, 1}, False{}, False{}) == Mem.MemoryConfigurationChange{} : Mem.Configuration}
 
 
+law memory_indexed_after_direct_bound:
+  {Core.memory_projection(Budget.BudgetCount{0, 129}, Budget.BudgetCount{0, 1}) == Mem.MemoryHintIndexed{} : Mem.Projection}
+
+
+law memory_large_hint_uses_index:
+  {Core.memory_projection(Budget.BudgetCount{0, 128}, Budget.BudgetCount{0, 131073}) == Mem.MemoryHintIndexed{} : Mem.Projection}
+
+
+law memory_hint_overflow_refused:
+  {Core.memory_projection(Budget.BudgetCount{0, 4097}, Budget.BudgetCount{0, 1}) == Mem.MemoryHintFull{} : Mem.Projection}
+
+
+law memory_journal_reserves_next_slot:
+  {Core.memory_journal_room(Budget.BudgetCount{0, 1}, Budget.BudgetCount{0, 1}, Budget.BudgetCount{0, 7}, Budget.BudgetCount{0, 7}) == Mem.MemoryRoomCount{} : Mem.JournalRoom}
+
+
+law memory_journal_active_is_protected:
+  for state: String
+  for terminal: String
+  for receipt: String
+  for matched: Bool
+  for saved: Bool
+  for unchanged: Bool
+  {Core.memory_journal(True{}, state, terminal, receipt, matched, saved, unchanged) == Mem.MemoryJournalKeep{} : Mem.Journal}
+
+
+law memory_journal_disagreement_is_protected:
+  {Core.memory_journal(False{}, "committed", "completed", "succeeded", False{}, True{}, True{}) == Mem.MemoryJournalKeep{} : Mem.Journal}
+
+
+law memory_journal_before_copy:
+  {Core.memory_journal(False{}, "committed", "completed", "succeeded", True{}, False{}, True{}) == Mem.MemoryJournalCopy{} : Mem.Journal}
+
+
+law memory_journal_changed_is_protected:
+  {Core.memory_journal(False{}, "committed", "completed", "succeeded", True{}, True{}, False{}) == Mem.MemoryJournalKeep{} : Mem.Journal}
+
+
+law memory_journal_handoff:
+  {Core.memory_journal(False{}, "committed", "completed", "succeeded", True{}, True{}, True{}) == Mem.MemoryJournalRelease{} : Mem.Journal}
+
+
+law memory_capacity_local:
+  {Core.memory_capacity_wake("session", True{}, False{}) == True{} : Bool}
+
+
+law memory_capacity_unrelated:
+  {Core.memory_capacity_wake("session", False{}, True{}) == False{} : Bool}
+
+
+law memory_capacity_shared:
+  {Core.memory_capacity_wake("processing", False{}, True{}) == True{} : Bool}
+
+
+law memory_capacity_other_limit:
+  {Core.memory_capacity_wake("storage", True{}, True{}) == False{} : Bool}
+
+
 law memory_opt_out_keeps_unknown_execution:
   {Core.memory_disable_input(False{}, True{}, "unknown") == False{} : Bool}
 
@@ -1575,6 +1633,75 @@ law matrix_context_alone:
 law matrix_downstream:
   {Core.matrix_revisit(False{}, True{}) == True{} : Bool}
 
+law selection_late:
+  {Core.selection_current(True{}, True{}, True{}, False{}, True{}) == False{} : Bool}
+
+law selection_complete:
+  {Core.selection_current(True{}, True{}, True{}, True{}, True{}) == True{} : Bool}
+
+law notice_denied:
+  {Core.notice_action(False{}, True{}, True{}, False{}, True{}) == "unavailable" : String}
+
+law notice_regressed:
+  {Core.notice_action(True{}, False{}, True{}, True{}, True{}) == "refresh" : String}
+
+law notice_untracked:
+  {Core.notice_action(True{}, True{}, False{}, True{}, False{}) == "unknown" : String}
+
+law notice_repeat:
+  {Core.notice_action(True{}, True{}, True{}, True{}, True{}) == "quiet" : String}
+
+law notice_lost:
+  {Core.notice_action(True{}, True{}, True{}, False{}, True{}) == "withdrawn" : String}
+
+law notice_amended:
+  {Core.notice_action(True{}, True{}, True{}, False{}, False{}) == "changed" : String}
+
+law challenge_missing_receiver:
+  {Core.challenge_result(False{}, False{}, False{}, True{}, True{}) == "propose" : String}
+
+law challenge_extra:
+  {Core.challenge_result(True{}, True{}, False{}, False{}, True{}) == "propose" : String}
+
+law challenge_gap:
+  {Core.challenge_result(True{}, False{}, False{}, False{}, True{}) == "unresolved" : String}
+
+law challenge_conflict:
+  {Core.challenge_result(True{}, False{}, False{}, True{}, False{}) == "propose" : String}
+
+law challenge_agree:
+  {Core.challenge_result(True{}, False{}, False{}, True{}, True{}) == "quiet" : String}
+
+law observation_disputed:
+  {Core.observation_use(False{}, True{}, True{}, True{}, True{}) == "disputed" : String}
+
+law observation_missing:
+  {Core.observation_use(True{}, False{}, True{}, True{}, True{}) == "unknown" : String}
+
+law observation_criterion:
+  {Core.observation_use(True{}, True{}, True{}, True{}, False{}) == "reconsider" : String}
+
+law observation_recipe:
+  {Core.observation_use(True{}, True{}, True{}, False{}, True{}) == "recheck" : String}
+
+law observation_same:
+  {Core.observation_use(True{}, True{}, True{}, True{}, True{}) == "matches" : String}
+
+law exercise_without_control:
+  {Core.exercise_ready(True{}, True{}, True{}, False{}, True{}) == False{} : Bool}
+
+law exercise_reviewed:
+  {Core.exercise_ready(True{}, True{}, True{}, True{}, True{}) == True{} : Bool}
+
+law runtime_different_receiver:
+  {Core.runtime_report(True{}, True{}, True{}, False{}, True{}) == "unknown" : String}
+
+law runtime_known:
+  {Core.runtime_report(True{}, True{}, True{}, True{}, True{}) == "active" : String}
+
+law runtime_off:
+  {Core.runtime_report(True{}, True{}, True{}, True{}, False{}) == "inactive" : String}
+
 law brief_requires_membership:
   {Core.brief_action(False{}, True{}, True{}, True{}, True{}) == False{} : Bool}
 
@@ -1631,3 +1758,21 @@ law association_gap:
 
 law association_witness:
   {Core.association_view(True{}, True{}, True{}, True{}, True{}) == "associated" : String}
+
+law workspace_restricted:
+  {Core.workspace_link(False{}, True{}, True{}, True{}, True{}) == "restricted" : String}
+
+law workspace_unassigned:
+  {Core.workspace_link(True{}, False{}, True{}, True{}, False{}) == "unassigned" : String}
+
+law workspace_linked:
+  {Core.workspace_link(True{}, True{}, False{}, True{}, False{}) == "linked" : String}
+
+law workspace_related:
+  {Core.workspace_link(True{}, True{}, True{}, False{}, True{}) == "related" : String}
+
+law workspace_shared:
+  {Core.workspace_link(True{}, True{}, True{}, True{}, True{}) == "shared" : String}
+
+law workspace_direct:
+  {Core.workspace_link(True{}, True{}, True{}, True{}, False{}) == "direct" : String}

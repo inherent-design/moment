@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {mkdirSync,renameSync,rmdirSync,writeFileSync,readFileSync,existsSync,realpathSync,readdirSync,symlinkSync} from 'node:fs';
 import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
 import {setup,schema,atom,incident} from './helpers.mjs';
 import {digest,bytesDigest,DomainError} from '../runtime/json.mjs';
 import {managedDefaultResources,managedDefaultProducerResources} from '../runtime/managed-work.mjs';
@@ -327,6 +328,110 @@ test('known native binding refusal is checked before committing a kernel work se
 });
 
 
+function heldFixture(t,limits={}){
+ const f=fixture(t);mkdirSync(join(f.directory,'runtime'));
+ const config={formatVersion:1,hostId:randomUUID(),contextId:f.contextId,runtimeId:'codex',contractDigest:digest('hook'),codexHome:join(f.directory,'owned-codex'),enabled:true,policyDigest:digest(f.policy)};
+ publishPrivate(join(f.directory,'runtime/managed-host.json'),JSON.stringify(config));
+ const prompt=(text,session=f.session)=>({id:randomUUID(),configurationDigest:digest(config),event:{hook_event_name:'UserPromptSubmit',session_id:session.sessionId,prompt:text}});
+ const memory=new SessionMemory(join(f.directory,'memory.sqlite'),f.systemId,{maxPending:1,...limits});
+ const host=new ManagedHost(f.directory,{kernel:f.kernel,memory,memoryWorker:{wake(){}},principalId:f.ownerId});
+ t.after(async()=>{await host.close();memory.close();});
+ const turns=async()=>{for(let i=0;i<12;i++)await new Promise(resolve=>setImmediate(resolve));};
+ return {...f,host,memory,prompt,turns,queue:input=>enqueueManagedHook(f.directory,input)};
+}
+
+test('a committed memory slot wakes held prompts in retained order without a new callback',async t=>{
+ const {directory,host,session,memory,prompt,queue,turns}=heldFixture(t);
+ const first=prompt('first'),second=prompt('second'),third=prompt('third');
+ await host.observe(first);
+ await queue(second);await queue(third);
+ await turns();
+ assert.equal(host.status().heldEvents,2);
+ assert.equal(memory.read({session}).observedThrough,1);
+ const claim=memory.claim({id:'fixture',model:'test'});
+ memory.unknown(claim.id,'A checker answer is uncertain');
+ await turns();assert.equal(host.status().heldEvents,2);
+ memory.reconcile(claim.id,{kind:'cancelled',evidence:'The owned checker confirmed cancellation.'});
+ await turns();
+ assert.equal(memory.read({session}).observedThrough,2);
+ assert.deepEqual(pendingManagedHooks(directory).map(x=>readManagedHook(x.path).id),[third.id]);
+ assert.ok(memory.nativeReceipt(session,second.id));assert.equal(memory.nativeReceipt(session,third.id),undefined);
+ assert.equal(host.status().heldEvents,1);
+ memory.cancel(session,2);await turns();
+ assert.equal(pendingManagedHooks(directory).length,0);assert.equal(host.status().heldEvents,0);
+ assert.equal(memory.read({session}).observedThrough,3);
+ await host.observe(second);await host.observe(third);
+ assert.equal(memory.read({session}).observedThrough,3);
+});
+
+test('a processing slot can unblock another session, without retrying permanent input limits',async t=>{
+ const {host,session,memory,prompt,queue,turns}=heldFixture(t,{maxSessions:1,maxInputs:1});
+ const other={...session,sessionId:randomUUID()};
+ await host.observe(prompt('first'));
+ const full=prompt('terminal limit'),waiting=prompt('different session',other);
+ await queue(full);await queue(waiting);
+ await turns();assert.equal(host.status().heldEvents,2);
+ const seen=[],observe=host.observeCurrent.bind(host);
+ host.observeCurrent=(input,live)=>{seen.push(input.id);return observe(input,live);};
+ memory.cancel(session,1);await turns();
+ assert.deepEqual(seen,[waiting.id]);assert.equal(host.status().heldEvents,1);
+ assert.equal(memory.read({session:other}).observedThrough,1);
+ memory.cancel(other,1);await turns();assert.deepEqual(seen,[waiting.id]);
+});
+
+test('a live callback cannot take the slot of an earlier held prompt',async t=>{
+ const {directory,host,session,memory,prompt,queue,turns}=heldFixture(t);
+ await host.observe(prompt('first'));
+ const second=prompt('second'),third=prompt('third');
+ await queue(second);await turns();
+ assert.equal(host.status().heldEvents,1);
+ const path=await queue(third);
+ memory.cancel(session,1);
+ await assert.rejects(host.observe(managedHookDelivery(path,third)),{code:'LIMIT_EXCEEDED'});
+ await turns();
+ assert.ok(memory.nativeReceipt(session,second.id));assert.equal(memory.nativeReceipt(session,third.id),undefined);
+ memory.cancel(session,2);await turns();
+ assert.equal(memory.read({session}).observedThrough,3);
+ assert.equal(pendingManagedHooks(directory).length,0);
+});
+
+test('held capacity never acknowledges a disabled or changed original',async t=>{
+ for(const change of ['opt-out','modified']){
+  const {directory,host,session,memory,prompt,queue,turns,ownerId}=heldFixture(t);
+  await host.observe(prompt('first'));
+  const waiting=prompt('held');const path=await queue(waiting);
+  await turns();assert.equal(host.status().heldEvents,1);
+  if(change==='opt-out'){
+   memory.configure({session,expectedRevision:1,idempotencyKey:'off',enabled:false},ownerId);
+  }else{
+   const event=readPrivateJson(path);
+   event.input.event.prompt='different';
+   writeFileSync(path,JSON.stringify(event));memory.cancel(session,1);
+  }
+  await turns();assert.equal(host.status().heldEvents,1,change);
+  assert.equal(pendingManagedHooks(directory).length,1);
+  assert.equal(memory.read({session}).observedThrough,1);
+  assert.equal(memory.nativeReceipt(session,waiting.id),undefined);
+ }
+});
+
+test('held prompts ignore a rolled back settlement and a different session until capacity returns',async t=>{
+ const {host,session,memory,prompt,queue,turns}=heldFixture(t);
+ const other={...session,sessionId:randomUUID()};
+ await host.observe(prompt('first'));await host.observe(prompt('independent',other));
+ await queue(prompt('second'));await turns();
+ const seen=[],observe=host.observeCurrent.bind(host);
+ host.observeCurrent=(input,live)=>{seen.push(input.id);return observe(input,live);};
+ const advance=memory.advance;
+ memory.advance=()=>{throw Error('injected rollback');};
+ assert.throws(()=>memory.cancel(session,1),/injected rollback/);
+ memory.advance=advance;
+ memory.cancel(other,1);await turns();
+ assert.deepEqual(seen,[]);assert.equal(host.status().heldEvents,1);
+ memory.cancel(session,1);await turns();
+ assert.equal(seen.length,1);assert.equal(host.status().heldEvents,0);
+});
+
 test('hook recovery keeps original ordering, deduplicates exact delivery and cannot close a resumed session',async t=>{
  const f=fixture(t);mkdirSync(join(f.directory,'runtime'));const config={formatVersion:1,hostId:randomUUID(),contextId:f.contextId,runtimeId:'codex',contractDigest:digest('hook'),codexHome:join(f.directory,'owned-codex'),enabled:true,policyDigest:digest(f.policy)};
  publishPrivate(join(f.directory,'runtime/managed-host.json'),JSON.stringify(config));
@@ -462,16 +567,34 @@ test('artifact namespace binding preserves same-object relocation and holds repl
  const stream={formatVersion:1,id:randomUUID(),revision:1,work:f.work,checkoutId,checkoutGeneration:1,profile:f.profile,sourceBasis:[],outputRoots:[{id:'out',path:output,namespace:'project-generated'}],retention:{meaningLossAcknowledged:true,minimumGraceMillis:1000,reviewAfterMillis:1000,maximumRecentRuns:2,maximumRecentBytes:1048576,allowLegacy:false,evidence:f.evidence},resources:managedDefaultResources,nativeProducer:managedDefaultProducerResources,consumers:[],enabled:true,evidence:f.evidence};assert.equal(f.write('stream.configure',{stream}).ok,true);
  const participationId=randomUUID();assert.equal(f.write('participation.claim',{id:participationId,session:f.session,work:f.work,role:'produce',resources:[{kind:'stream',streamId:stream.id,revision:1}],evidence:f.evidence}).ok,true);
  const run=f.write('stream.begin',{id:randomUUID(),streamId:stream.id,session:f.session,participationId,sourceBasis:[],invocation:{argv:[realpathSync(process.execPath),'-e',"require('node:fs').writeFileSync('generated/observed.txt','preserved');"],environment:{},secretsExcluded:true},expectedOutputBytes:1024,evidence:f.evidence});assert.equal(run.ok,true,JSON.stringify(run));
+ const location={path:project,kind:'directory'};
+ const registration={id:f.store.read(f.contextId).controlState.checkouts[checkoutId].value.projectId,locations:[location]};
+ f.kernel.managed.projectRegistry=()=>({systemId:f.systemId,projects:[registration]});
  const id=randomUUID(),bound=f.write('artifact.bind',{id,runId:run.value.id,target:f.work,outputId:'out',evidence:f.evidence});assert.equal(bound.ok,true,JSON.stringify(bound));assert.equal(bound.value.value.namespace,'managed/'+id);
  const read=f.call('artifact.resolve',{contextId:f.contextId,id,effect:'read'});assert.equal(read.ok,true,JSON.stringify(read));assert.equal(read.value.admitted,true);assert.equal(read.value.location.path,realpathSync(output));
  const retire=f.call('artifact.resolve',{contextId:f.contextId,id,effect:'retire'});assert.equal(retire.ok,true);assert.equal(retire.value.admitted,false);
  renameSync(output,output+'-retained');mkdirSync(output);const replaced=f.call('artifact.resolve',{contextId:f.contextId,id,effect:'read'});assert.equal(replaced.ok,true);assert.equal(replaced.value.state,'held');assert.equal(replaced.value.location,undefined);assert.deepEqual(replaced.value.binding,bound.value);
  rmdirSync(output);renameSync(output+'-retained',output);
- const producer=new ManagedProducer(f.directory,{kernel:f.kernel,principalId:f.ownerId});t.after(()=>producer.close());const completed=await producer.execute({contextId:f.contextId,id:run.value.id});assert.equal(completed.operation.state,'succeeded');assert.equal(f.write('stream.seal',{id:run.value.id,streamId:stream.id,operation:completed.operation,artifacts:[],outcome:'Actual producer terminal; namespace metadata is not artifact membership',evidence:f.evidence}).ok,true);
+ const producer=new ManagedProducer(f.directory,{kernel:f.kernel,principalId:f.ownerId});t.after(()=>producer.close());
+ const task={contextId:f.contextId,id:run.value.id};
+ location.path=output;
+ assert.throws(()=>producer.current(task),e=>e.code==='IDENTITY_CONFLICT');
+ // The bound original stays readable. Producer or retirement permission
+ // also requires a current project route.
+ assert.equal(f.call('artifact.resolve',{contextId:f.contextId,id,effect:'read'}).value.admitted,true);
+ for(const effect of ['produce','retire']){
+  const held=f.call('artifact.resolve',{contextId:f.contextId,id,effect}).value;
+  assert.equal(held.admitted,false);
+  assert.match(held.reasons[0],/^IDENTITY_CONFLICT: Checkout is not independently associated/);
+ }
+ location.path=project;
+ assert.equal(f.call('artifact.resolve',{contextId:f.contextId,id,effect:'produce'}).value.admitted,true);
+ assert.equal(producer.current(task).run.id,run.value.id);
+ const completed=await producer.execute(task);assert.equal(completed.operation.state,'succeeded');assert.equal(f.write('stream.seal',{id:run.value.id,streamId:stream.id,operation:completed.operation,artifacts:[],outcome:'Actual producer terminal; namespace metadata is not artifact membership',evidence:f.evidence}).ok,true);
  const heldWriter=f.call('artifact.resolve',{contextId:f.contextId,id,effect:'retire'});assert.equal(heldWriter.ok,true);assert.equal(heldWriter.value.admitted,false);assert.match(heldWriter.value.reasons.join(' '),/cooperative writer/);
  assert.equal(f.write('participation.release',{id:participationId,session:f.session,operations:[completed.operation],evidence:f.evidence}).ok,true);
  const namespacePermission=f.call('artifact.resolve',{contextId:f.contextId,id,effect:'retire'});assert.equal(namespacePermission.ok,true,JSON.stringify(namespacePermission));assert.equal(namespacePermission.value.admitted,true);assert.equal(namespacePermission.value.scope,'namespace-only');
- const movedProject=project+'-relocated';renameSync(project,movedProject);const observed=f.write('checkout.observe',{checkoutId,projectId:f.store.read(f.contextId).controlState.checkouts[checkoutId].value.projectId,location:movedProject,evidence:f.evidence});assert.equal(observed.ok,true,JSON.stringify(observed));assert.equal(observed.value.generation,1);
+ const movedProject=project+'-relocated';renameSync(project,movedProject);location.path=movedProject;const observed=f.write('checkout.observe',{checkoutId,projectId:f.store.read(f.contextId).controlState.checkouts[checkoutId].value.projectId,location:movedProject,evidence:f.evidence});assert.equal(observed.ok,true,JSON.stringify(observed));assert.equal(observed.value.generation,1);
  const movedOutput=join(movedProject,'generated');const configured=f.write('stream.configure',{stream:{...stream,revision:2,outputRoots:[{...stream.outputRoots[0],path:movedOutput}]}});assert.equal(configured.ok,true,JSON.stringify(configured));
  const successor=f.write('artifact.bind',{id:randomUUID(),runId:run.value.id,target:f.work,outputId:'out',previous:bound.value.ref,evidence:f.evidence});assert.equal(successor.ok,true,JSON.stringify(successor));assert.equal(successor.value.value.namespace,bound.value.value.namespace);assert.deepEqual(successor.value.value.previous,bound.value.ref);
  const relocated=f.call('artifact.resolve',{contextId:f.contextId,id,effect:'read'});assert.equal(relocated.ok,true,JSON.stringify(relocated));assert.equal(relocated.value.state,'historical');assert.equal(relocated.value.admitted,true);assert.deepEqual(relocated.value.binding,bound.value);assert.deepEqual(relocated.value.currentBinding,successor.value);assert.equal(relocated.value.location.path,realpathSync(movedOutput));assert.equal(readFileSync(join(movedOutput,'observed.txt'),'utf8'),'preserved');
@@ -600,4 +723,94 @@ test('startup settles only an exact committed observation and preserves changed 
  const restarted=new ManagedHost(f.directory,options);t.after(async()=>{await restarted.close();memory.close();});
  assert.equal(existsSync(committed),false);assert.ok(existsSync(mismatch));assert.ok(existsSync(missing));
  assert.equal(memory.read({session:f.session}).observedThrough,2);
+});
+
+test('checkout observation cannot bind a sibling or copied pointer through a broader admitted root',t=>{
+ const f=fixture(t),projectId=randomUUID(),location=join(f.directory,'src'),peer=join(f.directory,'peer');
+ const git=(...args)=>execFileSync('git',args,{stdio:'pipe'});
+ git('init','--initial-branch=main',f.directory);
+ mkdirSync(location);mkdirSync(peer);
+ const locations=[{kind:'directory',path:location}];
+ f.kernel.managed.projectRegistry=()=>({systemId:f.systemId,projects:[{id:projectId,locations}]});
+ const observe=path=>f.write('checkout.observe',{projectId,checkoutId:randomUUID(),location:path,evidence:f.evidence});
+ const wrong=observe(peer);
+ assert.equal(wrong.error?.code,'IDENTITY_CONFLICT');
+ const selected=observe(location);
+ assert.equal(selected.ok,true,JSON.stringify(selected));
+ assert.equal(selected.value.kind,'directory');
+ assert.equal(selected.value.path,realpathSync(location));
+ const main=join(f.directory,'main'),linked=join(f.directory,'linked');
+ git('init','--initial-branch=main',main);
+ git('-C',main,'-c','user.name=Test','-c','user.email=test@example.invalid','-c','commit.gpgsign=false','commit','--allow-empty','-m','start');
+ git('-C',main,'worktree','add','-b','linked',linked);
+ locations[0]={kind:'git-worktree',path:main};
+ const valid=observe(linked);
+ assert.equal(valid.ok,true,JSON.stringify(valid));
+ writeFileSync(join(peer,'.git'),'gitdir: ../main/.git\n');
+ assert.equal(observe(peer).error?.code,'IDENTITY_CONFLICT');
+ locations[0]={kind:'git-worktree',path:peer};
+ assert.equal(observe(main).error?.code,'IDENTITY_CONFLICT');
+});
+
+test('managed guidance follows a registered directory and a new nested checkout without inheriting the enclosing repository',async t=>{
+ const f=fixture(t),outer=join(f.directory,'umbrella'),project=join(outer,'selected'),middle=join(project,'middle'),cwd=join(middle,'nested');
+ mkdirSync(cwd,{recursive:true});mkdirSync(join(f.directory,'runtime'));
+ const git=dir=>execFileSync('git',['init','--quiet',dir],{stdio:'pipe'});
+ git(outer);
+ for(const dir of [outer,project,middle,cwd])writeFileSync(join(dir,'AGENTS.md'),'Selected in '+dir);
+ const locations=[{kind:'directory',path:project}],registry={formatVersion:1,systemId:f.systemId,projects:[{id:randomUUID(),locations,contextIds:[f.contextId],label:'Project',origins:[]}]};
+ const registryFile=join(f.directory,'registry.json');
+ publishPrivate(registryFile,JSON.stringify(registry));
+ f.kernel.guidance.bodies=new GuidanceBodies(join(f.directory,'guidance-bytes'));
+ const memory=new SessionMemory(join(f.directory,'memory.sqlite'),f.systemId);
+ const host=new ManagedHost(f.directory,{kernel:f.kernel,memory,memoryWorker:{wake(){}},principalId:f.ownerId});
+ t.after(async()=>{await host.close();memory.close();});
+ const config={formatVersion:1,hostId:randomUUID(),contextId:f.contextId,runtimeId:'codex',contractDigest:digest('hook'),codexHome:join(f.directory,'owned-codex'),enabled:true,policyDigest:digest(f.policy)};
+ publishPrivate(join(f.directory,'runtime/managed-host.json'),JSON.stringify(config));
+ const check=async expected=>{
+  const observation=await host.observe({id:randomUUID(),configurationDigest:digest(config),
+   event:{hook_event_name:'SessionStart',session_id:randomUUID(),cwd}});
+  assert.equal(observation.session.features.find(x=>x.feature==='guidance').observed,true);
+  const current=host.guidance(config,{cwd}),sources=f.store.read(f.contextId).controlState.guidanceSources;
+  assert.equal(sources[current.source.id].value.definition.locator.path,realpathSync(join(expected,'AGENTS.md')));
+  assert.ok(!Object.values(sources).some(s=>s.value.definition.locator.path===realpathSync(join(outer,'AGENTS.md'))));
+ };
+ await check(project);
+ locations.push({kind:'directory',path:middle});
+ writeFileSync(registryFile,JSON.stringify(registry));
+ await check(middle);
+ git(cwd);
+ await check(cwd);
+ for(const bad of [null,{...registry,formatVersion:2}]){
+  writeFileSync(registryFile,JSON.stringify(bad));
+  assert.equal(host.guidance(config,{cwd}).scope,false);
+ }
+});
+
+test('managed recovery can admit a prompt but only a live callback can prepare the return notice',async t=>{
+ const f=fixture(t);mkdirSync(join(f.directory,'runtime'));
+ const config={formatVersion:1,hostId:randomUUID(),contextId:f.contextId,runtimeId:'codex',contractDigest:digest('hook'),
+  codexHome:join(f.directory,'owned-codex'),enabled:true,policyDigest:digest(f.policy)};
+ publishPrivate(join(f.directory,'runtime/managed-host.json'),JSON.stringify(config));
+ const memory=new SessionMemory(join(f.directory,'memory.sqlite'),f.systemId,
+  {},{bindings:createMemoryBindings({kernel:f.kernel,root:f.directory,principalId:f.ownerId})});
+ const session=f.session,params={session,expectedFocusRevision:0,idempotencyKey:randomUUID(),action:{kind:'select',purposeKey:'pending',work:f.work}};
+ memory.focus(params,f.ownerId);
+ assert.equal(f.write('incident.update',{incidentId:f.work.incidentId,incident:{...incident,purpose:'Review the changed client'},evidence:f.evidence}).ok,true);
+ const event=(name,x={})=>({id:randomUUID(),configurationDigest:digest(config),event:{hook_event_name:name,cwd:f.directory,session_id:session.sessionId,...x}});
+ await enqueueManagedHook(f.directory,event('SessionStart'));
+ await enqueueManagedHook(f.directory,event('UserPromptSubmit',{prompt:'Existing input'}));
+ const host=new ManagedHost(f.directory,{kernel:f.kernel,memory,memoryWorker:{wake(){}},principalId:f.ownerId});
+ t.after(async()=>{await host.close();memory.close();});
+ const until=Date.now()+3000;
+ while(pendingManagedHooks(f.directory).length&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,10));
+ assert.equal(pendingManagedHooks(f.directory).length,0,JSON.stringify(host.status()));
+ assert.equal(memory.read({session}).observedThrough,1);
+ assert.equal(memory.notice({session}).state,'changed');
+ const live=await host.observe(event('UserPromptSubmit',{prompt:'Next choice',hook_event_id:randomUUID()}));
+ const map=JSON.parse(live.hookOutput.hookSpecificOutput.additionalContext.split('\n').at(-1));
+ assert.equal(map.notice.state,'changed');
+ assert.equal(map.delivery,'producer-event');
+ assert.equal(memory.notice({session}).state,'quiet');
+ assert.equal(memory.read({session}).observedThrough,2);
 });

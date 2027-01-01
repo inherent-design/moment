@@ -586,6 +586,58 @@ def Laws.memory_initial_opt_out_is_an_observation():
   {==}
 
 
+def Laws.memory_indexed_after_direct_bound():
+  {==}
+
+
+def Laws.memory_large_hint_uses_index():
+  {==}
+
+
+def Laws.memory_hint_overflow_refused():
+  {==}
+
+
+def Laws.memory_journal_reserves_next_slot():
+  {==}
+
+
+def Laws.memory_journal_active_is_protected(state, terminal, receipt, matched, saved, unchanged):
+  {==}
+
+
+def Laws.memory_journal_disagreement_is_protected():
+  {==}
+
+
+def Laws.memory_journal_before_copy():
+  {==}
+
+
+def Laws.memory_journal_changed_is_protected():
+  {==}
+
+
+def Laws.memory_journal_handoff():
+  {==}
+
+
+def Laws.memory_capacity_local():
+  {==}
+
+
+def Laws.memory_capacity_unrelated():
+  {==}
+
+
+def Laws.memory_capacity_shared():
+  {==}
+
+
+def Laws.memory_capacity_other_limit():
+  {==}
+
+
 def Laws.memory_opt_out_keeps_unknown_execution():
   {==}
 
@@ -1345,6 +1397,75 @@ def Laws.matrix_context_alone():
 def Laws.matrix_downstream():
   {==}
 
+def Laws.selection_late():
+  {==}
+
+def Laws.selection_complete():
+  {==}
+
+def Laws.notice_denied():
+  {==}
+
+def Laws.notice_regressed():
+  {==}
+
+def Laws.notice_untracked():
+  {==}
+
+def Laws.notice_repeat():
+  {==}
+
+def Laws.notice_lost():
+  {==}
+
+def Laws.notice_amended():
+  {==}
+
+def Laws.challenge_missing_receiver():
+  {==}
+
+def Laws.challenge_extra():
+  {==}
+
+def Laws.challenge_gap():
+  {==}
+
+def Laws.challenge_conflict():
+  {==}
+
+def Laws.challenge_agree():
+  {==}
+
+def Laws.observation_disputed():
+  {==}
+
+def Laws.observation_missing():
+  {==}
+
+def Laws.observation_criterion():
+  {==}
+
+def Laws.observation_recipe():
+  {==}
+
+def Laws.observation_same():
+  {==}
+
+def Laws.exercise_without_control():
+  {==}
+
+def Laws.exercise_reviewed():
+  {==}
+
+def Laws.runtime_different_receiver():
+  {==}
+
+def Laws.runtime_known():
+  {==}
+
+def Laws.runtime_off():
+  {==}
+
 def Laws.brief_requires_membership():
   {==}
 
@@ -1400,4 +1521,22 @@ def Laws.association_gap():
   {==}
 
 def Laws.association_witness():
+  {==}
+
+def Laws.workspace_restricted():
+  {==}
+
+def Laws.workspace_unassigned():
+  {==}
+
+def Laws.workspace_linked():
+  {==}
+
+def Laws.workspace_related():
+  {==}
+
+def Laws.workspace_shared():
+  {==}
+
+def Laws.workspace_direct():
   {==}

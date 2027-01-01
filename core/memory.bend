@@ -82,6 +82,46 @@ def configure(+revision: Budget.Count, expected: Budget.Count, receipts: Budget.
     Bool.pick(Configuration, Budget.le(maximum, receipts), MemoryConfigurationFull{},
       Bool.pick(Configuration, Bool.or(Budget.equal(revision, Budget.zero()), Bool.xor(current, requested)), MemoryConfigurationChange{}, MemoryConfigurationSame{})), MemoryConfigurationStale{})
 
+# Subscription indexing has its own bound, independent of pending workers.
+type Projection is Data:
+  MemoryHintDirect{}
+  MemoryHintIndexed{}
+  MemoryHintFull{}
+
+def projection(+sessions: Budget.Count, bytes: Budget.Count) -> Projection:
+  Bool.pick(Projection, Budget.le(sessions, Budget.BudgetCount{0, 4096}),
+    Bool.pick(Projection, Bool.and(Budget.le(sessions, Budget.BudgetCount{0, 128}), Budget.le(bytes, Budget.BudgetCount{0, 131072})),
+      MemoryHintDirect{}, MemoryHintIndexed{}), MemoryHintFull{})
+
+type JournalRoom is Data:
+  MemoryRoomReady{}
+  MemoryRoomCount{}
+  MemoryRoomBytes{}
+  MemoryRoomBoth{}
+
+def journal_room(files: Budget.Count, maximum: Budget.Count, reserved: Budget.Count, budget: Budget.Count) -> JournalRoom:
+  +fits = Budget.le(reserved, budget)
+  Bool.pick(JournalRoom, Budget.le(maximum, files),
+    Bool.pick(JournalRoom, fits, MemoryRoomCount{}, MemoryRoomBoth{}),
+    Bool.pick(JournalRoom, fits, MemoryRoomReady{}, MemoryRoomBytes{}))
+
+# Only a durable readback may release the unchanged private working file.
+type Journal is Data:
+  MemoryJournalKeep{}
+  MemoryJournalCopy{}
+  MemoryJournalRelease{}
+
+def journal(active: Bool, state: String, terminal: String, receipt: String, matched: Bool, saved: Bool, unchanged: Bool) -> Journal:
+  Bool.pick(Journal, active, MemoryJournalKeep{},
+    Bool.pick(Journal, Bool.and(matched, Bool.and(String.eq(state, "committed"), Bool.and(String.eq(terminal, "completed"), String.eq(receipt, "succeeded")))),
+      Bool.pick(Journal, saved, Bool.pick(Journal, unchanged, MemoryJournalRelease{}, MemoryJournalKeep{}), MemoryJournalCopy{}),
+      MemoryJournalKeep{}))
+
+# A wake only requests ordinary re-admission of a retained observation.
+def capacity_wake(+scope: String, +same: Bool, room: Bool) -> Bool:
+  Bool.or(Bool.and(String.eq(scope, "session"), same),
+    Bool.and(String.eq(scope, "processing"), Bool.or(same, room)))
+
 def disable_input(enabled: Bool, automatic: Bool, status: String) -> Bool:
   Bool.and(Bool.not(enabled), Bool.and(automatic, String.eq(status, "pending")))
 

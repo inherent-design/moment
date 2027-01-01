@@ -68,7 +68,7 @@ export class ManagedArtifacts {
   this.m.readRoots(snapshot);
   const checkoutPath=realpathSync(checkout.path),native=lstatSync(checkoutPath,{bigint:true});
   if(String(native.dev)!==checkout.rootIdentity.device||String(native.ino)!==checkout.rootIdentity.inode||checkout.generation!==original.checkoutGeneration)fail('IDENTITY_CONFLICT','Artifact checkout identity/generation changed');
-  if(this.m.projectRegistry)this.m.verifyProject(snapshot,checkout.projectId,{path:checkoutPath,commonDir:checkout.commonDir,commonDirIdentity:checkout.commonDirIdentity});
+  if(this.m.projectRegistry)this.m.recheckCheckout(snapshot,checkout);
   const path=realpathSync(selectedPath);if(path!==selectedPath)fail('IDENTITY_CONFLICT','Artifact output path now resolves through an unexpected alias');
   const s=lstatSync(path,{bigint:true});
   if(!s.isDirectory()||String(s.dev)!==observed.device||String(s.ino)!==observed.inode||observed.birthtimeNs!==undefined&&String(s.birthtimeNs)!==observed.birthtimeNs)fail('IDENTITY_CONFLICT','Artifact output root differs from its original native observation');

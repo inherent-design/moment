@@ -3,10 +3,9 @@ import {join} from 'node:path';
 import {canonical,digest,DomainError,fail} from './json.mjs';
 import {readPrivateJson,publishPrivate,replacePrivate} from './private-files.mjs';
 import {mutationEvents} from './events.mjs';
-import {memoryMap} from './memory-presentation.mjs';
-import {memoryEnrollment} from './semantic-core.mjs';
+import {memoryCapacityWake,memoryEnrollment} from './semantic-core.mjs';
 import {readCodexExchange} from './memory-sources.mjs';
-import {observeCheckoutLocation,associatedProjectIds} from './projects.mjs';
+import {observeCheckoutLocation,associatedProjectIds,guidanceDirectories} from './projects.mjs';
 import {MetadataSignals} from './metadata-signals.mjs';
 import {readManagedHostConfig} from './managed-hooks.mjs';
 import {intakeStat,legacyWriter} from './managed-hook-gate.mjs';
@@ -20,8 +19,8 @@ const supported=new Set(['SessionStart','UserPromptSubmit','SessionEnd','Subagen
 /** Private host port. Public registration never calls this observation path.
  * Shared owner credentials are still one principal, not independent witnesses. */
 export class ManagedHost {
- constructor(root,{kernel,memory,memoryWorker,principalId,updateEnrollment=()=>{},engine,now=()=>Date.now()}={}){
-  Object.assign(this,{root,kernel,memory,memoryWorker,principalId,updateEnrollment,engine,now});
+ constructor(root,{kernel,memory,memoryWorker,principalId,updateEnrollment=()=>{},enrollmentStatus=()=>undefined,engine,now=()=>Date.now()}={}){
+  Object.assign(this,{root,kernel,memory,memoryWorker,principalId,updateEnrollment,enrollmentStatus,engine,now});
   this.directory=join(root,'runtime','managed-intake');this.configPath=join(root,'runtime','managed-host.json');
   this.hookDirectory=managedHookIntakeDirectory(root);this.intakeProblems=new Map();this.onIntakeSignal=()=>this.wakeRecovery();
   // Observe only the intake directory at this cadence. A full second before
@@ -38,6 +37,7 @@ export class ManagedHost {
   kernel.managed.nativeFocus=session=>kernel.managed.nativeState(session).focus?.revision??0;
   kernel.managed.nativeIntakeOrdinal=()=>managedHookSequence(this.root);
   kernel.managed.hostStatus=()=>this.status();
+  this.unwatchCapacity=memory?.watchCapacity?.(keys=>this.resumeCapacity(keys));
   try{this.settleCommittedInputs();}catch(error){this.markerProblem={code:error.code??'IO_ERROR',message:'Could not verify private memory intake. Preserve the original journal.'};}
   this.wakeRecovery();
  }
@@ -63,6 +63,21 @@ export class ManagedHost {
   }
  }
  selectSignals(){this.signals.select([{path:this.configPath,notify:this.onConfigurationSignal},...this.guidanceSignals.values()].map(row=>({path:row.path,notify:row.notify})));}
+ // A terminal input can free a slot. It cannot establish admission of a
+ // different input. Re-read the ordered journal under the ordinary checks.
+ resumeCapacity(keys){
+  if(this.closed)return;
+  let resume=false,room;
+  try{
+   for(const held of this.intakeProblems.values()){
+    const wait=held.capacity;
+    if(!wait)continue;
+    if(wait.scope==='processing')room??=this.memory.processingSessions()<this.memory.limits.maxSessions;
+    if(memoryCapacityWake(wait.scope,keys.has(wait.key),room)){held.resume=true;resume=true;}
+   }
+  }catch(error){this.intakeProblem={code:error.code??'IO_ERROR',message:'Cannot inspect session processing capacity. Keep held events.'};}
+  if(resume)this.wakeRecovery();
+ }
  wakeRecovery(attempt=0){
   if(this.closed||this.recoveryPending)return;
   if(this.recoveryRunning){this.recoveryAgain=true;return;}
@@ -90,10 +105,12 @@ export class ManagedHost {
     const rows=recoverableManagedHooks(this.root);this.intakeProblem=undefined;
     const present=new Set(rows.map(row=>row.path));
     for(const path of awaiting.keys())if(!present.has(path))awaiting.delete(path);
+    for(const path of this.intakeProblems.keys())if(!present.has(path))this.intakeProblems.delete(path);
     // Give the worker more than one acknowledgment per opening under
     // sustained writer contention. No event bodies survive a deferred pass.
     const batch=[];
-    const hold=(path,error)=>this.intakeProblems.set(path,{code:error.code??'IO_ERROR',message:error.message});
+    const hold=(path,error,fingerprint,ordinal)=>this.intakeProblems.set(path,{code:error.code??'IO_ERROR',message:error.message,
+      ...(error.memoryCapacity&&fingerprint?{capacity:{...error.memoryCapacity,fingerprint,ordinal}}:{})});
     const flush=()=>{
      const settled=acknowledgeObservedHooks(this.root,batch);
      batch.length=0;
@@ -106,21 +123,26 @@ export class ManagedHost {
     };
     for(const {path} of rows){
      if(this.closed)break;
-     if(this.intakeProblems.has(path))continue;
+     const held=this.intakeProblems.get(path);
+     if(held&&!held.resume)continue;
      // Only deferred acknowledgments can accumulate. Settle ready work
      // before waiting on any new domain observation.
      if(batch.length&&!awaiting.has(path))flush();
+     let fingerprint,ordinal;
      try{
       const before=intakeStat(path);
       if(!before){awaiting.delete(path);continue;}
       if(!awaiting.has(path)){
        let input;try{input=readManagedHook(path);}catch(error){if(error.code==='ENOENT')continue;throw error;}
-       const fingerprint=digest(input);
-       await this.observe(managedHookDelivery(path,input));
+       fingerprint=digest(input);
+       const delivery=managedHookDelivery(path,input);ordinal=delivery.intakeOrdinal;
+       if(held&&held.capacity.fingerprint!==fingerprint)fail('IDENTITY_CONFLICT','Held input changed before memory capacity returned');
+       await this.observe(delivery,false);
+       this.intakeProblems.delete(path);
        awaiting.set(path,fingerprint);
       }
       batch.push({path,before,fingerprint:awaiting.get(path)});
-     }catch(error){hold(path,error);}
+     }catch(error){hold(path,error,fingerprint,ordinal);}
      if(batch.length===acknowledgmentLimit)flush();
     }
     if(batch.length)flush();
@@ -136,7 +158,12 @@ export class ManagedHost {
    pendingEvents=pendingManagedHooks(this.root).length;
    if(legacyWriter(managedHookIntakeDirectory(this.root)))problem={code:'REVISION_CONFLICT',message:'A legacy intake writer is active or unresolved. Preserve its directory and original files',publication:true};
   }catch(error){problem={code:error.code??'IO_ERROR',message:error.message,publication:error.details?.reasonCode==='native-hook-publication'};}
-  const diagnostics=[...(problem?[problem]:[]),...(this.intakeProblem?[this.intakeProblem]:[]),...(this.configurationProblem?[this.configurationProblem]:[]),...(this.markerProblem?[this.markerProblem]:[]),...this.intakeProblems.values()].slice(0,8).map(value=>({code:String(value.code).slice(0,128),message:String(value.message).slice(0,256),recovery:value.publication?'Read status after the intake writer settles; preserve uncertain publication state and do not repeat the user operation':'Preserve the retained native event and reconcile its original identity; do not repeat the user operation'}));
+  const diagnostics=[...(problem?[problem]:[]),...(this.intakeProblem?[this.intakeProblem]:[]),...(this.configurationProblem?[this.configurationProblem]:[]),...(this.markerProblem?[this.markerProblem]:[]),...this.intakeProblems.values()].slice(0,8).map(value=>({
+   code:String(value.code).slice(0,128),message:String(value.message).slice(0,256),
+   recovery:value.publication?'Read status after the intake writer settles; preserve uncertain publication state and do not repeat the user operation':
+    value.capacity?'Check the memory worker. Intake checks the saved event again when capacity returns. Do not repeat the user operation.':
+    'Preserve the retained native event and reconcile its original identity; do not repeat the user operation'
+  }));
   return {pendingEvents,heldEvents:this.intakeProblems.size,maximumPendingEvents:64,diagnostics,...(this.engine?{lifecycle:this.engine.status()}:{} )};
  }
  reconcileConfiguration(){
@@ -262,9 +289,26 @@ export class ManagedHost {
   const snapshot=this.snapshot(config.contextId),policy=this.kernel.managed.policy(snapshot);
   if(!this.kernel.guidance.bodies||!policy?.enabled||!policy.defaults.guidance||digest(policy)!==config.policyDigest||!event.cwd)return {loaded:!!this.kernel.guidance.bodies,scope:false,observed:false};
   let root;try{
-   const roots=this.kernel.managed.readRoots(snapshot),cacheKey=digest([config.policyDigest,event.cwd]),cached=this.guidanceLocations.get(cacheKey);let current=false;
-   if(cached){const actual=lstatSync(cached.path,{bigint:true});current=realpathSync(event.cwd)===cached.cwd&&String(actual.dev)===cached.rootIdentity.device&&String(actual.ino)===cached.rootIdentity.inode&&actual.isDirectory()&&!actual.isSymbolicLink();}
-   if(current)root=cached.path;else{const actual=observeCheckoutLocation(event.cwd,roots,{aliases:policy.roots.filter(root=>root.read).map(root=>root.path)});root=actual.path;if(this.guidanceLocations.size<policy.resources.maximumResidentSessions)this.guidanceLocations.set(cacheKey,{...actual,cwd:realpathSync(event.cwd)});}
+   const roots=this.kernel.managed.readRoots(snapshot),cacheKey=digest([config.policyDigest,event.cwd]);
+   const cached=this.guidanceLocations.get(cacheKey);
+   if(cached&&realpathSync(event.cwd)===cached.cwd&&cached.stamps.every(([path,stamp])=>this.signals.stamp(path)===stamp)){
+    const actual=lstatSync(cached.path,{bigint:true});
+    if(actual.isDirectory()&&String(actual.dev)===cached.rootIdentity.device&&String(actual.ino)===cached.rootIdentity.inode)root=cached.path;
+   }
+   if(!root){
+    // Reuse a checkout while the registration and every visited marker
+    // still agree, including absent markers below an enclosing repository.
+    const aliases=policy.roots.filter(r=>r.read).map(r=>r.path),stamps=[];
+    const onMarker=path=>stamps.push([path,this.signals.stamp(path)]);
+    onMarker(join(this.root,'registry.json'));
+    let registry;
+    try{registry=this.kernel.managed.projectRegistry();}catch(error){if(error.code!=='ENOENT')throw error;}
+    const directories=registry===undefined?[]:guidanceDirectories(registry,this.kernel.store.systemId,event.cwd,roots,aliases);
+    const actual=observeCheckoutLocation(event.cwd,roots,{aliases,directories,onMarker});
+    root=actual.path;
+    if(cached||this.guidanceLocations.size<policy.resources.maximumResidentSessions)
+     this.guidanceLocations.set(cacheKey,{...actual,cwd:realpathSync(event.cwd),stamps});
+   }
   }catch(error){if(error.code==='ENOENT'||error.code==='FORBIDDEN'||error instanceof DomainError)return {loaded:true,scope:false,observed:false,reason:error.code};throw error;}
   const path=join(root,'AGENTS.md'),sourceId=id(['managed-guidance',config.contextId,path]),old=snapshot.controlState.guidanceSources?.[sourceId];
   const definition={label:'Project agent guidance',locator:{kind:'file',path},selection:{kind:'whole'},locations:[root],classification:'private',evidence:{sources:[snapshot.controlState.managedPolicies.current.ref],method:'Owner-adopted canonical project guidance discovery; captured text is evidence, not adopted instruction authority',artifactDigests:[]}};
@@ -331,8 +375,22 @@ export class ManagedHost {
   if(path)unlinkSync(path);
   return {accepted:true,session:bound,hookOutput:{}};
  }
- observe(input){
-  const pending=(this.observationTail??Promise.resolve()).then(()=>{if(this.closed)fail('CAPABILITY_UNAVAILABLE','Managed host is closing; retained native events remain available');return this.observeCurrent(input);});
+ observe(input,live=true){
+  const pending=(this.observationTail??Promise.resolve()).then(async()=>{
+   if(this.closed)fail('CAPABILITY_UNAVAILABLE','Managed host is closing; retained native events remain available');
+   const result=await this.observeCurrent(input,live);
+   // An opt-out or a superseded host can skip observePrompt. A prior
+   // prepared selection still needs its own admission before either a
+   // callback or background recovery may acknowledge the envelope.
+   if(this.directory&&input.event?.hook_event_name==='UserPromptSubmit'){
+    let marker;
+    try{marker=readPrivateJson(join(this.directory,id('native-input:'+input.id)+'.json'),1048576);}
+    catch(error){if(error.code!=='ENOENT')throw error;}
+    if(marker&&!this.memory.hasExactObservation(marker.input,marker.nativeReceipt))
+     fail('IDENTITY_CONFLICT','The prepared prompt remains unobserved under the current enrollment. Preserve the original event for review.');
+   }
+   return result;
+  });
   this.observationTail=pending.catch(()=>{});return pending;
  }
  // The exchange is a first-delivery observation. By the time an unacknowledged
@@ -375,12 +433,21 @@ export class ManagedHost {
      fail('IDENTITY_CONFLICT','Legacy delivery differs from the retained selection');
    }else this.prepare(step,{input:observed,stage:'prepared',nativeReceipt,selectionDigest:digest(observed)});
   }
+  // Keep the first exchange even when a live prompt arrives just before the
+  // worker uses a newly freed slot for an older, already held submission.
+  if(input.intakeOrdinal!==undefined&&this.intakeProblems.size){
+   const sessionKey=digest(session);
+   for(const {capacity} of this.intakeProblems.values()){
+    if(capacity?.key===sessionKey&&capacity.ordinal<input.intakeOrdinal)
+     throw Object.assign(new DomainError('LIMIT_EXCEEDED','An earlier prompt is waiting for memory capacity'),{memoryCapacity:{key:sessionKey,scope:capacity.scope}});
+   }
+  }
   const admission=this.memory.observe(observed,marker&&!marker.nativeReceipt?undefined:nativeReceipt);
   this.memoryWorker.wake();
   unlinkSync(path);
   return !admission.replayed;
  }
- async observeCurrent(input){
+ async observeCurrent(input,live){
   const config=this.config();if(!config||digest(config)!==input.configurationDigest)return {accepted:false,hookOutput:{},diagnostic:'No matching adopted managed host configuration'};
   const policy=this.kernel.managed.policy(this.snapshot(config.contextId));if(!config.enabled||!policy?.enabled||digest(policy)!==config.policyDigest)return {accepted:false,hookOutput:{},diagnostic:'Current managed policy or host configuration stops native intake'};
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(input.id??'')||Buffer.byteLength(canonical(input))>131072)fail('INVALID_ARGUMENT','Native hook identity/input exceeds its supported private contract');
@@ -424,9 +491,12 @@ export class ManagedHost {
    }
   }
   if(this.engine&&['PreToolUse','PostToolUse','Stop','Interrupt'].includes(event.hook_event_name))await this.engine.observe(config,event,session,input.id);
-  if(!['SessionStart','UserPromptSubmit'].includes(event.hook_event_name)||!this.allowAutomatic(session))return {accepted:true,session:this.session(config.contextId,session),hookOutput:{}};
-  const packet=this.memory.read({session,maximumBytes:262144});
-  return {accepted:true,session:this.session(config.contextId,session),hookOutput:packet.subscription.enabled?{hookSpecificOutput:{hookEventName:event.hook_event_name,additionalContext:memoryMap(packet,4096,event.hook_event_name,event.hook_event_id)}}:{}};
+  if(!live||!['SessionStart','UserPromptSubmit'].includes(event.hook_event_name)||!this.allowAutomatic(session))return {accepted:true,session:this.session(config.contextId,session),hookOutput:{}};
+  const subscription=this.memory.subscription(session);
+  const hookOutput=subscription.enabled?this.memory.hook({session,maximumBytes:4096,event:event.hook_event_name,
+   location:event.cwd,subscriptionRevision:subscription.revision},this.memoryWorker?.status?.(),this.enrollmentStatus(),
+   {eventId:event.hook_event_id,child:!!event.agent_id}):{};
+  return {accepted:true,session:this.session(config.contextId,session),hookOutput};
  }
- close(){this.closed=true;this.signals.close();this.intakeSignals.close();clearTimeout(this.intakeRetry);clearImmediate(this.guidancePending);clearImmediate(this.recoveryPending);for(const watcher of this.guidanceWatchers.values())watcher.close();this.guidanceWatchers.clear();this.guidanceQueue.clear();return Promise.allSettled([this.recoveryRunning,this.observationTail].filter(Boolean));}
+ close(){this.closed=true;this.unwatchCapacity?.();this.signals.close();this.intakeSignals.close();clearTimeout(this.intakeRetry);clearImmediate(this.guidancePending);clearImmediate(this.recoveryPending);for(const watcher of this.guidanceWatchers.values())watcher.close();this.guidanceWatchers.clear();this.guidanceQueue.clear();return Promise.allSettled([this.recoveryRunning,this.observationTail].filter(Boolean));}
 }

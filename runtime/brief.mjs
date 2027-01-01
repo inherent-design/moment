@@ -90,6 +90,16 @@ function briefView(scope,packet,index,explicit){
  const display={purpose:inert(incident.value.purpose),shortened:false};
  const pending=head?head.value.pendingOperations.length:null;
  const notes=[];
+ const current=packet.returnPoint;
+ if(current&&(!explicit||explicit.id===current.source.id)){
+  const source=entries.find(e=>e.ref.id===current.source.id);
+  if(source&&!same(pin(source),current.source))refresh();
+  if(current.state==='recorded'&&source&&!source.disputed){
+   const {decision,holds}=current.point;
+   display.quote=inert([decision,...holds.map(h=>'Still applies · '+h)].join(' / '));
+   notes.push('Use show --select for the complete decision, duties and original references.');
+  }else notes.push('Confirm the decision and its sources with show --select.');
+ }
  if(missing)notes.push('Some references lack a body or index entry.');
  if(!ids.length)notes.push('No continuation is selected.');
  if(heads.length>1)notes.push('Several work heads are selected.');

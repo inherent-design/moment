@@ -1,6 +1,7 @@
 import type {MemoryConfigure,MemoryConfigureResult,MemorySubscription,MemoryAdmission,MemoryCheckResult,MemoryEntry,MemoryObservation,MemoryPacket,MemoryRead,MemoryRebuild,MemoryReceipt,MemoryResolution,MemorySession,MemorySource,MemoryUsage,MemoryWorkerStatus,MemoryAssessmentsRead,MemoryAssessmentPacket,MemoryNativePreparation,MemoryAssessmentInput,MemoryFocus,MemoryFocusResult} from '../contracts/index.js';
-import type {AttachmentTarget,MemoryGuidanceBinding,MemoryBindingsRead} from '../contracts/index.js';
+import type {MemoryHookInput,MemoryHookOutput,NoticeRead,NoticeReport,AttachmentTarget,MemoryGuidanceBinding,MemoryBindingsRead} from '../contracts/index.js';
 export interface MemoryBindingPort {
+  notice?(value:{work:AttachmentTarget;guidance?:MemoryGuidanceBinding[]},location?:string,automatic?:boolean):{current:NonNullable<NoticeReport['current']>;guides:NoticeReport['guides']};
   validate(value:{work?:AttachmentTarget;guidance?:MemoryGuidanceBinding[]}):void;
   read(value:{work?:AttachmentTarget;guidance?:MemoryGuidanceBinding[]}):MemoryBindingsRead;
 }
@@ -29,6 +30,8 @@ export class SessionMemory {
   constructor(filename:string,systemId:string,options?:Partial<MemoryLimits>,ports?:{bindings?:MemoryBindingPort});
   readonly limits:MemoryLimits;
   close():void;
+  notice(input:NoticeRead):NoticeReport;
+  hook(input:MemoryHookInput,worker?:MemoryWorkerStatus,issue?:string,managed?:{eventId?:string;child:boolean}):MemoryHookOutput;
   subscription(session:MemorySession):MemorySubscription;
   subscriptions():MemorySubscription[];
   configure(input:MemoryConfigure,principalId:string):MemoryConfigureResult;

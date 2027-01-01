@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, renameSync, realpathSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, renameSync, realpathSync, mkdirSync, symlinkSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
@@ -55,4 +55,89 @@ test('real worktrees share a registered identity while clones and moves need exp
   project.locations.push({ path: moved, kind: 'git-worktree' });
   assert.equal(identifyProject(registry, moved).projectId, project.id);
   assert.equal(normalizeOrigin('https://token@example.invalid/owner/project.git'), 'example.invalid/owner/project');
+});
+
+test('an enclosing repository, missing checkout and inherited Git environment do not lend project identity', t=>{
+  const root=realpathSync(mkdtempSync(join(tmpdir(),'moment-boundaries-')));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const git=(...args)=>execFileSync('git',args,{stdio:'pipe'});
+  git('init','--initial-branch=main',root);
+  const path=join(root,'work'),other=join(root,'work-next'),nested=join(path,'docs');
+  mkdirSync(nested,{recursive:true});mkdirSync(other);
+  const project={id:randomUUID(),locations:[{path,kind:'directory'}],origins:[]};
+  const lookup=x=>identifyProject({projects:[project]},x);
+  assert.equal(lookup(root).status,'unknown');
+  assert.equal(lookup(other).status,'unknown');
+  assert.equal(lookup(nested).basis,'location');
+  const alias=join(root,'alias');
+  symlinkSync(path,alias,'dir');
+  assert.equal(lookup(alias).projectId,project.id);
+  git('init','--initial-branch=main',nested);
+  assert.equal(lookup(nested).status,'unknown');
+  project.locations=[{path:nested,kind:'git-worktree'}];
+  const saved=process.env.GIT_DIR;
+  try{
+    process.env.GIT_DIR=join(nested,'.git');
+    assert.equal(lookup(other).status,'unknown');
+  }finally{if(saved===undefined)delete process.env.GIT_DIR;else process.env.GIT_DIR=saved;}
+  renameSync(nested,join(root,'moved'));
+  assert.equal(lookup(nested).status,'unknown');
+});
+
+test('only the registered checkout and verified linked worktrees can use a repository identity',t=>{
+  const root=realpathSync(mkdtempSync(join(tmpdir(),'moment-worktrees-')));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const main=join(root,'main'),linked=join(root,'linked'),copy=join(root,'copy');
+  const git=(...args)=>execFileSync('git',args,{stdio:'pipe'});
+  git('init','--initial-branch=main',main);
+  git('-C',main,'-c','user.name=Test','-c','user.email=test@example.invalid','-c','commit.gpgsign=false','commit','--allow-empty','-m','start');
+  git('-C',main,'worktree','add','-b','linked',linked);
+  const project={id:randomUUID(),locations:[{path:main,kind:'git-worktree'}],origins:[]};
+  const lookup=x=>identifyProject({projects:[project]},x);
+  mkdirSync(copy);writeFileSync(join(copy,'.git'),'gitdir: ../main/.git\n');
+  assert.notEqual(lookup(copy).status,'matched');
+  writeFileSync(join(root,'.git'),'gitdir: main/.git\n');
+  project.locations[0].path=root;
+  assert.equal(lookup(main).projectId,project.id);
+  assert.equal(lookup(linked).basis,'git-worktree');
+  assert.equal(lookup(root).projectId,project.id);
+  const peer={...project,id:randomUUID()};
+  assert.equal(identifyProject({projects:[project,peer]},linked).status,'ambiguous');
+  // A worktree list can contain a real path with the wrong current marker.
+  const second=join(root,'second');
+  git('-C',main,'worktree','add','-b','second',second);
+  assert.equal(lookup(second).projectId,project.id);
+  writeFileSync(join(second,'.git'),readFileSync(join(linked,'.git')));
+  assert.notEqual(lookup(second).status,'matched');
+  assert.throws(()=>observeCheckoutLocation(second,[root]),{code:'IDENTITY_CONFLICT'});
+  project.locations[0].path=second;
+  assert.notEqual(lookup(main).status,'matched');
+});
+
+
+test('a broken nested marker and copied pointer cannot fall back to a registered directory',t=>{
+  const base=realpathSync(mkdtempSync(join(tmpdir(),'moment-marker-')));
+  t.after(()=>rmSync(base,{recursive:true,force:true}));
+  const root=join(base,'root'),nested=join(root,'nested'),peer=join(base,'peer');
+  mkdirSync(nested,{recursive:true});
+  execFileSync('git',['init','--initial-branch=main',peer],{stdio:'pipe'});
+  const project={id:randomUUID(),locations:[{path:root,kind:'directory'}],origins:[]};
+  const find=path=>identifyProject({projects:[project]},path);
+  assert.equal(find(nested).projectId,project.id);
+  writeFileSync(join(nested,'.git'),'gitdir: ../absent\n');
+  assert.notEqual(find(nested).status,'matched');
+  writeFileSync(join(root,'.git'),'gitdir: ../peer/.git\n');
+  assert.notEqual(find(root).status,'matched');
+});
+
+test('trailing whitespace on disk is part of an identity',t=>{
+  const base=realpathSync(mkdtempSync(join(tmpdir(),'moment-space-')));
+  t.after(()=>rmSync(base,{recursive:true,force:true}));
+  const plain=join(base,'repo'),distinct=plain+' ';
+  for(const folder of [plain,distinct])execFileSync('git',['init','--initial-branch=main',folder],{stdio:'pipe'});
+  const project={id:randomUUID(),locations:[{path:distinct,kind:'git-worktree'}],origins:[]};
+  const owner=identifyProject({projects:[project]},distinct);
+  assert.equal(owner.actual.path,distinct);
+  assert.equal(owner.projectId,project.id);
+  assert.equal(observeCheckoutLocation(distinct,[base]).path,distinct);
 });

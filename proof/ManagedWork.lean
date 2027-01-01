@@ -126,6 +126,86 @@ theorem support_contested_iff (a w : Bool) (r l : Nat) :
     supportContested a w r l = true ↔ w = true ∧ ¬(a = true ∧ l ≤ r) := by
   cases a <;> cases w <;> simp [supportContested]
 
+/-- Projection completeness and current authorization are port obligations. -/
+def selectionCurrent (target actor context decision checkout : Bool) : Bool :=
+  decide (target = true ∧ actor = true ∧ context = true ∧ decision = true ∧ checkout = true)
+
+/-- Current authorization and the completeness of the projected facts remain port obligations. -/
+def noticeAction (available ordered known same withdrawn : Bool) : String :=
+  if !available then "unavailable"
+  else if !ordered then "refresh"
+  else if !known then "unknown"
+  else if same then "quiet"
+  else if withdrawn then "withdrawn"
+  else "changed"
+
+def challengeResult (declared extra different covered agrees : Bool) : String :=
+  if !declared || extra || different then "propose"
+  else if !covered then "unresolved"
+  else if !agrees then "propose"
+  else "quiet"
+
+theorem notice_quiet_iff (a o k s w : Bool) :
+    noticeAction a o k s w = "quiet" ↔
+      a = true ∧ o = true ∧ k = true ∧ s = true := by
+  cases a <;> cases o <;> cases k <;> cases s <;> cases w <;> decide
+
+theorem challenge_quiet_iff (d x m c a : Bool) :
+    challengeResult d x m c a = "quiet" ↔
+      d = true ∧ x = false ∧ m = false ∧ c = true ∧ a = true := by
+  cases d <;> cases x <;> cases m <;> cases c <;> cases a <;> decide
+
+def observationUse (trusted covered inputs recipe criterion : Bool) : String :=
+  if !trusted then "disputed"
+  else if !covered then "unknown"
+  else if !inputs || !recipe then "recheck"
+  else if !criterion then "reconsider"
+  else "matches"
+
+def exerciseReady (implemented bound covered distinct reviewed : Bool) : Bool :=
+  ![implemented, bound, covered, distinct, reviewed].contains false
+
+def runtimeReport (started supported build receiver active : Bool) : String :=
+  if !started || !supported || !build || !receiver then "unknown"
+  else if active then "active" else "inactive"
+
+theorem selection_current_iff (t a c d x : Bool) :
+    selectionCurrent t a c d x = true ↔
+      t = true ∧ a = true ∧ c = true ∧ d = true ∧ x = true := by
+  simp [selectionCurrent]
+
+theorem observation_match_iff (t c i r k : Bool) :
+    observationUse t c i r k = "matches" ↔
+      t = true ∧ c = true ∧ i = true ∧ r = true ∧ k = true := by
+  cases t <;> cases c <;> cases i <;> cases r <;> cases k <;> decide
+
+theorem new_criterion_keeps_measurement :
+    observationUse true true true true false = "reconsider" := rfl
+
+/-- Adding an observation outside the declared input keys cannot change this join. -/
+theorem separate_key_preserves (required actual : List Version) (extra : Version)
+    (outside : ∀ v ∈ required, extra.key ≠ v.key) :
+    fresh required (extra :: actual) = fresh required actual := by
+  induction required with
+  | nil => rfl
+  | cons head tail ih =>
+    have ne := outside head (by simp)
+    have step := ih (fun v h => outside v (by simp [h]))
+    change (_ && fresh tail (extra :: actual)) = (_ && fresh tail actual)
+    rw [step]
+    have diff : (extra.key == head.key) = false := beq_eq_false_iff_ne.mpr ne
+    have distinct : (extra.key != head.key) = true := bne_iff_ne.mpr ne
+    simp [diff, distinct]
+
+theorem exercise_ready_iff (i b c d r : Bool) :
+    exerciseReady i b c d r = true ↔
+      i = true ∧ b = true ∧ c = true ∧ d = true ∧ r = true := by
+  cases i <;> cases b <;> cases c <;> cases d <;> cases r <;> decide
+
+theorem runtime_needs_receiver (s a b active : Bool) :
+    runtimeReport s a b false active = "unknown" := by
+  cases s <;> cases a <;> cases b <;> rfl
+
 def briefAction (member aligned covered settled unique : Bool) : Bool :=
   ![member, aligned, covered, settled, unique].contains false
 
@@ -167,6 +247,27 @@ theorem association_disclosure (w s c g h : Bool) :
 theorem association_history (w s c g : Bool) :
     associationView w s c g false ≠ "associated" := by
   cases w <;> cases s <;> cases c <;> cases g <;> decide
+
+/-- At most one independently verified route can win at a given precedence. -/
+theorem attachment_worktree (e s : Nat) (o c : Bool) :
+    attachment e s o c = "matched-worktree" → e = 0 ∧ s = 1 ∧ c = true := by
+  intro h
+  unfold attachment at h
+  repeat' first | split at h | contradiction
+  all_goals simp_all <;> omega
+
+def workspaceLink (op listed selected member multiple : Bool) : String :=
+  if !op then "restricted" else if !listed then "unassigned"
+  else if !selected then "linked" else if !member then "related"
+  else if multiple then "shared" else "direct"
+
+theorem workspace_membership (o l s m n : Bool) :
+    (workspaceLink o l s m n = "direct" ∨ workspaceLink o l s m n = "shared") ↔
+    o = true ∧ l = true ∧ s = true ∧ m = true := by
+  cases o <;> cases l <;> cases s <;> cases m <;> cases n <;> decide
+
+theorem workspace_restricted (l s m n : Bool) :
+    workspaceLink false l s m n = "restricted" := by rfl
 
 section Closure
 
@@ -268,14 +369,29 @@ def modelCases : IO Unit := do
         IO.println s!"case|supportContested|{m}|{recorded}|{latest}|{supportContested (flag m 0) (flag m 1) recorded latest}"
     IO.println s!"case|matrixRevisit|{m}|{matrixRevisit (flag m 0) (flag m 1)}"
   for m in List.range 32 do
+    IO.println s!"case|noticeAction|{m}|{noticeAction (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
+    IO.println s!"case|challengeResult|{m}|{challengeResult (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
+    IO.println s!"case|selectionCurrent|{m}|{selectionCurrent (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
+    IO.println s!"case|observationUse|{m}|{observationUse (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
+    IO.println s!"case|exerciseReady|{m}|{exerciseReady (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
+    IO.println s!"case|runtimeReport|{m}|{runtimeReport (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
     IO.println s!"case|matrixComplete|{m}|{matrixComplete (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
     IO.println s!"case|guardBasis|{m}|{guardBasis (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
+    IO.println s!"case|workspaceLink|{m}|{workspaceLink (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
     IO.println s!"case|associationView|{m}|{associationView (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
     IO.println s!"case|briefAction|{m}|{briefAction (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
     IO.println s!"case|managedHandoff|{m}|{handoff (flag m 0) (flag m 1) (flag m 2) (flag m 3) (flag m 4)}"
 
 end Moment.Managed
 
+#print axioms Moment.Managed.notice_quiet_iff
+#print axioms Moment.Managed.challenge_quiet_iff
+#print axioms Moment.Managed.selection_current_iff
+#print axioms Moment.Managed.observation_match_iff
+#print axioms Moment.Managed.new_criterion_keeps_measurement
+#print axioms Moment.Managed.separate_key_preserves
+#print axioms Moment.Managed.exercise_ready_iff
+#print axioms Moment.Managed.runtime_needs_receiver
 #print axioms Moment.Managed.explicit_off_wins
 #print axioms Moment.Managed.internal_is_not_recursively_enrolled
 #print axioms Moment.Managed.new_managed_work_is_useful
@@ -319,6 +435,9 @@ end Moment.Managed
 #print axioms Moment.Managed.guard_basis
 #print axioms Moment.Managed.association_disclosure
 #print axioms Moment.Managed.association_history
+#print axioms Moment.Managed.attachment_worktree
+#print axioms Moment.Managed.workspace_membership
+#print axioms Moment.Managed.workspace_restricted
 #print axioms Moment.Managed.admissions_sound
 #print axioms Moment.Managed.stabilized_iff
 #print axioms Moment.Managed.admissions_bounded

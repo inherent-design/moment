@@ -3,6 +3,11 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 
+// sockaddr_un.sun_path is 104 bytes on Darwin, including the terminator.
+export function localGuardPathFits(directory) {
+  return Buffer.byteLength(join(directory,'r-'+'0'.repeat(32)))<104;
+}
+
 // A local observation can outlive the RPC packet that describes it. The
 // listener has no protocol and carries no data. A successful nonblocking
 // connect is the receiver's observation point. Never reuse a closed name.
@@ -22,8 +27,7 @@ export class ReadGuards {
     if (this.#active.size >= 64) return;
     const name = 'r-' + randomBytes(16).toString('hex');
     const path = join(this.directory, name);
-    // sockaddr_un.sun_path is 104 bytes on Darwin. Never allow truncation.
-    if (Buffer.byteLength(path) >= 104) return;
+    if (!localGuardPathFits(this.directory)) return;
     const server = createServer(socket => socket.destroy());
     const retire = () => {
       if (this.#active.get(key)?.name !== name) return;

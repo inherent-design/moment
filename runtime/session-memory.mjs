@@ -1,9 +1,12 @@
+import {bindNotice,compareNotice,forgetNotice,noticeCue} from './memory-notice.mjs';
+import {memoryMap} from './memory-presentation.mjs';
 import {sqliteOrdinal,sqliteOrdinalValue} from './sqlite-ordinal.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, openSync, closeSync, lstatSync, constants } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import Ajv from 'ajv/dist/2020.js';
+import {journalHistory,preserveJournal} from './memory-journals.mjs';
 import {checkFocusBytes} from './focus-budget.mjs';
 import { canonical, digest, bytesDigest, fail, failReadBudget, DomainError } from './json.mjs';
 import {MemoryContinuity,createMemoryContinuityTables,memorySchemaColumns} from './memory-continuity.mjs';
@@ -49,6 +52,11 @@ export const renderMemoryPrompt = request => renderMemoryInput(request);
 export function memorySessionKey(session) {
   exact(session,['runtimeId','sessionId']);text(session.runtimeId,'runtime identity',256);text(session.sessionId,'session identity',256);
   return digest(session);
+}
+// Private wake hint only. The wire error and ordinary admission checks remain
+// authoritative. Permanent limits and unknown outcomes have no wake hint.
+function capacityLimit(key,scope,message){
+  throw Object.assign(new DomainError('LIMIT_EXCEEDED',message),{memoryCapacity:{key,scope}});
 }
 function messageInput(message,maximum) {
   exact(message,['text','authorship'],['nativeItemId','turnId','selection']);
@@ -118,13 +126,26 @@ export class SessionMemory {
       this.continuity=new MemoryContinuity(this.db,this.limits);
     } catch(error) {this.db.close();throw error;}
   }
-  close() {this.db.close();}
+  watchCapacity(listener){
+    (this.capacityListeners??=new Set()).add(listener);
+    return ()=>this.capacityListeners.delete(listener);
+  }
+  close() {clearImmediate(this.capacitySignal);this.capacityListeners?.clear();this.db.close();}
   transaction(change,write=true) {
     this.db.exec(write?'BEGIN IMMEDIATE':'BEGIN');
     this.continuity?.begin();
-    try {const value=change();this.db.exec('COMMIT');return value;}
+    let value,released;
+    try {value=change();this.db.exec('COMMIT');released=this.releasedKeys;}
     catch(error) {try{this.db.exec('ROLLBACK');}catch{}throw error;}
-    finally {this.continuity?.end();}
+    finally {this.releasedKeys=undefined;this.continuity?.end();}
+    if(released){
+      for(const key of released)(this.capacityKeys??=new Set()).add(key);
+      this.capacitySignal??=setImmediate(()=>{
+        const keys=this.capacityKeys;this.capacityKeys=undefined;this.capacitySignal=undefined;
+        for(const listener of this.capacityListeners)listener(keys);
+      });
+    }
+    return value;
   }
   session(session,create=false) {
     const key=memorySessionKey(session),stored=parse(this.db.prepare('SELECT value FROM memory_sessions WHERE key=?').get(key));
@@ -143,7 +164,7 @@ export class SessionMemory {
   }
   admitProcessing(key){
     const already=this.db.prepare("SELECT 1 FROM inputs WHERE session_key=? AND status IN ('pending','running','unknown') LIMIT 1").get(key);
-    if(!already&&this.active()?.key!==key&&!core.resourceLessOrEqual(core.counterNext(this.processingSessions()),this.limits.maxSessions))fail('LIMIT_EXCEEDED','Session memory processing capacity is full; existing histories and unknown work remain retained');
+    if(!already&&this.active()?.key!==key&&!core.resourceLessOrEqual(core.counterNext(this.processingSessions()),this.limits.maxSessions))capacityLimit(key,'processing','Session memory processing capacity is full; existing histories and unknown work remain retained');
   }
   putSession(value) {this.db.prepare('INSERT OR REPLACE INTO memory_sessions VALUES (?,?)').run(value.key,canonical(value));}
   /** Private coordination metadata. No original, guidance or work body retrieval. */
@@ -201,12 +222,15 @@ export class SessionMemory {
           if(action.seedFrom!==undefined){text(action.seedFrom,'working-set seed identity',128);const seed=this.continuity.workingSet(key,action.seedFrom);if(!seed)fail('NOT_FOUND','Selected working-set seed is unavailable');entries=seed.entries;this.continuity.value(entries);}
           target={id:randomUUID(),key,purposeKey:action.purposeKey,label:action.label??action.purposeKey,revision:0,basisSourceIds:[],entries,createdAt:now()};created=true;
         }else if(choice==='MemorySeedForExisting')fail('INVALID_ARGUMENT','A seed is only used when creating a new working set');
-        const original=canonical(target);
+        const original=canonical(target),oldWork=target.work;
         for(const field of ['label','purpose','returnPoint','basisSourceIds'])if(Object.hasOwn(action,field)){if(['purpose','returnPoint'].includes(field)&&action[field]==='')delete target[field];else target[field]=action[field];}
         if(Object.hasOwn(action,'work')){if(action.work===null)delete target.work;else target.work=action.work;}
         if(Object.hasOwn(action,'guidance')){if(!action.guidance.length)delete target.guidance;else target.guidance=action.guidance;}
         if(!created&&!core.sameText(canonical(target),original)){target.revision=core.counterNext(target.revision,'Working-set revision');target.updatedAt=now();changed=true;}
-        if(created||changed)this.continuity.putWorkingSet(target);
+        if(created||changed){
+          this.continuity.putWorkingSet(target);
+          bindNotice(this,target,canonical(oldWork??null)!==canonical(target.work??null));
+        }
         changed=core.memoryFocusChanged(created,changed,target.id,current.workingSetId);
       }else if(action?.kind==='release'){
         exact(action,['kind','workingSetId'],['replacementId']);text(action.workingSetId,'released working-set identity',128);
@@ -218,6 +242,7 @@ export class SessionMemory {
         if(choice.kind==='MemoryReleaseReplacement')fail('INVALID_ARGUMENT','Releasing the active working set requires a different retained replacement');
         if(choice.kind==='MemoryReleaseUnexpected')fail('INVALID_ARGUMENT','An inactive release does not select a replacement');
         target=this.continuity.workingSet(key,choice.id);if(!target)fail('NOT_FOUND','Replacement working set is unavailable');
+        forgetNotice(this,key,released.id);
         this.db.prepare('DELETE FROM memory_working_sets WHERE session_key=? AND id=?').run(key,released.id);releasedWorkingSetId=released.id;changed=true;
       }else fail('INVALID_ARGUMENT','Select or release a memory working set');
       const focusRevision=changed?core.counterNext(current.revision,'Focus revision'):current.revision;
@@ -227,6 +252,26 @@ export class SessionMemory {
       if(changed)this.db.prepare('UPDATE memory_focus SET working_set_id=?,revision=? WHERE session_key=?').run(focus.workingSetId,focus.revision,key);
       const result={session:input.session,focus,workingSet:{id:target.id,revision:target.revision,purposeKey:target.purposeKey,label:target.label},cacheRevision:state.revision,created,replayed:false,...(releasedWorkingSetId?{releasedWorkingSetId}:{})};
       this.continuity.putFocusReceipt(key,input.idempotencyKey,{requestDigest,result});this.continuity.collectValues();return result;
+    });
+  }
+  notice({session}){
+    return this.transaction(()=>compareNotice(this,session).report,false);
+  }
+  // The same synchronous admission, comparison and bounded rendering run for
+  // both live hook paths. A read, recovery or rejected render cannot advance it.
+  hook({session,event,subscriptionRevision,maximumBytes,location},worker,issue,managed){
+    return this.transaction(()=>{
+      const subscription=this.subscription(session);
+      if(!subscription.enabled||subscription.revision!==subscriptionRevision)return {};
+      const packet=this.readSnapshot({session,maximumBytes:262144},worker,issue);
+      const warning=!managed&&['unavailable','unknown'].includes(packet.worker?.state)?{systemMessage:'Moment session memory: '+packet.worker.reason}:{};
+      const meaningful=packet.bindings||packet.omittedFields?.includes('/bindings')||packet.workingSet&&(
+        packet.workingSet.purposeKey!=='default'||packet.workingSet.purpose||packet.workingSet.returnPoint||packet.workingSet.basisSourceIds.length);
+      if(!managed&&!packet.entries.length&&!packet.gaps.length&&!packet.pending.length&&!packet.lastAssessment&&!meaningful)return warning;
+      const comparison=managed?.child?undefined:compareNotice(this,session,location,true);
+      const additionalContext=memoryMap(packet,maximumBytes,event,managed?.eventId,
+        comparison&&noticeCue(comparison.report),comparison?.prepare);
+      return {...warning,hookSpecificOutput:{hookEventName:event,additionalContext}};
     });
   }
   subscription(session) {
@@ -270,6 +315,11 @@ export class SessionMemory {
       const choice=core.memoryConfigure(current,input.expectedRevision,receipts,this.limits.maxConfigurationReceipts,input.enabled);
       if(choice==='MemoryConfigurationStale')fail('REVISION_CONFLICT','Memory enrollment changed since observation','refresh');
       if(choice==='MemoryConfigurationFull')fail('LIMIT_EXCEEDED','Memory configuration receipt retention is full; preserve uncertain requests before selecting retention');
+      if(input.enabled&&!current.enabled){
+        // A custom retry budget can exceed the hook's representable set.
+        const count=this.db.prepare("SELECT count(*) AS n FROM metadata WHERE key LIKE 'subscription:%' AND json_extract(value,'$.enabled')=1").get().n;
+        if(core.memoryProjection(core.counterNext(count),0)==='MemoryHintFull')fail('LIMIT_EXCEEDED','Memory enrollment would exceed the native projection limit');
+      }
       this.session(input.session,true);
       let subscription=current;
       if(choice==='MemoryConfigurationChange'){
@@ -297,7 +347,13 @@ export class SessionMemory {
     if(bytesDigest(source.text)!==source.digest) fail('IDENTITY_CONFLICT','Memory source content identity changed');
     return source;
   }
-  putInput(value) {this.db.prepare('INSERT INTO inputs VALUES (?,?,?,?,?,?) ON CONFLICT(session_key,sequence) DO UPDATE SET status=excluded.status,value=excluded.value').run(value.key,value.sequence,value.deliveryId,value.digest,value.status,canonical(value));}
+  putInput(value) {
+    if(this.capacityListeners?.size&&core.memoryTerminal(value.status)){
+      const prior=this.db.prepare('SELECT status FROM inputs WHERE session_key=? AND sequence=?').get(value.key,value.sequence);
+      if(prior&&core.memoryPending(prior.status))(this.releasedKeys??=new Set()).add(value.key);
+    }
+    this.db.prepare('INSERT INTO inputs VALUES (?,?,?,?,?,?) ON CONFLICT(session_key,sequence) DO UPDATE SET status=excluded.status,value=excluded.value').run(value.key,value.sequence,value.deliveryId,value.digest,value.status,canonical(value));
+  }
   input(key,sequence) {return parse(this.db.prepare('SELECT value FROM inputs WHERE session_key=? AND sequence=?').get(key,sequence));}
   contextIds(source) {
     if(source.contextIds!==undefined) return source.contextIds;
@@ -334,7 +390,7 @@ export class SessionMemory {
       if(choice==='MemoryTargetMissing')fail('NOT_FOUND','Destination working set is unavailable');
       if(choice==='MemoryTargetAmbiguous')fail('INVALID_ARGUMENT','A fresh operator input after focus changes needs an explicit workingSetId');
       if(choice==='MemoryInputFull')fail('LIMIT_EXCEEDED','Session memory input/receipt retention is full');
-      if(choice==='MemoryBacklogFull')fail('LIMIT_EXCEEDED','Session memory backlog is full; this input was not observed');
+      if(choice==='MemoryBacklogFull')capacityLimit(key,'session','Session memory backlog is full; this input was not observed');
       const selection=prepare(state,target),value={key,session:input.session,sequence:state.nextSequence,deliveryId:input.deliveryId,digest:identity,kind,...(nativeReceipt?{nativeReceipt}:{}),primaryIds:selection.primaryIds,contextIds:selection.contextIds,status:selection.skip?'skipped':'pending',observedAt:now(),...(input.automatic?{automatic:input.automatic}:{})};
       if(!selection.skip)this.admitProcessing(key);
       const usage=this.inputMetadataUsage();
@@ -412,8 +468,11 @@ export class SessionMemory {
     this.putSession(state);
   }
   active() {return parse(this.db.prepare('SELECT value FROM dispatches LIMIT 1').get());}
+  journalHistory(id) {return journalHistory(this,id);}
+  preserveJournal(id,bytes,unchanged) {return preserveJournal(this,id,bytes,unchanged);}
+  receipt(id) {return parse(this.db.prepare('SELECT value FROM receipts WHERE id=?').get(id));}
   retainedSettlement(id) {
-    const receipt=parse(this.db.prepare('SELECT value FROM receipts WHERE id=?').get(id));
+    const receipt=this.receipt(id);
     return receipt?{kind:'receipt',receipt}:parse(this.db.prepare('SELECT value FROM metadata WHERE key=?').get('settled-dispatch:'+id));
   }
   nextInput() {
@@ -539,7 +598,10 @@ export class SessionMemory {
       return {session,sequence,status:input.status};
     });
   }
-  read(input={},worker,automationIssue) {exact(input,['session'],['sourceIds','maximumBytes','workingSetId','includeWorkingSets','compareWork']);return this.transaction(()=>this.readSnapshot(input,worker,automationIssue),false);}
+  read(input={},worker,automationIssue,inspectRecovery) {
+    exact(input,['session'],['sourceIds','maximumBytes','workingSetId','includeWorkingSets','compareWork']);
+    return this.transaction(()=>this.readSnapshot(input,worker,automationIssue,inspectRecovery),false);
+  }
   assessmentParts(manifest) {
     const result={};
     if(manifest.basisAvailability==='legacy'){
@@ -669,7 +731,7 @@ export class SessionMemory {
     result.state=current?'current':'changed';result.changedFields=fields.filter(key=>canonical(previous[key]??null)!==canonical(target[key]??null));
     result.reason=current?'Assessment purpose matches the selected working set; source validity and work state remain separately qualified':'Working-set context changed after assessment; retained notes and originals are unchanged and need current interpretation';return result;
   }
-  readSnapshot({session,compareWork,sourceIds=[],maximumBytes=16384,workingSetId,includeWorkingSets=false}={},worker,automationIssue) {
+  readSnapshot({session,compareWork,sourceIds=[],maximumBytes=16384,workingSetId,includeWorkingSets=false}={},worker,automationIssue,inspectRecovery) {
     const key=memorySessionKey(session);integer(maximumBytes,1,262144,'memory response bound');
     if(workingSetId!==undefined)text(workingSetId,'selected working-set identity',128);
     if(typeof includeWorkingSets!=='boolean')fail('INVALID_ARGUMENT','Working-set catalog selection must be a boolean');
@@ -695,6 +757,16 @@ export class SessionMemory {
     const gaps=inputs.filter(item=>core.memoryGap(item.status));
     const active=this.active();
     const subscription=this.subscription(session);
+    let recovery;
+    if(inspectRecovery){
+      const subscriptions=this.subscriptions();
+      recovery={enabledSessions:subscriptions.filter(s=>s.enabled).length,
+        configurationReceipts:this.db.prepare("SELECT count(*) AS n FROM metadata WHERE key LIKE 'memory-config-receipt:%'").get().n,
+        maximumConfigurationReceipts:this.limits.maxConfigurationReceipts,
+        preservedJournals:this.db.prepare("SELECT count(*) AS n FROM metadata WHERE key GLOB 'native-journal:*'").get().n,
+        ...inspectRecovery(subscriptions)};
+      if(!automationIssue&&recovery.projection!=='current')automationIssue='The automatic capture hint differs from enrollment or is unavailable. Inspect enrollment storage before relying on the hook.';
+    }
     const automationState=core.memoryAutomation(subscription,automationIssue);
     const automation=automationState==='MemoryAutomationOff'?{state:'off',reason:'Automatic session memory is off; retained history remains available.'}
       :automationState==='MemoryAutomationUnavailable'?{state:'unavailable',reason:automationIssue}
@@ -704,6 +776,7 @@ export class SessionMemory {
       automation.reason='Some inputs have only local delivery IDs. A repeated host callback may count as another input.';
     const lastAssessment=this.assessmentDescriptor(state?.lastAssessment,key),activeAssessment=this.assessmentDescriptor(activeSet?.lastAssessment,key),selectedAssessment=this.assessmentDescriptor(target?.lastAssessment,key);
     const packet={session,subscription,automation,exists:!!state,historyCoverage:'selected-inputs',cacheRevision:state?.revision??0,processedThrough:state?.processedThrough??0,observedThrough:state?(state.nextSequence-1):0,entries,pending:inputs.filter(item=>core.memoryPending(item.status)).map(item=>({sequence:item.sequence,status:item.status,workingSetId:this.continuity.inputBinding(key,item.sequence).workingSetId,...(active?.key===key && active.sequence===item.sequence?{dispatchId:active.id}:{})})),gaps:gaps.slice(-100).map(item=>({sequence:item.sequence,status:item.status,workingSetId:this.continuity.inputBinding(key,item.sequence).workingSetId,...(item.error?{error:item.error}:{})})),gapCount:gaps.length,omittedGapCount:Math.max(0,gaps.length-100),sources:[],omittedSourceIds:[...selected],...(focus?{focus}:{}),...(target?{workingSet:this.workingSetDescriptor(target)}:{}),...(includeWorkingSets?{workingSets:this.continuity.workingSets(key).map(value=>({id:value.id,revision:value.revision,purposeKey:value.purposeKey,label:value.label,active:value.id===focus?.workingSetId}))}:{}),...(activeAssessment?{activeAssessment}:{}),...(selectedAssessment?{selectedAssessment}:{}),...(lastAssessment?{lastAssessment}:{}),...(worker?{worker}:{})};
+    if(recovery)packet.recovery=recovery;
     const assessmentContext=this.assessmentContext(target);if(assessmentContext)packet.assessmentContext=assessmentContext;
     const size=()=>Buffer.byteLength(canonical(packet));
     const budgetFailure=()=>failReadBudget(`Memory metadata exceeds the requested response bound (${maximumBytes} bytes). This selection needs ${size()} metadata bytes. Select fewer sources or increase maximumBytes up to 262144.`,{operation:'memory.read',maximumBytes,requiredBytes:size(),maximumAllowedBytes:262144,recovery:{operation:'memory.read',session,...(workingSetId?{workingSetId}:{}),select:'Select one working set or fewer sourceIds; request includeWorkingSets separately. Optional omitted metadata remains recoverable with a larger maximumBytes.'}});

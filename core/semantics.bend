@@ -1096,6 +1096,22 @@ def memory_configure(+revision: Budget.Count, expected: Budget.Count, receipts: 
   Mem.configure(revision, expected, receipts, maximum, current, requested)
 
 
+def memory_projection(sessions: Budget.Count, bytes: Budget.Count) -> Mem.Projection:
+  Mem.projection(sessions, bytes)
+
+
+def memory_journal_room(files: Budget.Count, maximum: Budget.Count, reserved: Budget.Count, budget: Budget.Count) -> Mem.JournalRoom:
+  Mem.journal_room(files, maximum, reserved, budget)
+
+
+def memory_journal(active: Bool, state: String, terminal: String, receipt: String, matched: Bool, saved: Bool, unchanged: Bool) -> Mem.Journal:
+  Mem.journal(active, state, terminal, receipt, matched, saved, unchanged)
+
+
+def memory_capacity_wake(scope: String, same: Bool, room: Bool) -> Bool:
+  Mem.capacity_wake(scope, same, room)
+
+
 def memory_disable_input(enabled: Bool, automatic: Bool, status: String) -> Bool:
   Mem.disable_input(enabled, automatic, status)
 
@@ -1518,6 +1534,37 @@ def matrix_complete(active: Bool, qualified: Bool, joined: Bool, accepted: Bool,
 def matrix_revisit(changed: Bool, hard_consumer: Bool) -> Bool:
   Bool.or(changed, hard_consumer)
 
+# Re-read observations at the end of the read. A pin is never a grant.
+def selection_current(target: Bool, actor: Bool, context: Bool, decision: Bool, checkout: Bool) -> Bool:
+  Bool.and(target, Bool.and(actor, Bool.and(context, Bool.and(decision, checkout))))
+
+# A prepared map is not a read acknowledgement. Compare only the scoped facts.
+def notice_action(available: Bool, ordered: Bool, known: Bool, equal: Bool, withdrawn: Bool) -> String:
+  Bool.pick(String, Bool.not(available), "unavailable",
+    Bool.pick(String, Bool.not(ordered), "refresh",
+      Bool.pick(String, Bool.not(known), "unknown",
+        Bool.pick(String, equal, "quiet", Bool.pick(String, withdrawn, "withdrawn", "changed")))))
+
+# A new discrepancy is useful even when the rest of the check is incomplete.
+def challenge_result(declared: Bool, extra: Bool, different: Bool, covered: Bool, agrees: Bool) -> String:
+  Bool.pick(String, Bool.or(Bool.not(declared), Bool.or(extra, different)), "propose",
+    Bool.pick(String, Bool.not(covered), "unresolved", Bool.pick(String, agrees, "quiet", "propose")))
+
+# Matching the measurement is separate from applying the current decision rule.
+def observation_use(trusted: Bool, covered: Bool, same_inputs: Bool, same_recipe: Bool, same_rule: Bool) -> String:
+  Bool.pick(String, Bool.not(trusted), "disputed",
+    Bool.pick(String, Bool.not(covered), "unknown",
+      Bool.pick(String, Bool.and(same_inputs, same_recipe),
+        Bool.pick(String, same_rule, "matches", "reconsider"), "recheck")))
+
+# Readiness establishes a reviewed exercise, never a passing outcome.
+def exercise_ready(implemented: Bool, bound: Bool, covered: Bool, distinct: Bool, reviewed: Bool) -> Bool:
+  Bool.and(implemented, Bool.and(bound, Bool.and(covered, Bool.and(distinct, reviewed))))
+
+def runtime_report(started: Bool, supported: Bool, same_build: Bool, same_receiver: Bool, active: Bool) -> String:
+  Bool.pick(String, Bool.and(Bool.and(started, supported), Bool.and(same_build, same_receiver)),
+    Bool.pick(String, active, "active", "inactive"), "unknown")
+
 # A withdrawal after publication calls for a fresh review. An older withdrawal
 # need not eclipse independent support visible when the decision was recorded.
 def support_contested(asserted: Bool, withdrawn: Bool, recorded: Rank, latest: Rank) -> Bool:
@@ -1540,3 +1587,12 @@ def association_view(wanted: Bool, scope: Bool, current: Bool, guarded: Bool, hi
     Bool.pick(String, Bool.not(scope), "unavailable",
       Bool.pick(String, Bool.and(current, guarded),
         Bool.pick(String, history, "associated", "selection-only"), "refresh")))
+
+# Routing is independent of incident visibility. Only the local operator can
+# label a visible row from additional filesystem associations.
+def workspace_link(operator: Bool, listed: Bool, scoped: Bool, member: Bool, multiple: Bool) -> String:
+  Bool.pick(String, Bool.not(operator), "restricted",
+    Bool.pick(String, Bool.not(listed), "unassigned",
+      Bool.pick(String, Bool.not(scoped), "linked",
+        Bool.pick(String, Bool.not(member), "related",
+          Bool.pick(String, multiple, "shared", "direct")))))

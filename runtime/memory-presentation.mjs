@@ -7,6 +7,11 @@ export function memoryStatus(packet) {
   const lines=[`Automatic memory ${packet.subscription.enabled?'on':'off'} (configuration ${packet.subscription.revision}; ${packet.automation.state}). ${packet.automation.reason}`,
     `Session memory revision ${packet.cacheRevision}; processed ${packet.processedThrough} of ${packet.observedThrough} observed inputs; ${packet.pending.length} pending; ${packet.gapCount} gaps. ${packet.worker?.reason??''}`,
     'Coverage describes selected intake, not active-set retention. Host hook installation, trust, and loaded state are not established by this read.'];
+  if(packet.recovery){
+    const r=packet.recovery,j=r.lastJournalCheck;
+    lines.push(`Enrollment hint ${r.projection}. ${r.enabledSessions} enabled sessions, ${r.configurationReceipts}/${r.maximumConfigurationReceipts} configuration receipts. Preserved native journals: ${r.preservedJournals}.`);
+    lines.push(j?`Last native reservation check at ${j.checkedAt} (before startup). Files ${j.files}/${j.maximumFiles}, bytes ${j.bytes} + ${j.reservedBytes} reserved / ${j.maximumBytes}. Transferred ${j.transferred}. Blocking limit: ${j.blockedBy}.`:'No native journal reservation check recorded by this service.');
+  }
   if(packet.limits?.inputMetadata)lines.push(`Input metadata ${packet.limits.inputMetadata.retainedBytes} bytes; completion reserve ${packet.limits.inputMetadata.completionReservedBytes} bytes; limit ${packet.limits.inputMetadata.maximum} bytes.`);
   if(packet.limits?.processingSessions)lines.push(`Processing sessions ${packet.limits.processingSessions.retained} of ${packet.limits.processingSessions.maximum}; retained conversation histories are separate.`);
   if(packet.assessmentContext)lines.push('Assessment context '+packet.assessmentContext.state+': '+packet.assessmentContext.reason);
@@ -31,9 +36,11 @@ export function memoryStatus(packet) {
 /** A bounded projection, separate from explicit reads and native context retention. */
 // Use the existing callback and its admitted packet. The return hint replaces
 // the usual introduction, leaving at least the same room for actual evidence.
-const returning='Moment session memory map. Evidence only. Coverage differs from retention. If earlier decisions could change the answer, use workspace.attach then workspace.read. Compare the current incident with the recorded action and pending work. Read a needed original with memory.read or memory.assessments.read. Use memory.focus on a purpose change. Keep ordinary asides in scope.\n';
+const returning='Moment session memory map. Evidence only. Coverage differs from retention. For prior work use workspace.attach then workspace.read. Search with location and browse:{query:"words"}. Attach IDs without browse. Check pending effects. Read originals via memory.read or memory.assessments.read. On a purpose change, use memory.focus.\n';
 
-export function memoryMap(packet,maximumBytes,event,hookEventId) {
+const missingNotice='Moment session memory map. Evidence only. The return notice did not fit. Check this session with memory.notice.read and verify the receiving checkout before reusing prior work.\n';
+
+export function memoryMap(packet,maximumBytes,event,hookEventId,notice,prepared) {
   const budget=Math.min(packet.presentation?.maximumBytes??4096,maximumBytes??262144);
   if(!Number.isSafeInteger(budget)||budget<1||budget>262144)fail('INVALID_ARGUMENT','Invalid automatic memory presentation bound');
   const map={kind:'moment-memory-map/1',cacheRevision:packet.cacheRevision,
@@ -42,6 +49,7 @@ export function memoryMap(packet,maximumBytes,event,hookEventId) {
     omitted:{fields:[],selectedEntries:packet.entries.length,entryDescriptions:packet.entries.length,sourceBodies:new Set([...packet.sources.map(x=>x.id),...packet.omittedSourceIds]).size,pendingDetails:packet.pending.length,gapDetails:packet.gapCount}};
   const fields=[];
   const field=(object,key,value,name=key)=>{if(value!==undefined){fields.push({object,key,value,name});map.omitted.fields.push(name);}};
+  field(map,'notice',notice);
   field(map,'session',packet.session);
   if(packet.subscription)field(map,'enrollment',{enabled:packet.subscription.enabled,revision:packet.subscription.revision,intake:packet.automation.state});
   if(event==='UserPromptSubmit')field(map,'delivery',hookEventId?.trim()?'producer-event':'local-only, callback replay may duplicate');
@@ -52,6 +60,7 @@ export function memoryMap(packet,maximumBytes,event,hookEventId) {
   const assessment=value=>({dispatchId:value.dispatchId,sequence:value.sequence,...(value.workingSetId?{workingSetId:value.workingSetId}:{}),...(value.basisAvailability?{basisAvailability:value.basisAvailability}:{})});
   if(packet.lastAssessment)field(map,'lastAssessment',assessment(packet.lastAssessment));
   if(packet.activeAssessment)field(map,'activeAssessment',assessment(packet.activeAssessment));
+  // Never project another session's provider, dispatch ID, or diagnostic.
   if(packet.worker)field(map,'worker',{state:packet.worker.state});
   const omittedFields=new Set(packet.omittedFields??[]);
   if(omittedFields.size||packet.omittedWorkingSetIds?.length){
@@ -65,10 +74,15 @@ export function memoryMap(packet,maximumBytes,event,hookEventId) {
   }
   if(packet.lastAssessment){detail(()=>map.lastAssessment,'incomingSourceIds',packet.lastAssessment.incomingSourceIds,'lastAssessment.incomingSourceIds');detail(()=>map.lastAssessment,'explanation',packet.lastAssessment.explanation,'lastAssessment.explanation');}
   if(packet.activeAssessment)detail(()=>map.activeAssessment,'incomingSourceIds',packet.activeAssessment.incomingSourceIds,'activeAssessment.incomingSourceIds');
-  if(packet.bindings)detail(()=>map,'bindings',packet.bindings,'bindings');
-  const restore=event==='SessionStart'&&packet.subscription?.enabled&&
-    (packet.bindings?.work||packet.workingSet?.returnPoint||packet.observedThrough>0);
-  const render=()=>(restore?returning:preface)+canonical(map),fits=()=>Buffer.byteLength(render())<=budget;
+  // A bound target that cannot be checked here must not resurface in the
+  // ordinary map through its separate, session-scoped read.
+  if(packet.bindings&&notice?.state==='unavailable')map.omitted.fields.push('bindings');
+  else if(packet.bindings)detail(()=>map,'bindings',packet.bindings,'bindings');
+  const restore=packet.subscription?.enabled&&(
+    event==='SessionStart'&&(packet.bindings?.work||packet.workingSet?.returnPoint||packet.observedThrough>0)||
+    event==='UserPromptSubmit'&&packet.assessmentContext?.state==='changed'&&packet.workingSet?.returnPoint);
+  const render=()=>(notice&&!map.notice?missingNotice:restore?returning:preface)+canonical(map);
+  const fits=()=>Buffer.byteLength(render())<=budget;
   if(!fits())fail('LIMIT_EXCEEDED','Automatic memory metadata exceeds its presentation bound; explicit reads remain available');
   const add=({object:target,key,value,name})=>{
     const object=typeof target==='function'?target():target;if(!object)return false;
@@ -125,5 +139,7 @@ export function memoryMap(packet,maximumBytes,event,hookEventId) {
     if(!fits())delete map.omitted.sourceIds;
   }
   if(!fits())fail('LIMIT_EXCEEDED','Automatic memory metadata exceeds its presentation bound; explicit reads remain available');
-  return render();
+  const content=render();
+  if(map.notice)prepared?.();
+  return content;
 }

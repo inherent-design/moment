@@ -118,6 +118,7 @@ test('a working set binds existing work without adopting a project or enabling a
   const restored=await nativeHook(root,s,{session_id:s.sessionId,hook_event_name:'SessionStart',source:'resume'},t);assert.equal(restored.code,0,restored.stderr);
   const text=JSON.parse(restored.stdout).hookSpecificOutput?.additionalContext;assert.ok(text,'A default working set with a real work binding is meaningful focus');
   assert.match(text,/workspace\.attach then workspace\.read/);
+  assert.match(text,/location.*browse:\{query:.*without browse/);
   const map=JSON.parse(text.slice(text.indexOf('\n')+1));assert.deepEqual(map.bindings.work.target,target);assert.ok(Buffer.byteLength(text)<=4096);
 });
 
@@ -297,4 +298,104 @@ test('CLI prepares a bounded native-history rebuild without starting Moment, the
   const admitted=await run(root,['memory','rebuild','--file','-','--json'],JSON.stringify(result.value.input),t);assert.equal(admitted.code,0,admitted.stderr);assert.equal(JSON.parse(admitted.stdout).ok,true);
   const packet=await until(client,s,value=>value.processedThrough===1);assert.equal(packet.sources.length,2);assert.equal(packet.sources.find(source=>source.origin==='selected-history').session.sessionId,sessionId);
   const invalid=await run(unused,['memory','status','--file','-','--json'],'{}',t);assert.equal(invalid.code,1);assert.equal(JSON.parse(invalid.stdout).error.code,'INVALID_ARGUMENT');assert.equal(invalid.stderr,'');assert.equal(existsSync(unused),false);
+});
+
+test('enrollment across 128 readers survives reopen, including first, last and revoked hook paths',async t=>{
+  const {root,client,restart}=await fixture(t),sessions=Array.from({length:129},session);
+  const configure=(session,enabled=true,expectedRevision=0)=>({session,enabled,expectedRevision,idempotencyKey:randomUUID()});
+  const last=configure(sessions.at(-1));
+  for(const request of [...sessions.slice(0,-1).map(s=>configure(s)),last]){
+    const r=await client.call('memory.configure',request);
+    assert.equal(r.ok,true,r.error?.message);assert.equal(r.value.subscription.revision,1);
+  }
+  const path=join(root,'runtime/session-memory-enrollment.json'),hint=readFileSync(path);
+  assert.equal(JSON.parse(hint).formatVersion,2);
+  await restart();assert.deepEqual(readFileSync(path),hint);
+  assert.equal((await client.call('memory.configure',last)).value.replayed,true);
+  const submit=async s=>{
+    const result=await nativeHook(root,s,{hook_event_name:'UserPromptSubmit',session_id:s.sessionId,prompt:'Remember this synthetic return.'},t);
+    assert.equal(result.code,0,result.stderr);return JSON.parse(result.stdout);
+  };
+  const read=async s=>(await client.call('memory.read',{session:s})).value;
+  for(const s of [sessions[0],last.session]){
+    await submit(s);const p=await read(s);
+    assert.equal(p.observedThrough,1);assert.equal(p.automation.state,'input-observed');
+  }
+  const other=session();assert.deepEqual(await submit(other),{});assert.equal((await read(other)).exists,false);
+  assert.equal((await client.call('memory.configure',configure(last.session,false,1))).value.subscription.enabled,false);
+  assert.equal(JSON.parse(readFileSync(path)).formatVersion,1);
+  writeFileSync(path,hint);
+  assert.deepEqual(await submit(last.session),{});assert.equal((await read(last.session)).observedThrough,1);
+  await restart();assert.equal((await read(last.session)).subscription.enabled,false);
+  assert.equal((await read(sessions[0])).subscription.enabled,true);
+});
+
+test('a failed hint publication is repaired from committed enrollment without repeating a mutation',async t=>{
+  const {root,client}=await fixture(t),s=session(),path=join(root,'runtime/session-memory-enrollment.json');
+  const request={session:s,expectedRevision:0,idempotencyKey:randomUUID(),enabled:true};
+  unlinkSync(path);mkdirSync(path);
+  assert.equal((await client.call('memory.configure',request)).error.code,'OUTCOME_UNKNOWN');
+  const first=(await client.call('memory.read',{session:s})).value;
+  assert.equal(first.subscription.revision,1);assert.equal(first.automation.state,'unavailable');
+  rmSync(path,{recursive:true});
+  // No read, configure retry, service restart, or provider call triggers repair.
+  const until=Date.now()+4000;
+  while(!existsSync(path)&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.deepEqual(JSON.parse(readFileSync(path)).enabled,[{session:s,revision:1}]);
+  const after=(await client.call('memory.read',{session:s})).value;
+  assert.deepEqual(after.subscription,first.subscription);assert.equal(after.automation.state,'awaiting-input');
+  assert.equal((await client.call('memory.configure',request)).value.replayed,true);
+});
+
+test('recovery is owner-only and read-only, including a projected revision that disagrees with authority',async t=>{
+  const {root,client}=await fixture(t),s=session(),elsewhere=session(),path=join(root,'runtime/session-memory-enrollment.json');
+  const selected={session:s};
+  for(const item of [s,elsewhere])assert.equal((await client.call('memory.configure',{session:item,enabled:true,expectedRevision:0,idempotencyKey:randomUUID()})).ok,true);
+  const original=readFileSync(path),hint=JSON.parse(original);hint.enabled.find(x=>x.session.sessionId===s.sessionId).revision=99;
+  const stale=JSON.stringify(hint);writeFileSync(path,stale);
+  const delegate=createClient(root,{credentialFile:issueCredential(root,randomUUID(),{})});
+  assert.equal((await delegate.call('memory.recovery.read',selected)).error.code,'FORBIDDEN');
+  assert.equal((await client.call('memory.read',{session:s})).value.recovery,undefined);
+  assert.equal((await client.call('memory.read',{...selected,includeRecovery:true})).error.code,'INVALID_ARGUMENT');
+  const current=(await client.call('memory.recovery.read',selected)).value;
+  assert.equal(current.subscription.revision,1);assert.equal(current.automation.state,'unavailable');
+  assert.deepEqual(current.recovery,{enabledSessions:2,configurationReceipts:2,maximumConfigurationReceipts:4096,preservedJournals:0,projection:'different'});
+  assert.equal(JSON.stringify(current).includes(elsewhere.sessionId),false);
+  const args=['memory','status','--runtime',s.runtimeId,'--session',s.sessionId,'--recovery'];
+  const human=await run(root,args,undefined,t);assert.equal(human.code,0,human.stderr);
+  assert.match(human.stdout,/Enrollment hint different\. 2 enabled sessions/);assert(!human.stdout.includes(elsewhere.sessionId));
+  const output=await run(root,[...args,'--json'],undefined,t);assert.equal(output.code,0,output.stderr);
+  assert.deepEqual(JSON.parse(output.stdout).value.recovery,current.recovery);
+  assert.equal((await client.call('memory.recovery.read',{...selected,maximumBytes:32})).error.code,'LIMIT_EXCEEDED');
+  assert.equal(readFileSync(path,'utf8'),stale);
+  unlinkSync(path);assert.equal((await client.call('memory.recovery.read',selected)).value.recovery.projection,'missing');
+  assert.equal(existsSync(path),false);
+  writeFileSync(path,original,{mode:0o600,flag:'wx'});
+  assert.equal((await client.call('memory.recovery.read',selected)).value.recovery.projection,'current');
+});
+
+test('a high presentation preference cannot turn an oversized original into a truncated native preview',async t=>{
+  const provider={async ready(){return {id:'native-size-fixture',model:'scripted'};},async invoke(d){return {output:output(d)};}};
+  const {root,client,restart}=await fixture(t,provider),s=session();
+  writeFileSync(join(root,'runtime/session-memory-limits.json'),JSON.stringify({formatVersion:1,limits:{maxAutomaticBytes:262144}}),{mode:0o600});
+  await restart(provider);
+  assert.ok((await client.call('memory.configure',{session:s,expectedRevision:0,idempotencyKey:randomUUID(),enabled:true})).ok);
+  for(const original of ['🍃'.repeat(9000),'a'.repeat(9000)]){
+    const admitted=await client.call('memory.observe',input(s,original));
+    assert.ok(admitted.ok,JSON.stringify(admitted.error));
+    const id=admitted.value.sourceIds[0];
+    await until(client,s,p=>p.entries.some(e=>e.sourceId===id));
+    const restored=await nativeHook(root,s,{session_id:s.sessionId,hook_event_name:'SessionStart',source:'resume'},t);
+    assert.equal(restored.code,0,restored.stderr);
+    const text=JSON.parse(restored.stdout).hookSpecificOutput.additionalContext;
+    assert.ok(Buffer.byteLength(text)<=20000,'Generated hook must fit the paired native spill limit');
+    const map=JSON.parse(text.split('\n').at(-1));
+    assert.equal(map.entries[0].sourceId,id);
+    if(Buffer.byteLength(original)>20000){
+      assert.deepEqual(map.sources,[]);assert.equal(map.omitted.sourceBodies,1);
+    }else assert.equal(map.sources[0].text,original);
+    const full=await client.call('memory.read',{session:s,sourceIds:[id],maximumBytes:262144});
+    assert.equal(full.value.presentation.maximumBytes,262144);
+    assert.equal(full.value.sources[0].text,original);
+  }
 });

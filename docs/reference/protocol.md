@@ -34,7 +34,7 @@ Owner-local `memory.*` operations use a separate session store. `memory.configur
 
 ### Use the JavaScript client
 
-Add `@inherent.design/moment` to the project at the same version as the [installed CLI](../../README.md#install). For this release, run `pnpm add --save-exact @inherent.design/moment@0.2.0-preview.20`. Import `createClient` from `@inherent.design/moment/client`. Use the absolute home shown by `moment status --details`. Start the matching service first. This client never starts a service.
+Add `@inherent.design/moment` to the project at the same version as the [installed CLI](../../README.md#install). For this release, run `pnpm add --save-exact @inherent.design/moment@0.2.0-preview.21`. Import `createClient` from `@inherent.design/moment/client`. Use the absolute home shown by `moment status --details`. Start the matching service first. This client never starts a service.
 
 ```js
 import { createClient } from '@inherent.design/moment/client';
@@ -58,7 +58,9 @@ Inspect `ok` before reading `value`. A selection can require a choice. A success
 
 ### Local read guard
 
-An opt-in macOS reader can check whether a context changed while a reply was in transit. In an isolated installation with a short, private store path, run `MOMENT_LOCAL_READ_GUARDS=1 moment start` while the service is stopped. Set the same variable on the MCP bridge. A bridge that starts the service on demand leaves guards off. Starting an already running instance leaves its settings unchanged. Omit the variable at the next service launch to disable guards.
+An opt-in macOS reader can check whether a context changed while a reply was in transit. Use a short, private store path. When the service is stopped, run `MOMENT_LOCAL_READ_GUARDS=1 moment start` with the matching launcher before reconnecting clients. For the owned MCP bridge, add `--local-read-guards` to both the [connect preview and apply](managed-integration.md#updating-moment). Review the launcher's `MOMENT_LOCAL_READ_GUARDS` value in the preview. The flag is macOS only and requires a socket path shorter than 104 bytes, including the runtime directory, a separator, and the 34-byte name.
+
+A bridge that starts the service on demand leaves guards off. Starting an already running instance leaves its settings unchanged. Omit the variable at the next service launch to disable guards.
 
 The reader requests `_meta["moment/readGuard"] = 1` on `workspace.read`. The bridge requests the same transport metadata on the final authenticated `context.get`. A successful guarded response includes the short socket name in that metadata. It leaves the catalog value, operation schemas, and tool text unchanged. Use matching builds. An older service can refuse the extension.
 
@@ -109,6 +111,9 @@ Inputs and outputs are defined once in `Methods`. This table identifies the sema
 | `housekeeping.status` | Reads actual owner-local preparation, selected proposals, and separately enrolled bounded execution/holds/recovery under a response budget; grants no effect authority, enrollment, or goal activation. |
 | `memory.configure` | Changes future automatic memory enrollment for an explicit actual native session using the observed subscription revision; owner-local, inference-free, with exact retry and queued-automatic cancellation disposition. |
 | `memory.read` | Reads owner-local session memory, exact selected sources, pending/gap coverage, the latest successful checker assessment and explicit whole-source omissions. Reading invokes no checker. |
+| `memory.notice.read` | Compares the active purpose’s bound incident and guide observations under current owner access. An explicit read preserves the comparison baseline. |
+| `memory.hook` | Internal owner callback for an enrolled root session. Prepares one bounded [return notice](integration.md#check-a-return-notice) in the memory map and records its comparison marker. It cannot attest to delivery. |
+| `memory.recovery.read` | Takes the same selection as `memory.read`. Adds an owner-only enrollment comparison and [capacity observations](managed-integration.md#diagnosing-incomplete-continuity). It never starts a retry or repairs the hint. |
 | `memory.assessments.read` | Pages source-attributed assessment summaries or recovers one bounded basis/profile/outcome, with explicit retired/legacy qualification, component omissions and independently identified UTF-8 ranges. No inference or focus change. |
 | `memory.focus` | Selects, revises or releases a session-local working set using its focus revision and exact retry key. Optional work/guidance bindings verify current access and exact selected bytes. Retained selection values can be shared by explicit seeding; pending/unknown work retains its target. No inference, enrollment, authority or goal change. |
 | `memory.observe` | Owner-local lifecycle intake retains submitted evidence under its delivery identity and queues evaluation. Never a model tool. |
@@ -128,7 +133,7 @@ Inputs and outputs are defined once in `Methods`. This table identifies the sema
 | `schema.get` | Retrieves an admitted schema by exact name, version, and digest. |
 | `incident.create` | Creates an incident in its stated initial status. Non-open admission requires evidence and both create/update authority; completion requires accessible source evidence. |
 | `incident.get` | Reads its current or historical snapshot. |
-| `incident.list` | Pages full incidents by default. Set `view` to `summary` for a reference, original digest, status, and short routing label with a truncation flag. Both apply current incident permissions before pagination, including historical reads. Keep the view and filters unchanged when following a cursor. |
+| `incident.list` | Pages full incidents by default. Set `view` to `summary` for a reference, original digest, status, and short routing label with a truncation flag. Use the [workspace view](managed-integration.md#search-through-an-agent) to search the current context in pages of 1–20. Each view applies current incident permissions before pagination. Keep the view and filters unchanged when following a cursor. |
 | `incident.update` | Revises its intent or state with evidence under [model](model.md) lifecycle rules. |
 | `graph.query` | Returns selected semantic records and separately attributable support. |
 | `graph.transact` | Atomically admits graph changes, preserving structural invariants and protected control boundaries. |

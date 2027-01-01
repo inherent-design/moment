@@ -1,10 +1,12 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {spawn,spawnSync} from 'node:child_process';
+import {publishEnrollment,enrollmentHint,inspectEnrollment} from '../runtime/memory-enrollment.mjs';
+import {digest} from '../runtime/json.mjs';
 import {SessionMemory} from '../runtime/session-memory.mjs';
 
 function fixture(t,options={}) {
@@ -102,4 +104,50 @@ test('two actual processes racing one subscription revision admit exactly one ch
   const result=await Promise.all([run(true),run(false)]);
   assert.equal(result.filter(x=>x.ok).length,1);assert.equal(result.find(x=>!x.ok).code,'REVISION_CONFLICT');
   assert.equal(f.memory.subscription(f.session).revision,1);
+});
+
+test('indexed enrollment keeps the entire admitted set and handles escaped byte pressure',t=>{
+  const root=mkdtempSync(join(tmpdir(),'hint-')),systemId=randomUUID(),file=join(root,'runtime/session-memory-enrollment.json');
+  t.after(()=>rmSync(root,{recursive:true,force:true}));mkdirSync(join(root,'runtime'),{mode:0o700});
+  const all=Array.from({length:4096},(_,i)=>({session:{runtimeId:'\0'.repeat(256),sessionId:String(i).padStart(256,'\t')},revision:Number.MAX_SAFE_INTEGER-i,enabled:true}));
+  const assertHint=({session,revision})=>assert.deepEqual(enrollmentHint(root,systemId,session),{session,revision});
+  for(const count of [128,4096]){
+    const selected=all.slice(0,count);
+    publishEnrollment(root,systemId,selected);
+    const bytes=readFileSync(file);assert(bytes.length<=524288);assert.equal(JSON.parse(bytes).formatVersion,2);
+    assertHint(selected[0]);assertHint(selected.at(-1));
+    assert.equal(enrollmentHint(root,systemId,{...selected[0].session,runtimeId:'other'}),undefined);
+    assert.equal(inspectEnrollment(root,systemId,selected),'current');
+    publishEnrollment(root,systemId,selected.toReversed());assert.deepEqual(readFileSync(file),bytes);
+  }
+  const original=readFileSync(file);
+  assert.throws(()=>publishEnrollment(root,systemId,[...all,{session:{runtimeId:'other',sessionId:'b'},enabled:true,revision:1}]),{code:'LIMIT_EXCEEDED'});
+  assert.throws(()=>publishEnrollment(root,systemId,[all[0],all[0]]),{code:'IDENTITY_CONFLICT'});
+  assert.deepEqual(readFileSync(file),original);
+  const session=all[0].session;
+  assert.throws(()=>enrollmentHint(root,randomUUID(),session),{code:'UNSUPPORTED_VERSION'});
+  const key=digest(session),row=JSON.stringify(key)+':42';
+  for(const malformed of ['{"alien":3}','{"__proto__":1}','{'+row+','+row+'}','{"'+key+'":0}','{"'+key+'":9007199254740992}','{"'+key+'":1.5}','[]','null']){
+    writeFileSync(file,'{"formatVersion":2,"systemId":"'+systemId+'","enabled":'+malformed+'}');
+    assert.throws(()=>enrollmentHint(root,systemId,session),{code:'INVALID_ARGUMENT'});
+  }
+});
+
+test('a custom receipt budget cannot admit an unrepresentable enrollment even with fewer retries',t=>{
+  const {memory,actor,session}=fixture(t,{maxConfigurationReceipts:8192});
+  // Imported fixture at the projection boundary. No inference or fake delivery.
+  const insert=memory.db.prepare('INSERT INTO metadata VALUES (?,?)');
+  memory.transaction(()=>{
+    for(let n=0;n<4096;n++){
+      const s={runtimeId:session.runtimeId,sessionId:'registered-'+n};
+      insert.run('subscription:'+digest(s),JSON.stringify({session:s,enabled:true,revision:1}));
+    }
+  });
+  const request={session,enabled:true,expectedRevision:0,idempotencyKey:randomUUID()};
+  assert.throws(()=>memory.configure(request,actor),{code:'LIMIT_EXCEEDED'});
+  assert.equal(memory.subscription(session).revision,0);assert.equal(memory.session(session),undefined);
+  const prior={...session,sessionId:'registered-1'};
+  assert.equal(memory.configure({...request,session:prior,expectedRevision:1,enabled:false},actor).subscription.enabled,false);
+  assert.equal(memory.configure(request,actor).subscription.enabled,true);
+  assert.equal(memory.configure(request,actor).replayed,true);
 });

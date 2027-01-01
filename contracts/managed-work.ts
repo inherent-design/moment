@@ -166,6 +166,7 @@ export interface ProducerOutputQualification {
  contract:'declared-native-v1';profile:ProducerStream['profile'];nativeProcess:boolean;nativeMembership:boolean;
  semanticRoles:'producer-declaration';roots:{id:string;decision:'declaration-current'|'role-held'|'dependency-held'|'profile-condition-held'}[];holds:string[];
 }
+export interface CheckoutRead {kind:'directory'|'git-worktree'; digest:Digest; head?:string}
 export interface ManagedStatus {
  profiles?:ProducerStream['profile'][];
  residency?:{retainedSessions:number;processingSessions:number;maximumProcessingSessions:number};
@@ -217,6 +218,6 @@ export interface ManagedWorkMethods {
   'stream.begin':{input:ManagedMutation&{id:Id;streamId:Id;session:MemorySession;participationId:Id;sourceBasis:ManagedBasis[];invocation:{argv:string[];environment:Record<string,string>;secretsExcluded:true};expectedOutputBytes:number;evidence:Evidence};output:ProducerRun};
   'stream.observe':{input:ManagedMutation&{id:Id};output:ProducerRun};
   'stream.seal':{input:ManagedMutation&{id:Id;streamId:Id;operation:NativeOperationReceipt;artifacts:ProducerArtifactObservation[];artifactIndex?:Omit<ProducerArtifactIndex,'observedRoots'>;outputContract?:ProducerOutputContract;outcome:string;head?:WorkHead;evidence:Evidence};output:ProducerRun};
-  'managed.status':{input:{contextId:Id;session?:MemorySession;work?:ManagedWorkTarget;sections?:('streams'|'runs'|'participations'|'maintenance')[];streamIds?:Id[];includeProfiles?:boolean;includeUseIndex?:boolean;maximumBytes?:number;cursor?:string;limit?:number};output:ManagedStatus};
+  'managed.status':{input:{contextId:Id;checkoutLocation?:string;session?:MemorySession;work?:ManagedWorkTarget;sections?:('streams'|'runs'|'participations'|'maintenance')[];streamIds?:Id[];includeProfiles?:boolean;includeUseIndex?:boolean;maximumBytes?:number;cursor?:string;limit?:number};output:ManagedStatus & {checkout?:CheckoutRead}};
   'incident.reopen':{input:Mutation&{incidentId:Id;expectedIncidentDigest:Digest;state:'open'|'resting';reason:string;criteria?:string[];criteriaChangeEvidence?:Evidence;evidence:Evidence};output:{incident:Ref;revision:number;previousDigest:Digest}};
 }

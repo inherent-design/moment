@@ -109,6 +109,10 @@ try {
         const statusTool=last.tools.moment_managed_status;
         assert.match(statusTool.description,/work as an object/);
         assert.match(last.tools.moment_workspace_read.description,/continuation membership/);
+        assert.match(last.tools.moment_workspace_attach.description,/location.*browse:\{\}/);
+        assert.ok(last.tools.moment_workspace_attach.inputSchema.properties.browse);
+        assert.match(last.tools.moment_bindings_discover.description,/--schema/);
+        assert.equal(last.tools.moment_incident_list,undefined);
         const schema=statusTool.inputSchema,work=schema.properties.work;
         const shape=work.$ref?schema.$defs[work.$ref.split('/').at(-1)]:work;
         assert.equal(shape.type,'object');
@@ -146,8 +150,32 @@ try {
       const reply=(response.result??response).structuredContent?.result;
       assert.equal(reply?.ok,true,tool+': '+JSON.stringify(reply?.error));return reply.value;
     };
-    const transfer=await probeCall('moment_workspace_read',{target:{systemId:system.systemId,contextId,incidentId},
+    // A default-profile consumer can search purposes without local names or
+    // direct incident.list access. Even one match must not attach the caller.
+    const browse={query:'attributed restart',limit:1};
+    const unscoped=await probeCall('moment_workspace_attach',{browse});
+    assert.equal(unscoped.reason,'no_context');
+    const choices=await probeCall('moment_workspace_attach',{contextId,browse});
+    assert.equal(choices.kind,'workspace');
+    assert.equal(choices.principalId,actor);
+    assert.equal(choices.attachment,undefined);
+    assert.equal(choices.page.metadata,'restricted');
+    assert.equal(choices.page.total,1);
+    const [choice]=choices.page.items;
+    assert.deepEqual(choice.ref,ref(incidentId));
+    assert.deepEqual(choice.aliases,[]);
+    assert.deepEqual(choice.projects,[]);
+    const selectedWork=await probeCall('moment_workspace_attach',{contextId,incidentId:choice.ref.id});
+    assert.equal(selectedWork.kind,'attached');
+    const a=selectedWork.attachment;
+    assert.equal(a.principalId,actor);
+    assert.equal(a.incidentId,choice.ref.id);
+    const target={systemId:a.systemId,contextId:a.contextId,incidentId:a.incidentId};
+    const transfer=await probeCall('moment_workspace_read',{target,
       detailRefs:[ref(resume.handoffId)],timeline:{question:'handoff',receiver:resume.receiver}});
+    assert.equal(transfer.incident.digest,choice.digest);
+    selected.workspaceSearch={packetBytes:Buffer.byteLength(JSON.stringify(choices)),metadata:choices.page.metadata,
+      unscoped:unscoped.reason,explicitSelection:true,matchedIncident:true};
     assert.equal(transfer.timeline.entries[0].handoff.match,'matches');
     assert.equal(transfer.attachment.principalId,actor);
     const discover=await probeCall('moment_guidance_read',{contextId,location:workspace,compare:{}});

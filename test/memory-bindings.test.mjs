@@ -182,3 +182,73 @@ test('reusing a purpose compares only currently visible work and preserves delib
  assert.equal((await f.focus({guidance:[]})).ok,true);
  assert.equal((await compare(other)).bindings,undefined);
 });
+
+test('a guide notice resolves the exact current capture and never advances on a read, denial or missing guide',async t=>{
+ const f=await fixture(t),{session,contextId,sourceId,work}=f;
+ assert.ok((await f.focus({work,guidance:[f.binding]})).ok);
+ const before=await f.call('memory.notice.read',{session});
+ assert.equal(before.state,'quiet');assert.equal(before.basis,'binding');
+ assert.equal(before.guides[0].captureId,f.binding.capture.id);
+ const config=await f.call('memory.configure',{session,idempotencyKey:randomUUID(),expectedRevision:0,enabled:true});
+ const input={session,subscriptionRevision:config.subscription.revision,event:'UserPromptSubmit'};
+ const read=()=>f.call('memory.notice.read',{session});
+ const hook=async()=>{const text=(await f.call('memory.hook',input)).hookSpecificOutput.additionalContext;
+  return JSON.parse(text.slice(text.indexOf('\n')+1));};
+ await f.write('guidance.refresh',{sourceId});
+ assert.equal((await hook()).notice,undefined,'identical bytes');
+ writeFileSync(f.path,'Header\nUse the second chart. DO-NOT-PASTE.\nOther\n');
+ const changed=await f.write('guidance.refresh',{sourceId});
+ const current=changed.value.latest.capture.id;
+ assert.equal((await read()).state,'changed');
+ await f.restart();
+ const cue=(await hook()).notice;
+ assert.equal(cue.state,'changed');
+ assert.deepEqual(cue.changes,['guidance']);
+ assert.deepEqual(cue.guides,[{contextId,sourceId,captureId:current,state:'current'}]);
+ assert.doesNotMatch(JSON.stringify(cue),/DO-NOT-PASTE/);
+ assert.match((await f.call('guidance.read',{contextId,captureIds:[current]})).captures[0].text,/DO-NOT-PASTE/);
+ assert.equal((await hook()).notice,undefined);
+ await f.write('guidance.register',{id:sourceId,definition:f.definition,active:false});
+ assert.equal((await read()).state,'withdrawn');
+ assert.equal((await hook()).notice.guides[0].captureId,undefined);
+ assert.equal((await hook()).notice,undefined);
+ await f.write('guidance.register',{id:sourceId,definition:f.definition,active:true});
+ await f.write('guidance.refresh',{sourceId});
+ await f.restrict(['guidance.read']);
+ const denied=await read();
+ assert.equal(denied.state,'unavailable');
+ assert.equal(denied.guides.length,0);
+ assert.equal(JSON.stringify(denied).includes(current),false);
+ assert.equal((await hook()).notice.state,'unavailable');
+ assert.equal((await hook()).notice.state,'unavailable');
+});
+
+test('a change beyond the first two guide slots takes priority without losing the remaining locators',async t=>{
+ const f=await fixture(t),{session,work}=f;
+ const bindings=[f.binding];
+ for(let i=1;i<8;i++){
+  const id=randomUUID(),definition={...f.definition,label:'Guide '+i,locator:{kind:'file',path:join(f.directory,'guide-'+i+'.md')}};
+  writeFileSync(definition.locator.path,'Header\nUse pnpm only for the named task.\nOther\n');
+  const source=await f.write('guidance.register',{id,definition,active:true});
+  const current=await f.write('guidance.refresh',{sourceId:id});
+  bindings.push({...f.binding,source:source.ref,capture:current.value.latest.capture});
+ }
+ assert.ok((await f.focus({work,guidance:bindings})).ok);
+ const {subscription}=await f.call('memory.configure',{session,idempotencyKey:randomUUID(),expectedRevision:0,enabled:true});
+ writeFileSync(join(f.directory,'guide-7.md'),'Header\nOne changed instruction\nOther\n');
+ const sourceId=bindings.at(-1).source.id;
+ const latest=await f.write('guidance.refresh',{sourceId});
+ const input={session,event:'UserPromptSubmit',subscriptionRevision:subscription.revision};
+ const reported=await f.call('memory.notice.read',{session});
+ assert.equal(reported.guides.length,8);
+ const map=(await f.call('memory.hook',input)).hookSpecificOutput.additionalContext;
+ assert.ok(Buffer.byteLength(map)<=4096);
+ const {notice}=JSON.parse(map.split('\n').at(-1));
+ assert.equal(notice.guides[0].captureId,latest.value.latest.capture.id);
+ assert.equal(notice.remainingGuides,6);
+ assert.equal(notice.recover,'memory.notice.read');
+ const after=await f.call('memory.notice.read',{session});
+ assert.equal(after.guides.length,8);
+ assert.equal(after.state,'quiet');
+ assert.equal(JSON.parse((await f.call('memory.hook',input)).hookSpecificOutput.additionalContext.split('\n').at(-1)).notice,undefined);
+});

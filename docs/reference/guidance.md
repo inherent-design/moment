@@ -51,6 +51,8 @@ This mode returns source metadata and `comparison.matches` without capture bodie
 - Check `unmatchedObservations`, `omitted`, and `nextCursor`. Continue with the same selection, observations, and cursor. If the context or access changes, restart discovery. Missing coverage can mean a different checkout, no registration, or insufficient access. Check the canonical sources you may read and report remaining gaps.
 - Read only the needed `captureIds` or ranges in a separate call without `compare`. This preserves the distinction between the full file and the selected text. A comparison cannot establish that someone read or followed a rule.
 
+For example, a registration for a file above an old checkout may still have a ready capture after a repository moves. Compare the path of the file you actually read, even if its name and text are unchanged. Keep the old capture as evidence for its own revision. If the new source is outside the registered roots, use the applicable local guide and report the missing association. An operator can review the new scope separately. See [editor help for `guidance.read`](managed-integration.md#use-a-schema-in-an-editor).
+
 ### Operator setup
 
 Enable capture roots and the qualified provider in the private `runtime/guidance.json`:

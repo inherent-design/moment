@@ -44,19 +44,19 @@ test('every binding survives CLI and adapter discovery, including host effects a
   }
 });
 
-test('preparing a workspace reply compiles the two checks once and still validates each value',async t=>{
+for(const id of ['workspace.read','matrix.assess'])test('preparing '+id+' compiles the two checks once and still validates each value',async t=>{
   // Use a cold cache regardless of which other catalog tests ran first.
-  const cold=await import('../runtime/bindings.mjs?cold');
-  const binding=cold.bindingMap.get('workspace.read');
+  const cold=await import('../runtime/bindings.mjs?cold='+id);
+  const binding=cold.bindingMap.get(id);
   const compiler=t.mock.method(Ajv.prototype,'compile');
-  cold.prepareReadResponse();
+  cold.prepareReadResponse(id);
   const calls=compiler.mock.calls;
   assert.equal(calls.length,2);
   assert.equal(calls[0].arguments[0],binding.outputSchema.document);
   assert.equal(calls[1].arguments[0],binding.envelopeSchema);
-  cold.prepareReadResponse();
+  cold.prepareReadResponse(id);
   for(const kind of ['output','envelope']) {
-    assert.throws(()=>cold.validateBoundary('workspace.read',kind,{}),{code:'INVALID_ARGUMENT'});
+    assert.throws(()=>cold.validateBoundary(id,kind,{}),{code:'INVALID_ARGUMENT'});
   }
   assert.equal(compiler.mock.callCount(),2);
 });
@@ -81,6 +81,7 @@ test('unsupported and unresolved contract types fail generation rather than wide
   writeFileSync(join(root,'captures.ts'),readFileSync(new URL('../contracts/captures.ts',import.meta.url)));
   writeFileSync(join(root,'housekeeping.ts'),readFileSync(new URL('../contracts/housekeeping.ts',import.meta.url)));
   writeFileSync(join(root,'cohorts.ts'),readFileSync(new URL('../contracts/cohorts.ts',import.meta.url)));
+  writeFileSync(join(root,'assessment.ts'),readFileSync(new URL('../contracts/assessment.ts',import.meta.url)));
   writeFileSync(join(root,'managed-work.ts'),readFileSync(new URL('../contracts/managed-work.ts',import.meta.url)));
   writeFileSync(path, source.replace('label: string;', 'label: unknown;'));
   assert.throws(() => compileContract(path), /Unsupported boundary type/);
@@ -135,9 +136,14 @@ test('the actual generator refuses stale sources, missing dispatch coverage and 
 test('matrix additions preserve preview.18 memory output identities and bind the editor schema',()=>{
   const expected={
     'memory.read':'1e76a6673b0b59e382593b2fc4e78de61705a42819a2cbae336408fc00b92e80',
+    'memory.recovery.read':'8e930e02a611a15aa9d46f5fb9784cb7bd522ad2b15092c712ebb3f74f20b50b',
     'memory.assessments.read':'947b5d5956ca9dc74d93683064910094eeecd441837e170a934d3eba5867bf4c'
   };
   for(const [id,hash] of Object.entries(expected))
     assert.equal(catalog.operations.find(op=>op.id===id).outputSchema.ref.digest,'sha256:'+hash);
+  const recovery=catalog.operations.find(op=>op.id==='memory.recovery.read');
+  const ordinary=catalog.operations.find(op=>op.id==='memory.read');
+  assert.deepEqual(recovery.inputSchema.document,ordinary.inputSchema.document);
+  assert(recovery.outputSchema.document.required.includes('recovery'));
   assert(catalog.sources.some(source=>source.path==='contracts/matrix.schema.json'));
 });

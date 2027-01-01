@@ -9,6 +9,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {upgradeHost,inspectUpgradeGuards,switchCurrent,clientProcesses,renderUpgradeScript,reconcileProducer,selectProducerBasis} from '../scripts/upgrade-host.mjs';
 import {canonical,digest} from '../runtime/json.mjs';
 import {NativeLabor} from '../runtime/native-labor.mjs';
+import {nativeStartupReservation} from '../runtime/native-startup.mjs';
 import {fileURLToPath} from 'node:url';
 
 const archive=Buffer.from('Owned fixture archive'),release={name:'@inherent.design/moment',version:'0.2.0-preview.7',supportedFrom:['0.2.0-preview.5','0.2.0-preview.7'],sha256:createHash('sha256').update(archive).digest('hex'),integrity:'sha512-'+createHash('sha512').update(archive).digest('base64'),catalogDigest:'sha256:fixture'};
@@ -25,9 +26,69 @@ function fixture(t,scenario={}) {
   if(label==='install')stage();
   if(label==='apply'&&scenario.mutatePolicy)writeFileSync(join(moment,'runtime/housekeeping-producer.json'),'changed');
   const value=label==='old-status'?{health:{state:'ready'},contexts:[{id:'context',label:'Preserved context'}]}:label==='managed-status'?{state:'disabled'}:label==='stop'?{retired:true,health:{state:scenario.competingService?'ready':'stopped'}}:label==='preview'?{state:scenario.conflict?'conflict':'planned'}:label==='apply'?{state:'applied'}:label==='context'?{id:'context',label:'Preserved context'}:label==='describe'?{systemId:'system',catalog:{digest:release.catalogDigest},captureAdmission:'scoped-v1',captureCohorts:'indexed-v1'}:null;
-  return {status:0,stderr:'',stdout:label==='ps'?(scenario.live?'123 codex codex app-server\n':''):label==='pnpm-version'?'12.18.0\n':label==='describe'&&args.includes('agents')?JSON.stringify({catalog:{digest:release.catalogDigest}})+'\n':value?JSON.stringify({ok:true,value}):''};
+  if(label==='ps'){
+   const names=args.at(-1)==='pid=,comm=';
+   assert.deepEqual(args,['-axww','-o',names?'pid=,comm=':'pid=,args=']);
+   const self=scenario.emptyNames&&names?'':process.pid+' node\n';
+   return {status:0,stdout:self+(scenario.live&&names?'123 /private/long path/bin/codex\n':'')};
+  }
+  return {status:0,stderr:'',stdout:label==='pnpm-version'?'12.18.0\n':label==='describe'&&args.includes('agents')?JSON.stringify({catalog:{digest:release.catalogDigest}})+'\n':value?JSON.stringify({ok:true,value}):''};
  };
  return {home,moment,cli,old,next,link,recipient,calls,options:{home,node:process.execPath,pnpm:'/owned/pnpm',registry,archive,command}};
+}
+test('the upgrade descriptor requires an explicit supported local guard selection before staging', async t=>{
+ const f=fixture(t);
+ await assert.rejects(upgradeHost({...release,localReadGuards:'1'},f.options),/guard selection/);
+ assert.deepEqual(f.calls,[]);
+});
+for(const challenge of ['preview','apply','missing','correct']){
+ test('opted-in host checks both launcher receipts and service guard · '+challenge, {skip:process.platform!=='darwin'}, async t=>{
+  const f=fixture(t),seen=[],ownedEntryDigest='sha256:'+'4'.repeat(64);
+  const service=await import('node:net');
+  const socket=service.createServer(s=>s.destroy());
+  const name='r-'+'b'.repeat(32);
+  const path=join(f.moment,'runtime',name);
+  const command=(program,args,env)=>{
+   const result=f.options.command(program,args);
+   if(args.includes('add')){
+    mkdirSync(join(f.next,'runtime'));
+    writeFileSync(join(f.next,'runtime/client.mjs'),`export async function request(root,method,input,{onReadGuard}){
+      if(method==='context.get'&&input.contextId==='context')onReadGuard('${name}');
+      return {result:{ok:true,value:{id:input.contextId}}};
+    }`);
+   }
+   if(args.includes('connect')){
+    assert.ok(args.includes('--local-read-guards'));
+    const step=args.includes('--apply')?'apply':'preview';
+    seen.push(step);
+    const value=JSON.parse(result.stdout).value;
+    value.launcher={command:process.execPath,args:[join(f.next,'runtime/cli.mjs'),'mcp'],env:{MOMENT_HOME:f.moment,MOMENT_CATALOG_REVISION:release.catalogDigest,MOMENT_LOCAL_READ_GUARDS:'1'}};
+    value.ownedEntryDigest=ownedEntryDigest;
+    if(challenge===step){
+      if(step==='preview')delete value.launcher.env.MOMENT_LOCAL_READ_GUARDS;
+      else value.ownedEntryDigest='sha256:'+'5'.repeat(64);
+    }
+    return {...result,stdout:JSON.stringify({ok:true,value})};
+   }
+   if(args.includes('start')){
+    assert.equal(env.MOMENT_LOCAL_READ_GUARDS,'1');
+    seen.push('start');
+    return {status:0,stdout:JSON.stringify({ok:true,value:{action:'start',health:{state:'ready',instanceId:'instance'}}})};
+   }
+   return result;
+  };
+  if(challenge==='correct'){
+   await new Promise((resolve,reject)=>socket.once('error',reject).listen(path,resolve));
+   t.after(()=>socket.close());
+  }
+  const attempt=upgradeHost({...release,localReadGuards:true},{...f.options,command});
+  if(challenge==='correct'){
+   const state=await attempt;
+   assert.equal(state.localReadGuards,'observed');
+  }else await assert.rejects(attempt,/read guard/);
+  if(challenge==='preview')assert.ok(!f.calls.includes('stop'));
+  assert.deepEqual(seen,challenge==='preview'?['preview']:challenge==='apply'?['preview','apply']:['preview','apply','start']);
+ });
 }
 test('single upgrade stages exact archive, switches once and preserves hooks/policy with actual selected readback',async t=>{
  const f=fixture(t),policy=join(f.moment,'runtime/housekeeping-producer.json');writeFileSync(policy,'{"enabled":true,"sourceDigest":"old"}');
@@ -42,7 +103,7 @@ test('managed hooks, foreground calls and active setup writers prevent a partial
  for(const name of ['runtime/.managed-setup.lock','.project-association.lock']){
   const f=fixture(t);mkdirSync(join(f.moment,name));
   await assert.rejects(upgradeHost(release,f.options),/active or uncertain writer/);
-  assert.deepEqual(f.calls,['ps']);assert.equal(readlinkSync(f.link),f.old);
+  assert.deepEqual(f.calls,['ps','ps']);assert.equal(readlinkSync(f.link),f.old);
  }
 });
 test('upgrade preserves configured managed-host adoption and its exact setup receipt',async t=>{
@@ -77,7 +138,10 @@ test('a selected refresh checks the original setup, waits for startup work and d
      t.after(()=>clearImmediate(settle));
     }
    }
-   if(args.includes('managed.status'))return reply({policy:{enabled:true,digest:policyDigest}});
+   if(args.includes('managed.status')){
+    assert.equal(nativeStartupReservation(f.moment).release,undefined,'operator reservation must span the refresh');
+    return reply({policy:{enabled:true,digest:policyDigest}});
+   }
    if(!args.includes('setup'))return f.options.command(program,args);
    request=args[args.indexOf('--file')+1];
    const input=JSON.parse(readFileSync(request));assert.deepEqual(input.retireHooks,[]);assert.equal(input.id,setupId);
@@ -86,7 +150,7 @@ test('a selected refresh checks the original setup, waits for startup work and d
    return mode==='lost'?{status:1,stdout:'',stderr:'lost'}:reply({...setup,state:'configured'});
   }});
   if(mode==='changed'){
-   await assert.rejects(attempt,/changed since review/);assert.equal(dispatched,0);assert.deepEqual(f.calls,['ps']);
+   await assert.rejects(attempt,/changed since review/);assert.equal(dispatched,0);assert.deepEqual(f.calls,['ps','ps']);
   }else if(['busy','late-writer','missing-slot'].includes(mode)){
    await assert.rejects(attempt,mode==='busy'?/still busy/:mode==='late-writer'?/active or uncertain writer/:/disappeared/);
    assert.equal(dispatched,0);assert.equal(request,undefined);assert.equal(readlinkSync(f.link),f.next);
@@ -98,6 +162,7 @@ test('a selected refresh checks the original setup, waits for startup work and d
    }else{
     const result=await attempt;
     assert.equal(result.status,'COMPLETE');assert.equal(result.refresh.nativeCoverage,'unobserved');
+    assert.equal(result.nativeStartup,'released');
     if(mode==='startup'){
      assert.equal(result.startupLabor.dispatchId,dispatch.id);assert.equal(result.startupLabor.idleObserved,true);
      assert.equal(f.calls.filter(label=>label==='stop').length,1);assert.equal(f.calls.filter(label=>label==='apply').length,1);
@@ -105,6 +170,7 @@ test('a selected refresh checks the original setup, waits for startup work and d
    }
    assert.equal(dispatched,1);assert.equal(readlinkSync(f.link),f.next);
   }
+  if(mode!=='changed')nativeStartupReservation(f.moment).release();
  });
 });
 
@@ -187,6 +253,16 @@ test('upgrade distinguishes managed service lifetime from CLI users of the servi
  const commands=['start','restart','show','guidance','stop','list','status','version','serve','tools'];
  const census=commands.map((command,i)=>(i+1)+' node /a/runtime/cli.mjs '+command).join('\n');
  assert.deepEqual(clientProcesses(census,0).map(row=>row.pid),[1,2,3,4,5,6]);
+});
+test('host upgrade sees full executable paths, requires both process views and saves no arguments',async t=>{
+ const names='11 /private/long path/test/bin/codex\n12 /private/other/codex-moment\n13 node\n14 node\n';
+ const args='11 private-argv0\n12 codex-moment resume\n13 node /path/to/moment matrix show --private-value\n14 node /root/runtime/managed-service.mjs\n';
+ const callers=clientProcesses(args,0,names);
+ assert.deepEqual(callers.map(row=>row.pid).sort(),[11,12,13]);
+ assert.doesNotMatch(JSON.stringify(callers),/private-value|private-argv0|long path/);
+ const f=fixture(t,{emptyNames:true});
+ await assert.rejects(upgradeHost(release,f.options),/Cannot verify client retirement/);
+ assert.deepEqual(f.calls,['ps','ps']);assert.equal(readlinkSync(f.link),f.old);
 });
 test('a pending publication blocks upgrade before stop, even without a live hook process',async t=>{
  for(const name of ['.writer','.sequence.json.00000000-0000-4000-8000-000000000001.publishing','.event-v2-'+'a'.repeat(64),'.counter-v2-'+'d'.repeat(64),'.admission.sqlite-journal','unknown']){

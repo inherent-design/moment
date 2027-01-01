@@ -5,6 +5,7 @@ import { randomUUID, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, lstatSync, unlinkSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { Store } from './store.mjs';
+import {readWorkspaceIndex} from './workspace-index.mjs';
 import { Kernel } from './kernel.mjs';
 import { MaintenanceDeadlines } from './maintenance-deadlines.mjs';
 import { authenticate } from './credentials.mjs';
@@ -23,7 +24,7 @@ import { MemoryWorker } from './memory-worker.mjs';
 import { configuredMemoryProvider } from './codex-memory.mjs';
 import {configureGuidance,GuidanceRuntime} from './guidance-runtime.mjs';
 import {NativeLabor} from './native-labor.mjs';
-import {publishEnrollment} from './memory-enrollment.mjs';
+import {inspectEnrollment,publishEnrollment} from './memory-enrollment.mjs';
 import {assertMigrationReady} from './migration-state.mjs';
 import { DomainError, resultError } from './json.mjs';
 import {CaptureAssessmentRuntime} from './capture-assessment.mjs';
@@ -57,7 +58,7 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
   assertMigrationReady(root);
   const socketPath=runtimeSocket(root),auth=credentials(root),directory=join(root,'runtime');
   const store=new Store(join(directory,'store.sqlite'),systemId);
-  let claim,memory,memoryWorker,guidanceWorker,nativeLabor,enrollmentIssue,captureAssessment,housekeeping,housekeepingBackground,managedHost,managedProducer,managedLifecycle;
+  let claim,memory,memoryWorker,guidanceWorker,nativeLabor,enrollmentIssue,enrollmentRetry,closed=false,captureAssessment,housekeeping,housekeepingBackground,managedHost,managedProducer,managedLifecycle;
   try {
     claim=store.claimWriter();
     try {
@@ -76,7 +77,7 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
     catch{selectedGuidance={fileRoots:[],provider:{unavailableReason:'Guidance component custody is unavailable; other store operations remain usable'}};}
     if (process.platform==='darwin' && process.env.MOMENT_LOCAL_READ_GUARDS==='1')
       store.readGuards=new ReadGuards(join(root,'runtime'));
-    const kernel=new Kernel(store,{ ownerId:auth.principalId,cursorKey:auth.cursorKey,catalog:catalogIdentity,instanceId:claim.nonce,guidance:selectedGuidance });
+    const kernel=new Kernel(store,{ ownerId:auth.principalId,cursorKey:auth.cursorKey,catalog:catalogIdentity,instanceId:claim.nonce,guidance:selectedGuidance,readWorkspaceIndex:readWorkspaceIndex.bind(null,root) });
     captureAssessment=new CaptureAssessmentRuntime(root,async(method,input)=>{
       const result=kernel.call(method,input,auth.principalId);if(!result.ok)throw new DomainError(result.error.code,result.error.message,result.error.retry);return result.value;
     });
@@ -87,11 +88,25 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
       memory={read:unavailable,readAssessments:unavailable,focus:unavailable,configure:unavailable,observe:unavailable,rebuild:unavailable,cancel:unavailable,reconcile:unavailable,active:()=>undefined,hasPending:()=>false,close:()=>{}};
       selectedMemoryProvider={unavailableReason:'Session memory storage is unavailable; other Moment operations remain available',ready:async()=>unavailable()};
     }
-    const updateEnrollment=()=>{
-      try{publishEnrollment(root,systemId,memory.subscriptions());enrollmentIssue=undefined;}
-      catch{enrollmentIssue='The automatic capture projection is unavailable; inspect local enrollment custody. Configuration/history remain retained.';}
+    // Retry only the derived file once after a failed publication. Read current
+    // subscriptions again, never replay a configuration or write on a read.
+    const updateEnrollment=(retry=true)=>{
+      if(closed)return;
+      try{
+        publishEnrollment(root,systemId,memory.subscriptions());enrollmentIssue=undefined;
+        clearTimeout(enrollmentRetry);enrollmentRetry=undefined;
+      }catch(error){
+        enrollmentIssue=error.code==='LIMIT_EXCEEDED'
+          ?'The automatic capture projection exceeds its bounds. Preserve subscriptions and inspect enrollment capacity.'
+          :'The automatic capture projection is unavailable. Inspect private enrollment storage and retain the original request.';
+        if(retry&&!enrollmentRetry)enrollmentRetry=setTimeout(()=>{enrollmentRetry=undefined;updateEnrollment(false);},1000).unref();
+      }
     };
     if(memory.subscriptions)updateEnrollment();
+    const inspectRecovery=subscriptions=>({
+      projection:inspectEnrollment(root,systemId,subscriptions),
+      ...(selectedMemoryProvider?.lastJournalCheck?{lastJournalCheck:selectedMemoryProvider.lastJournalCheck}:{})
+    });
     try {
       nativeLabor=new NativeLabor(root,{onChange:()=>{memoryWorker?.wake();guidanceWorker?.wake();}});
       if(memory.active())nativeLabor.retain('memory',memory.active());
@@ -102,7 +117,7 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
     memoryWorker=new MemoryWorker(memory,{provider:nativeLabor.provider('memory',selectedMemoryProvider),recover:true});
     guidanceWorker=new GuidanceRuntime(kernel,root,{provider:nativeLabor.provider('guidance',guidanceProvider??selectedGuidance.provider),onChange:contextId=>queuePump(contextId)});
     kernel.guidance.workerStatus=()=>guidanceWorker.status();
-    let maintenanceTimer,closed=false,closeService,maintenanceDiagnostics=0;
+    let maintenanceTimer,closeService,maintenanceDiagnostics=0;
     let pumpHandle,pumping=false;const dirty=new Set();
     const queuePump=contextId=>{
       if (closed) return;
@@ -154,7 +169,7 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
     housekeepingBackground=new HousekeepingBackground(root,housekeeping,housekeepingDomain,{instanceId:claim.nonce,onChange:armMaintenance});housekeeping.executionStatus=()=>housekeepingBackground.status();
     managedProducer=new ManagedProducer(root,{kernel,principalId:auth.principalId});
     managedLifecycle=new ManagedLifecycle(root,{kernel,principalId:auth.principalId,config:()=>managedHost?.config(),domain:housekeepingDomain,onChange:armMaintenance});
-    managedHost=new ManagedHost(root,{kernel,memory,memoryWorker,principalId:auth.principalId,updateEnrollment,engine:managedLifecycle});managedLifecycle.wake();
+    managedHost=new ManagedHost(root,{kernel,memory,memoryWorker,principalId:auth.principalId,updateEnrollment,enrollmentStatus:()=>enrollmentIssue,engine:managedLifecycle});managedLifecycle.wake();
     kernel.executions.maintainAll();
     const sockets=new Set();
     const server=net.createServer(socket=>{
@@ -240,7 +255,11 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
             if(session.principalId!==auth.principalId || session.grants) result={ok:false,error:{code:'FORBIDDEN',message:'Session memory requires the local owner credential; delegated access is not implemented',retry:'never',details:null}};
             else try {
               let value;
-              if(request.method==='memory.read') value=memory.read(request.params,memoryWorker.status(),enrollmentIssue);
+              if(request.method==='memory.read'||request.method==='memory.recovery.read')
+                value=memory.read(request.params,memoryWorker.status(),enrollmentIssue,request.method==='memory.recovery.read'?inspectRecovery:undefined);
+              else if(request.method==='memory.notice.read') value=memory.notice(request.params);
+              else if(request.method==='memory.hook') value=managedHost.allowAutomatic(request.params.session)
+                ?memory.hook(request.params,memoryWorker.status(),enrollmentIssue):{};
               else if(request.method==='memory.assessments.read') value=memory.readAssessments(request.params);
               else if(request.method==='memory.focus') value=memory.focus(request.params,session.principalId);
               else if(request.method==='memory.configure') {
@@ -253,7 +272,7 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
               else if(request.method==='memory.reconcile') value=memoryWorker.reconcile(request.params.dispatchId,request.params.resolution);
               try {validateBoundary(request.method,'output',value);} catch {throw Error('Memory output does not match the installed contract; reconcile possible admitted changes');}
               result={ok:true,value};
-              if(!['memory.read','memory.assessments.read','memory.focus','memory.configure'].includes(request.method)) memoryWorker.wake();
+              if(!['memory.hook','memory.notice.read','memory.read','memory.recovery.read','memory.assessments.read','memory.focus','memory.configure'].includes(request.method)) memoryWorker.wake();
             } catch(error) {if(!(error instanceof DomainError)) throw error;result=resultError(error);}
             const frame=JSON.stringify({jsonrpc:'2.0',id:request.id,result})+'\n';
             if(Buffer.byteLength(frame)>1048576) {error(request.id,-32603,'Response exceeds frame limit; use a smaller selection');return;}
@@ -305,13 +324,14 @@ export async function serve(root,systemId,{memoryProvider,memoryLimits,guidanceP
     memoryWorker.wake();
     for (const id of store.contextIds()) queuePump(id);
     closeService=async()=>{
-      if (closed) return;closed=true;store.readGuards?.close();clearTimeout(maintenanceTimer);clearImmediate(pumpHandle);store.notifications.off('commit',onCommit);
+      if (closed) return;closed=true;clearTimeout(enrollmentRetry);store.readGuards?.close();clearTimeout(maintenanceTimer);clearImmediate(pumpHandle);store.notifications.off('commit',onCommit);
       for (const socket of sockets) socket.destroy();
       await managedLifecycle.close();await managedHost.close();await managedProducer.close();nativeLabor.close();housekeeping.closed=true;await captureAssessment.close();await housekeepingBackground.close();await housekeeping.close();await verifier.close();await guidanceWorker.close();await memoryWorker.close();memory.close();
       await new Promise(resolve=>server.close(resolve));store.releaseWriter(claim);store.close();
     };
     return { socketPath,close:closeService };
   } catch(error) {
+    closed=true;clearTimeout(enrollmentRetry);
     await managedLifecycle?.close();await managedHost?.close();await managedProducer?.close();
     if(captureAssessment)await captureAssessment.close();if(housekeepingBackground)await housekeepingBackground.close();if(housekeeping)await housekeeping.close();
     nativeLabor?.close();if(guidanceWorker)await guidanceWorker.close();if(memoryWorker) await memoryWorker.close();if(memory) memory.close();

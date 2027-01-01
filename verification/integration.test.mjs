@@ -32,6 +32,41 @@ function fixture(t,{config=true}={}) {
 }
 const state=(result,expected)=>assert.equal(result.value?.state,expected,JSON.stringify(result));
 
+test('the local guard option belongs to the selected launcher, never the calling shell',async t=>{
+  const f=fixture(t);
+  const run=(command,flags,expected=0)=>{
+    const args=[cli.pathname,command,'--codex-home',f.codexHome,'--moment-home',f.momentHome,'--json',...flags];
+    const env={...commandEnv,HOME:f.root,CODEX_HOME:f.codexHome,MOMENT_LOCAL_READ_GUARDS:'1'};
+    const child=spawnSync(process.execPath,args,{env,encoding:'utf8',timeout:30000});
+    assert.equal(child.status,expected,child.stderr+child.stdout);
+    return JSON.parse(child.stdout);
+  };
+  assert.equal(run('connect',[]).value.launcher.env.MOMENT_LOCAL_READ_GUARDS,undefined);
+  assert.equal(run('disconnect',['--local-read-guards'],1).error.code,'INVALID_ARGUMENT');
+  assert.equal(readFileSync(f.target,'utf8'),original);
+  if(process.platform!=='darwin'){
+    assert.equal(run('connect',['--local-read-guards'],1).error.code,'CAPABILITY_UNAVAILABLE');
+    return;
+  }
+  const longHome=join(f.root,'x'.repeat(75));
+  const refusal=await createIntegration({localReadGuards:true}).reconcile({...f.request(),momentHome:longHome});
+  assert.equal(refusal.error.code,'CAPABILITY_UNAVAILABLE');
+  assert.equal(existsSync(longHome),false);
+  const guarded=['--local-read-guards'];
+  const preview=run('connect',guarded);
+  state(preview,'planned');
+  assert.equal(preview.value.launcher.env.MOMENT_LOCAL_READ_GUARDS,'1');
+  assert.equal(readFileSync(f.target,'utf8'),original);
+  const result=run('connect',[...guarded,'--apply']);
+  state(result,'applied');
+  assert.equal(result.value.ownedEntryDigest,preview.value.ownedEntryDigest);
+  state(run('connect',guarded),'unchanged');
+  state(run('connect',['--apply']),'applied');
+  assert.doesNotMatch(readFileSync(f.target,'utf8'),/MOMENT_LOCAL_READ_GUARDS/);
+  state(run('disconnect',['--apply']),'applied');
+  assert.equal(readFileSync(f.target,'utf8'),original);
+});
+
 test('supported CLI preview/apply/repeat/remove preserves unrelated bytes and exposes the exact launcher',async t=>{
   const f=fixture(t),preview=await f.run('connect',false);state(preview,'planned');
   assert.equal(existsSync(f.momentHome),false);assert.equal(readFileSync(f.target,'utf8'),original);

@@ -11,6 +11,10 @@ const receiver = object({name:{...string,maxLength:128},revision:implementationR
 const fileComparison = object({},{observedFiles:{...array(object({sourceId:id,path:string,wholeDigest:hash},{definitionDigest:hash})),maxItems:32}});
 const enumeration = (...values) => ({ enum: values });
 const reference = name => ({ $ref: `#/$defs/${name}` });
+const recordPin=object({id,revision:integer,digest:hash});
+const checkoutRequest=object({contextId:id,location:string});
+const cellKey={type:'string',pattern:'^[a-z][a-z0-9-]{0,47}$'};
+const memoryRead = object({session:reference('MemorySession')},{compareWork:reference('AttachmentTarget'),sourceIds:{...array(string),maxItems:100,uniqueItems:true},maximumBytes:{type:'integer',minimum:1,maximum:262144},workingSetId:{...string,maxLength:128},includeWorkingSets:{type:'boolean'}});
 export const defs = {
   Ref: object({ systemId: id, contextId: id, id }),
   SchemaRef: object({ name: string, version: string, digest: hash }),
@@ -63,6 +67,7 @@ defs.Proposal=object({ id,incidentId:id,basisRevision:integer,policy:reference('
 defs.SourceSelection={anyOf:[object({kind:{const:'whole'}}),object({kind:{const:'lines'},first:{...integer,minimum:1},last:{...integer,minimum:1}}),object({kind:{const:'utf8-range'},offset:integer,byteLength:integer}),object({kind:{const:'json-pointer'},pointer:{type:'string',maxLength:4096}})]};
 defs.GuidanceSourceDefinition=object({label:{...string,maxLength:512},locator:{anyOf:[object({kind:{const:'file'},path:string}),object({kind:{const:'record'},ref:reference('Ref')})]},selection:reference('SourceSelection'),locations:{...array(string),minItems:1,maxItems:32,uniqueItems:true},classification:enumeration('public','private','sensitive','unknown'),evidence:reference('Evidence')});
 defs.GuidanceTask=object({description:{...string,maxLength:16384},location:string,sourceRefs:{...array(reference('Ref')),maxItems:32,uniqueItems:true}});
+const workspaceFilter={query:{...string,maxLength:128},state:enumeration('open','resting','current','history')};
 const read = { contextId: id };
 const readOptional = { atRevision: integer };
 const mutation = { contextId: id, expectedRevision: integer, idempotencyKey: string };
@@ -78,7 +83,10 @@ export const inputSchemas = {
   'housekeeping.release':{anyOf:[object({kind:{const:'artifacts'},expectedRevision:integer,idempotencyKey:string,leases:{type:'array',minItems:1,maxItems:64}}),object({kind:{const:'capacity'},expectedRevision:integer,idempotencyKey:string,reservation:true})]},
   'system.describe': object({ protocolVersion: { const: '0.1' } },{includeCapabilities:{type:'boolean'},includeCohorts:{type:'boolean'},includeManagedNamespaces:{type:'boolean'}}),
   'service.stop': object({ expectedInstanceId: id }),
-  'memory.read':object({session:reference('MemorySession')},{compareWork:reference('AttachmentTarget'),sourceIds:{...array(string),maxItems:100,uniqueItems:true},maximumBytes:{type:'integer',minimum:1,maximum:262144},workingSetId:{...string,maxLength:128},includeWorkingSets:{type:'boolean'}}),
+  'memory.read':memoryRead,
+  'memory.notice.read':object({session:reference('MemorySession')}),
+  'memory.hook':object({session:reference('MemorySession'),subscriptionRevision:{...integer,minimum:1},event:enumeration('SessionStart','UserPromptSubmit')},{maximumBytes:{type:'integer',minimum:1,maximum:262144},location:{...string,maxLength:4096}}),
+  'memory.recovery.read':memoryRead,
   'memory.assessments.read':object({session:reference('MemorySession')},{assessmentId:{...string,maxLength:128},maximumBytes:{type:'integer',minimum:1,maximum:262144},limit:{type:'integer',minimum:1,maximum:32},cursor:{...string,maxLength:1024},part:enumeration('basis','profile','nativeProfile','preparation','request','renderedInput','nativeSchema','outcome','rawOutput'),bodyRange:object({offset:integer,byteLength:{type:'integer',minimum:1,maximum:131072}})}),
   'memory.configure':object({session:reference('MemorySession'),expectedRevision:integer,idempotencyKey:{...string,maxLength:128},enabled:{type:'boolean'}}),
   'memory.focus':object({session:reference('MemorySession'),expectedFocusRevision:integer,idempotencyKey:{...string,maxLength:128},action:{anyOf:[object({kind:{const:'select'},purposeKey:{...string,maxLength:256}},{label:{...string,maxLength:512},purpose:{type:'string',maxLength:4096},returnPoint:{type:'string',maxLength:2048},basisSourceIds:{...array({...string,maxLength:128}),maxItems:16,uniqueItems:true},seedFrom:{...string,maxLength:128},work:{anyOf:[reference('AttachmentTarget'),{type:'null'}]},guidance:{...array(reference('MemoryGuidanceBinding')),maxItems:8}}),object({kind:{const:'release'},workingSetId:{...string,maxLength:128}},{replacementId:{...string,maxLength:128}})]}}),
@@ -99,7 +107,7 @@ export const inputSchemas = {
   'schema.get': object({ ...read, schema: reference('SchemaRef') }, readOptional),
   'incident.create': object({ ...mutation, id, incident: reference('Incident') }, { evidence: reference('Evidence') }),
   'incident.get': object({ ...read, incidentId: id }, readOptional),
-  'incident.list': object({ ...read,limit:page },{ ...readOptional,statuses:{...array(enumeration('open','resting','completed','cancelled')),maxItems:4,uniqueItems:true},cursor:string,view:enumeration('summary') }),
+  'incident.list': object({ ...read,limit:page },{ ...readOptional,statuses:{...array(enumeration('open','resting','completed','cancelled')),maxItems:4,uniqueItems:true},cursor:string,view:enumeration('summary','workspace'),browse:object({},{...workspaceFilter,projectId:id}) }),
   'incident.update': object({ ...mutation, incidentId: id, incident: reference('Incident'), evidence: reference('Evidence') }),
   'graph.transact': object({ ...mutation, changes: array(reference('Change')) }),
   'graph.query': object({ ...read, selector: reference('Selector'), limit: page }, { ...readOptional, cursor: string }),
@@ -133,9 +141,14 @@ export const inputSchemas = {
   'messages.ack':object({ ...mutation,messageIds:{ ...array(id),minItems:1,maxItems:100,uniqueItems:true } }),
   'prompt.compose':object({ ...read,incidentId:id,template:reference('Ref'),sourceRefs:{ ...array(reference('Ref')),maxItems:32 },outputSchema:reference('SchemaRef'),maximumInputBytes:{ type:'integer',minimum:1,maximum:262144 } },readOptional),
   'bindings.discover':object({}, {operationId:string,cursor:string,limit:page}),
-  'workspace.attach':object({}, {projectId:id,location:string,contextId:id,incidentId:id,incidentCursor:string}),
+  'workspace.attach':object({}, {
+    directory:object({index:enumeration('projects','files')},{query:workspaceFilter.query,page:{type:'integer',minimum:1,maximum:1024},
+      limit:{type:'integer',minimum:1,maximum:20},expectedDigest:hash}),
+    projectId:id,location:string,contextId:id,incidentId:id,incidentCursor:string,browse:object({},{...workspaceFilter,limit:{type:'integer',minimum:1,maximum:20},projectName:{...string,maxLength:128}})}),
   'captures.read':object({target:object({systemId:id,contextId:id,incidentId:id})},{payloadIds:{...array({...string,maxLength:128}),maxItems:64,uniqueItems:true},maximumBytes:{type:'integer',minimum:1024,maximum:65536},membership:object({payloadId:{...string,maxLength:128},page:{type:'integer',minimum:0,maximum:15}}),includeLifecycle:{type:'boolean'},includeHistory:{type:'boolean'},cohort:object({},{operationId:id,snapshotId:id,cursor:integer,limit:{type:'integer',minimum:1,maximum:4096}}),historical:object({record:reference('Ref'),digest:hash})}),
-  'workspace.read':object({target:object({systemId:id,contextId:id},{incidentId:id,projectId:id})}, {knownDirectiveDigest:hash,maximumBytes:{type:'integer',minimum:1,maximum:65536},limit:page,detailRefs:{...array(reference('Ref')),maxItems:100},includeMessages:{type:'boolean'},timeline:object({question:enumeration('resume','explain','impact','learn','handoff')},{receiver,focusId:id,originalId:id,throughRevision:integer,expectedRevision:integer})}),
+  'matrix.challenge':object({target:object({systemId:id,contextId:id,incidentId:id},{projectId:id}),select:object({expected:hash},{checkout:checkoutRequest}),candidate:recordPin,witness:recordPin,receiver:cellKey,cell:cellKey},{maximumBytes:{type:'integer',minimum:1024,maximum:65536}}),
+  'matrix.assess':object({target:object({systemId:id,contextId:id,incidentId:id},{projectId:id}),select:object({expected:hash},{checkout:checkoutRequest}),candidate:recordPin,receiver:cellKey},{cell:cellKey,maximumBytes:{type:'integer',minimum:1024,maximum:65536}}),
+  'workspace.read':object({target:object({systemId:id,contextId:id},{incidentId:id,projectId:id})}, {select:object({},{expected:hash,checkout:checkoutRequest,original:recordPin}),knownDirectiveDigest:hash,maximumBytes:{type:'integer',minimum:1,maximum:65536},limit:page,detailRefs:{...array(reference('Ref')),maxItems:100},includeMessages:{type:'boolean'},timeline:object({question:enumeration('resume','explain','impact','learn','handoff')},{receiver,focusId:id,originalId:id,throughRevision:integer,expectedRevision:integer})}),
 };
 
 const managedObject=(required,optional={})=>object({...mutation,...Object.fromEntries(required.map(key=>[key,true]))},Object.fromEntries(Object.keys(optional).map(key=>[key,true])));
@@ -158,6 +171,6 @@ Object.assign(inputSchemas,{
  'stream.seal':managedObject(['id','streamId','operation','artifacts','outcome','evidence'],{artifactIndex:true,outputContract:true,head:true}),
  'incident.reopen':managedObject(['incidentId','expectedIncidentDigest','state','reason','evidence'],{criteria:true,criteriaChangeEvidence:true}),
  'session.read':object({contextId:id,session:reference('MemorySession')},{maximumBytes:{...integer,minimum:1024,maximum:262144},cursor:string,limit:{...integer,minimum:1,maximum:100}}),
- 'managed.status':object({contextId:id},{includeProfiles:{type:'boolean'},includeUseIndex:{type:'boolean'},session:reference('MemorySession'),work:true,sections:{...array({enum:['streams','runs','participations','maintenance']}),maxItems:4,uniqueItems:true},streamIds:{...array(id),maxItems:64,uniqueItems:true},maximumBytes:{...integer,minimum:1024,maximum:262144},cursor:string,limit:{...integer,minimum:1,maximum:100}}),
+ 'managed.status':object({contextId:id},{checkoutLocation:string,includeProfiles:{type:'boolean'},includeUseIndex:{type:'boolean'},session:reference('MemorySession'),work:true,sections:{...array({enum:['streams','runs','participations','maintenance']}),maxItems:4,uniqueItems:true},streamIds:{...array(id),maxItems:64,uniqueItems:true},maximumBytes:{...integer,minimum:1024,maximum:262144},cursor:string,limit:{...integer,minimum:1,maximum:100}}),
  'workspace.register':managedObject(['expectedRegistryDigest','project','location','evidence'],{associationContextId:true}),
 });

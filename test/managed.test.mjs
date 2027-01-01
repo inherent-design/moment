@@ -2,8 +2,8 @@ import {publishCapture} from '../runtime/captures.mjs';
 import {DomainError} from '../runtime/json.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, renameSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, renameSync, symlinkSync, unlinkSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -14,7 +14,7 @@ import { createManaged } from '../runtime/managed.mjs';
 import { createClient,request } from '../runtime/client.mjs';
 import { issueCredential } from '../runtime/credentials.mjs';
 import { digest, canonical } from '../runtime/json.mjs';
-import { start, stop } from './daemon-fixture.mjs';
+import { start, stop, cli } from './daemon-fixture.mjs';
 import { limits, incident } from './helpers.mjs';
 
 const evidence={sources:[],method:'Managed boundary test',artifactDigests:[]};
@@ -256,6 +256,16 @@ test('a brief fences one incident on the selected grant, never borrowing a conte
     basis:[{key:'ref:'+systemId+'/'+contextId+'/'+source.id,revision:(await current(source.id)).selection.source.digest}],
     findings:[],provisional:[],required:[],history:[],pendingOperations:[],nextAction:'Prepare the local check',evidence:{...evidence,sources:[source]}};
   const saved=await f.write('work.publish',{id:randomUUID(),historyId:randomUUID(),incidentId,expectedIncidentDigest:original.digest,head});
+  const listing=async (client=f.managed)=>{
+    const r=await client.call('workspace.attach',{contextId,location,browse:{query:incidentId}});
+    assert.equal(r.ok,true,JSON.stringify(r.error));
+    assert.equal(r.value.page.total,1);
+    const row=r.value.page.items[0];
+    for(const quote of [head.nextAction,head.summary,body])assert.ok(!JSON.stringify(row).includes(quote));
+    return row;
+  };
+  const listed=await listing();
+  assert.deepEqual(listed.recorded,{id:saved.current.id,revision:listed.revision,state:'open',pending:0,projectId:work.projectId});
   const active=await current();
   assert.equal(active.selection.source.id,saved.current.id);
   assert.equal(active.display.recordedAction,head.nextAction);
@@ -274,8 +284,10 @@ test('a brief fences one incident on the selected grant, never borrowing a conte
   assert.match(corrected.notes.join(' '),/different revisions/);
   const after=await f.domain('incident.get',{contextId,incidentId});
   assert.equal(corrected.asOf,after.revision);
+  const held=await listing();assert.ok(held.revision>held.recorded.revision);
   await f.write('incident.update',{incidentId,incident:{...changed,continuation:[source]},evidence});
   assert.equal((await readBrief(f.managed,work,location,saved.current.id)).error.code,'NOT_FOUND');
+  assert.equal((await listing()).recorded,undefined);
   assert.deepEqual((await f.domain('control.get',{contextId,ref:saved.current})).value,head);
 });
 
@@ -329,7 +341,14 @@ test('offline bindings discovery does not initialize or start a personal store',
   const parent=mkdtempSync(join(tmpdir(),'moment-offline-'));t.after(()=>rmSync(parent,{recursive:true,force:true}));
   const root=join(parent,'absent');
   const result=await createManaged({root}).call('bindings.discover',{});
-  assert.equal(result.ok,true);assert.equal(result.value.exposedOperations.length,45);assert.ok(result.value.exposedOperations.includes('housekeeping.record'));assert.ok(result.value.exposedOperations.includes('housekeeping.read'));assert.ok(result.value.exposedOperations.includes('memory.read'));assert.ok(result.value.exposedOperations.includes('memory.assessments.read'));assert.ok(result.value.exposedOperations.includes('memory.focus'));assert.ok(result.value.exposedOperations.includes('memory.configure'));assert.ok(result.value.exposedOperations.includes('guidance.review'));assert.equal(existsSync(root),false);
+  assert.equal(result.ok,true);assert.equal(result.value.exposedOperations.length,49);
+  assert.ok(result.value.exposedOperations.includes('matrix.challenge'));
+  assert.ok(result.value.exposedOperations.includes('memory.notice.read'));
+  assert.ok(!result.value.exposedOperations.includes('memory.hook'));
+  assert.ok(result.value.exposedOperations.includes('matrix.assess'));
+  assert.ok(result.value.exposedOperations.includes('memory.recovery.read'));
+  assert.ok(!result.value.exposedOperations.includes('memory.observe'));
+  assert.ok(result.value.exposedOperations.includes('housekeeping.record'));assert.ok(result.value.exposedOperations.includes('housekeeping.read'));assert.ok(result.value.exposedOperations.includes('memory.read'));assert.ok(result.value.exposedOperations.includes('memory.assessments.read'));assert.ok(result.value.exposedOperations.includes('memory.focus'));assert.ok(result.value.exposedOperations.includes('memory.configure'));assert.ok(result.value.exposedOperations.includes('guidance.review'));assert.equal(existsSync(root),false);
   for(const operation of ['checkout.observe','session.attach','session.bind','session.read','session.close','work.publish','participation.claim','participation.release','stream.configure','stream.begin','stream.observe','stream.seal','managed.status','incident.reopen'])assert.ok(result.value.exposedOperations.includes(operation),operation);
 });
 
@@ -359,6 +378,7 @@ test('explicit project/location/context selects central work without guessing th
   assert.equal(exact.value.attachment.principalId,f.owner.principalId);
   assert.equal((await f.managed.call('workspace.attach',{contextId:f.contextId,projectId:randomUUID()})).error.code,'NOT_FOUND');
   assert.equal((await f.managed.call('workspace.attach',{contextId:f.contextId,projectId:f.projectId,location:tmpdir()})).error.code,'INVALID_ARGUMENT');
+  assert.equal((await f.managed.call('workspace.attach',{contextId:f.contextId,location:tmpdir(),incidentId:randomUUID()})).error.code,'INVALID_ARGUMENT');
   assert.equal(existsSync(join(f.location,'.moment')),false);
   assert.equal(one.ref.contextId,f.contextId);
 });
@@ -735,4 +755,230 @@ test('an implementation handoff checks authorized record versions on the selecte
   const denied=await restricted.managed.call('workspace.read',{target,timeline,detailRefs:refs});
   assert.equal(denied.ok,false);assert.ok(['NOT_FOUND','FORBIDDEN'].includes(denied.error.code));
   assert.ok(!JSON.stringify(denied).includes('Stop, reopen'));
+});
+
+test('workspace browsing finds shared, unassigned and resting work after the first page without selecting it',async t=>{
+  const f=await fixture(t),{root,location,contextId,projectId}=f;
+  const registry=JSON.parse(readFileSync(join(root,'registry.json')));
+  const other=randomUUID();
+  registry.projects.push({id:other,label:'Engine intake',locations:[],origins:[],contextIds:[contextId]});
+  writeFileSync(join(root,'registry.json'),JSON.stringify(registry));
+  writeFileSync(join(root,'contexts',contextId,'manifest.json'),JSON.stringify({formatVersion:1,id:contextId,projectIds:[projectId,other]}));
+  const source=(await f.domain('context.get',{contextId})).policy;
+  const ids=Array.from({length:25},(_,i)=>'00000000-0000-4000-8000-'+String(i+1).padStart(12,'0'));
+  for (const [i,id] of ids.entries()){
+    const status=i===24?'resting':i===23?'completed':'open';
+    await f.write('incident.create',{id,incident:{...incident,purpose:i===24?'Previous delivery\nCurrent build differs by release':('Review '+i),status},evidence:{...evidence,sources:[source]}});
+  }
+  mkdirSync(join(root,'intents'),{recursive:true});
+  function route(index,name,projectIds){
+    const id=ids[index],dir=join(root,'incidents',id);mkdirSync(dir,{recursive:true});
+    writeFileSync(join(dir,'intent.md'),'Do not infer status from this file.');
+    symlinkSync('../incidents/'+id+'/intent.md',join(root,'intents',name+'.md'));
+    if(projectIds)writeFileSync(join(dir,'manifest.json'),JSON.stringify({formatVersion:1,id,contextId,projectIds}));
+  }
+  route(24,'release-notes',[projectId,other]);route(24,'old-release');
+  route(22,'one-owner',[projectId]);route(20,'engine-only',[other]);
+  const browse=async (params={},after={})=>f.managed.call('workspace.attach',{location,browse:params,...after});
+  const view=async(...args)=>{const r=await browse(...args);assert.equal(r.ok,true,JSON.stringify(r));assert.equal(r.value.kind,'workspace');return r.value.page;};
+  const first=await view({limit:4});
+  assert.equal(first.projectId,projectId);assert.equal(first.state,'open');
+  assert.deepEqual(first.counts,{open:23,resting:1,completed:1,cancelled:0});
+  assert.equal(first.total,23);assert.equal(first.items[0].ref.id,ids[22]);
+  assert.equal(first.items[0].link,'direct');
+  const all=[...first.items];
+  for(let next=first.nextCursor;next;){
+    const page=await view({limit:4},{contextId,incidentCursor:next});
+    all.push(...page.items);next=page.nextCursor;
+  }
+  assert.deepEqual(all.map(i=>i.ref.id).sort(),ids.slice(0,23));
+  assert.equal(all.find(i=>i.ref.id===ids[20]).link,'related');
+  assert.equal(all.filter(i=>i.link==='unassigned').length,21);
+  for(const query of ['release-notes','OLD-release',ids[24],'engine NOTES','current build']){
+    const page=await view({query});
+    assert.deepEqual(page.items.map(i=>i.ref.id),[ids[24]]);
+    assert.equal(page.items[0].link,'shared');assert.equal(page.items[0].labelTruncated,true);
+    assert.equal(page.items[0].status,'resting');assert.equal(page.nextCursor,undefined);
+  }
+  assert.deepEqual((await view({state:'history'})).items.map(i=>i.ref.id),[ids[23]]);
+  assert.equal((await view({state:'resting'})).items.length,1);
+  assert.equal((await view({query:'no-match'})).total,0);
+  assert.equal((await browse({query:'changed'},{contextId,incidentCursor:first.nextCursor})).error.code,'INVALID_ARGUMENT');
+  assert.equal((await browse({},{incidentId:ids[0]})).error.code,'INVALID_ARGUMENT');
+  assert.equal((await f.domain('context.get',{contextId})).revision,first.snapshotRevision);
+  unlinkSync(join(root,'intents','one-owner.md'));
+  assert.equal((await browse({},{contextId,incidentCursor:first.nextCursor})).error.code,'REVISION_CONFLICT');
+  const fresh=await view({limit:1});
+  await f.createIncident({purpose:'Changed context'});
+  assert.equal((await browse({},{contextId,incidentCursor:fresh.nextCursor})).error.code,'REVISION_CONFLICT');
+});
+
+
+test('local hints never extend delegated visibility, and invalid metadata never selects or filters out work',async t=>{
+  const f=await fixture(t),{location,contextId,root}=f;
+  const visible=await f.createIncident({purpose:'One visible incident'}),privateRow=await f.createIncident({purpose:'Invisible purpose'});
+  const id=visible.ref.id;
+  const intents=join(root,'intents'),directory=join(root,'incidents',id);
+  mkdirSync(intents,{recursive:true});mkdirSync(directory,{recursive:true});
+  writeFileSync(join(directory,'intent.md'),'Ignored words');
+  symlinkSync('../incidents/'+id+'/intent.md',join(intents,'private-label.md'));
+  symlinkSync(join(root,'registry.json'),join(directory,'manifest.json'));
+  symlinkSync(join(root,'registry.json'),join(intents,'foreign-name.md'));
+  const d=await f.delegate([id]);
+  const list=async(managed,query)=>{
+    const r=await managed.call('workspace.attach',{location,browse:query?{query}:{}});
+    assert.equal(r.ok,true,JSON.stringify(r));return r.value.page;
+  };
+  const owner=await list(f.managed,'private-label');
+  assert.equal(owner.total,1);assert.equal(owner.metadata,'partial');
+  assert.equal(owner.items[0].link,'unassigned');
+  for(const name of ['foreign-name','Ignored words'])assert.equal((await list(f.managed,name)).total,0);
+  const view=await list(d.managed);
+  assert.deepEqual(view.items.map(item=>item.ref.id),[id]);assert.equal(view.counts.open,1);
+  assert.equal(view.metadata,'restricted');assert.equal(view.items[0].link,'restricted');
+  assert.deepEqual(view.items[0].aliases,[]);assert.equal(view.projectLabel,undefined);
+  for(const query of ['private-label',privateRow.ref.id,'Invisible purpose']){
+    assert.equal((await list(d.managed,query)).total,0);
+  }
+  assert.equal((await d.managed.call('workspace.attach',{browse:{projectName:'Selected project'}})).error.code,'NOT_FOUND');
+  const cursor=(await f.managed.call('workspace.attach',{location,browse:{limit:1}})).value.page.nextCursor;
+  assert.equal((await d.managed.call('workspace.attach',{location,contextId,browse:{},incidentCursor:cursor})).error.code,'INVALID_ARGUMENT');
+  assert.equal((await d.managed.call('workspace.attach',{contextId,incidentId:privateRow.ref.id})).error.code,'NOT_FOUND');
+  for(const browse of [{query:' '},{query:'one\ntwo'},{query:'x'.repeat(129)},{limit:21},{query:'a b c d e f g h i'}]){
+    assert.equal((await f.managed.call('workspace.attach',{location,browse})).error.code,'INVALID_ARGUMENT');
+  }
+  for(const invalid of [{view:'summary',browse:{}},{view:'workspace',statuses:['open']},{view:'workspace',atRevision:1},{view:'workspace',limit:21}]){
+    assert.equal((await f.client.call('incident.list',{contextId,limit:1,...invalid})).error.code,'INVALID_ARGUMENT');
+  }
+});
+
+test('workspace command reads a running service, keeps scope on later pages and leaves stopped homes alone',async t=>{
+  const f=await fixture(t),{root,contextId,location}=f;
+  const command=(args,home=root,cwd=location,credentialFile)=>{
+    const env={...process.env,MOMENT_HOME:home,...(credentialFile?{MOMENT_CREDENTIAL_FILE:credentialFile}:{})};
+    const r=spawnSync(process.execPath,[cli.pathname,'workspace',...args],{cwd,env,encoding:'utf8',timeout:12000});
+    assert.equal(r.stderr,'');assert.equal(r.signal,null);
+    return {code:r.status,text:r.stdout,value:args.includes('--json')?JSON.parse(r.stdout):undefined};
+  };
+  const empty=command([]);
+  assert.equal(empty.code,0);assert.match(empty.text,/No visible matches/);
+  const item=await f.createIncident({purpose:'Recover the release'});
+  await f.createIncident({purpose:'Compare the earlier installation'});
+  assert.match(command(['release']).text,new RegExp('moment show '+item.ref.id+' --context '+contextId));
+  const fromAnotherDirectory=command(['--checkout',location,'release'],root,root);
+  assert.match(fromAnotherDirectory.text,/--checkout PATH --brief/);
+  assert.doesNotMatch(fromAnotherDirectory.text,/\$PWD/);
+  const byName=command(['--project','Selected project','release','--json']);
+  assert.equal(byName.value.value.basis,'project');
+  assert.equal(byName.value.value.page.items[0].ref.id,item.ref.id);
+  const page=command(['--limit','1','--json']).value.value;
+  const expected=await f.managed.call('workspace.attach',{location,browse:{limit:1}});
+  assert.deepEqual({...page.page,nextCursor:null},{...expected.value.page,nextCursor:null});
+  const next=command(['--page','2','--limit','1','--json']).value.value;
+  const after=command(['--cursor',page.page.nextCursor,'--limit','1','--context',contextId,'--checkout','.','--json']);
+  assert.deepEqual(next,after.value.value);
+  assert.equal(next.page.nextCursor,undefined);assert.notEqual(page.page.items[0].ref.id,next.page.items[0].ref.id);
+  assert.match(command(['--page','2','--limit','1']).text,/selected/);
+  assert.equal(command(['--current','--history','--json']).value.error.code,'INVALID_ARGUMENT');
+  assert.equal(command(['--limit','1','--page','3','--json']).value.error.code,'INVALID_ARGUMENT');
+  assert.equal(command(['--json'],root,root).value.value.reason,'no_context');
+  const user=await f.delegate([item.ref.id]);
+  const limited=command(['--json'],root,location,user.credentialFile);
+  assert.equal(limited.value.value.page.total,1);assert.equal(limited.value.value.page.metadata,'restricted');
+  const stopped=join(root,'not-started');
+  assert.equal(command(['--json'],stopped).value.error.code,'CAPABILITY_UNAVAILABLE');
+  assert.equal(existsSync(stopped),false);
+});
+
+
+test('workspace pending counts require independent control access and never include a saved action',async t=>{
+  const f=await fixture(t),{contextId,systemId,projectId,location}=f;
+  const original=await f.createIncident({purpose:'Inspect the queue'}),incidentId=original.ref.id;
+  const dependency=await f.createIncident({purpose:'Another commitment'});
+  const work={systemId,contextId,projectId,incidentId};
+  const selected=await f.write('work.publish',{id:randomUUID(),historyId:randomUUID(),incidentId,expectedIncidentDigest:original.digest,
+    head:{formatVersion:1,work,state:'open',summary:'Private publication',nextAction:'Never auto-continue this action',
+      basis:[{key:'ref:'+systemId+'/'+contextId+'/'+dependency.ref.id,revision:dependency.digest}],
+      evidence:{...evidence,sources:[dependency.ref]},findings:[],required:[],provisional:[],history:[],pendingOperations:[dependency.ref]}});
+  const restricted=await f.delegate([incidentId,dependency.ref.id],[selected.current,selected.history,dependency.ref],
+    {actions:['context.get','incident.get','incident.list','graph.query']});
+  const input={location,browse:{query:'queue'}};
+  const revision=(await f.domain('context.get',{contextId})).revision;
+  const owner=await f.managed.call('workspace.attach',input);
+  assert.equal(owner.value.page.items[0].recorded.pending,1);
+  assert.doesNotMatch(JSON.stringify(owner),/Private publication|Never auto/);
+  assert.equal((await restricted.client.call('control.get',{contextId,ref:selected.current})).error.code,'FORBIDDEN');
+  const result=await restricted.managed.call('workspace.attach',input);
+  assert.equal(result.ok,true,JSON.stringify(result));
+  assert.equal(result.value.page.items[0].continuationCount,2);
+  assert.equal(result.value.page.items[0].recorded,undefined);
+  assert.doesNotMatch(JSON.stringify(result),/Private publication|Never auto|pending/);
+  const cliRead=spawnSync(process.execPath,[cli.pathname,'workspace','queue'],{cwd:location,env:{...process.env,MOMENT_HOME:f.root},encoding:'utf8'});
+  assert.equal(cliRead.status,0,cliRead.stderr);
+  assert.match(cliRead.stdout,/1 pending when recorded/);
+  assert.equal((await f.domain('context.get',{contextId})).revision,revision);
+});
+
+test('owner directories group safe names without assigning work or expanding a restricted read',async t=>{
+  const f=await fixture(t),{root,projectId,contextId}=f;
+  const id=(await f.createIncident()).ref.id;
+  const intents=join(root,'intents'),doc=join(root,'incidents',id);
+  for(const d of [doc,join(intents,'client'),join(intents,'archive')])mkdirSync(d,{recursive:true});
+  for(const file of [join(doc,'intent.md'),join(intents,'client','reference.md'),join(intents,'archive','old.md')])
+    writeFileSync(file,'Secret document body');
+  symlinkSync('../incidents/'+id+'/intent.md',join(intents,'button.md'));
+  symlinkSync('../incidents/'+id+'/intent.md',join(intents,'legend.md'));
+  symlinkSync('client/reference.md',join(intents,'names.md'));
+  symlinkSync('archive/old.md',join(intents,'hidden.md'));
+  symlinkSync('../registry.json',join(intents,'bad.md'));
+  const read=(directory,client=f.client)=>client.call('workspace.attach',{directory});
+  const projects=await read({index:'projects',query:'Selected'});
+  assert.equal(projects.value.kind,'directory');
+  assert.equal(projects.value.items.length,1);
+  assert.deepEqual(projects.value.items[0],{projectId,label:'Selected project',labelTruncated:false,contexts:[contextId],omittedContexts:0,locations:1});
+  const result=await read({index:'files',limit:1});
+  assert.equal(result.value.total,2);
+  assert.equal(result.value.partial,true);
+  const another=await read({index:'files',limit:1,page:2,expectedDigest:result.value.digest});
+  const rows=[...result.value.items,...another.value.items];
+  assert.deepEqual(rows.map(r=>r.names),[['button.md','legend.md'],['client/reference.md','names.md']]);
+  assert.equal(rows[0].incidentId,id);
+  assert.doesNotMatch(JSON.stringify(rows),/Secret|bad\.md|archive|hidden|status|action|attachment/i);
+  assert.equal((await read({index:'files',query:'legend button'})).value.total,1);
+  assert.equal((await read({index:'files',query:'Secret'})).value.total,0);
+  assert.equal((await read({index:'files'},f.managed)).error.code,'FORBIDDEN');
+  assert.equal((await f.client.call('workspace.attach',{directory:{index:'files'},contextId})).error.code,'INVALID_ARGUMENT');
+  const restricted=await f.delegate([id]);
+  for(const index of ['projects','files'])assert.equal((await read({index},restricted.client)).error.code,'FORBIDDEN');
+  const cliList=(args,credentialFile)=>spawnSync(process.execPath,[cli.pathname,'workspace',...args,'--json'],{
+    env:{...process.env,MOMENT_HOME:root,...(credentialFile?{MOMENT_CREDENTIAL_FILE:credentialFile}:{})},
+    encoding:'utf8',cwd:f.location});
+  assert.deepEqual(JSON.parse(cliList(['--files','--limit','1']).stdout),result);
+  assert.deepEqual(JSON.parse(cliList(['--projects','Selected']).stdout),projects);
+  assert.equal(JSON.parse(cliList(['--projects'],restricted.credentialFile).stdout).error.code,'FORBIDDEN');
+  for(const flags of [['--files','--history'],['--files','--projects'],['--files','--context',contextId]])
+    assert.equal(JSON.parse(cliList(flags).stdout).error.code,'INVALID_ARGUMENT');
+  unlinkSync(join(intents,'legend.md'));
+  assert.equal((await read({index:'files',limit:1,page:2,expectedDigest:result.value.digest})).error.code,'REVISION_CONFLICT');
+});
+
+test('duplicate project names in one context return both authorized IDs, never an arbitrary owner',async t=>{
+  const f=await fixture(t),{root,location,contextId,projectId}=f;
+  const other=randomUUID();
+  const registry=JSON.parse(readFileSync(join(root,'registry.json')));
+  registry.projects.push({...registry.projects[0],id:other});
+  writeFileSync(join(root,'registry.json'),JSON.stringify(registry));
+  writeFileSync(join(root,'contexts',contextId,'manifest.json'),JSON.stringify({formatVersion:1,id:contextId,projectIds:[projectId,other]}));
+  const id=(await f.createIncident()).ref.id;
+  const reader=await f.delegate([id]);
+  const byName={browse:{projectName:'Selected project'}};
+  for(const input of [byName,{location,browse:{}}]){
+    const r=await f.client.call('workspace.attach',input);
+    assert.equal(r.value.reason,'ambiguous_project');
+    assert.deepEqual(r.value.candidates.map(c=>c.projectId).sort(),[projectId,other].sort());
+    for(const c of r.value.candidates)assert.equal(c.contextId,contextId);
+  }
+  const selected=await f.client.call('workspace.attach',{projectId:other,contextId,browse:{}});
+  assert.equal(selected.value.page.projectId,other);
+  assert.equal((await reader.client.call('workspace.attach',byName)).error.code,'NOT_FOUND');
 });

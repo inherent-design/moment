@@ -531,6 +531,10 @@ export function memoryFocusRelease(present,pending,released,current,replacement)
 }
 export const memoryFocusChanged=(created,edited,target,current)=>coreBoolean(Core.memory_focus_changed(!!created,!!edited,codecText(target),codecText(current)));
 export const memoryConfigure=(current,expected,retained,maximum,requested)=>memoryTag(Core.memory_configure(count(current.revision),count(expected),count(retained),count(maximum),!!current.enabled,!!requested),['MemoryConfigurationStale','MemoryConfigurationFull','MemoryConfigurationChange','MemoryConfigurationSame']);
+export const memoryProjection=(sessions,bytes)=>memoryTag(Core.memory_projection(count(sessions),count(bytes)),['MemoryHintDirect','MemoryHintIndexed','MemoryHintFull']);
+export const memoryJournalRoom=(files,maximum,reserved,budget)=>memoryTag(Core.memory_journal_room(count(files),count(maximum),count(reserved),count(budget)),['MemoryRoomReady','MemoryRoomCount','MemoryRoomBytes','MemoryRoomBoth']);
+export const memoryJournal=(active,state,terminal,receipt,matched,saved,unchanged)=>memoryTag(Core.memory_journal(!!active,codecText(state),codecText(terminal),codecText(receipt),matched===true,saved===true,unchanged===true),['MemoryJournalKeep','MemoryJournalCopy','MemoryJournalRelease']);
+export const memoryCapacityWake=(scope,same,room)=>coreBoolean(Core.memory_capacity_wake(codecText(scope),same===true,room===true));
 export const memoryDisableInput=(enabled,input)=>coreBoolean(Core.memory_disable_input(!!enabled,!!input.automatic,codecText(input.status)));
 export const memoryEnrollment=(current,expected)=>memoryTag(Core.memory_enrollment(!!current.enabled,count(current.revision),count(expected)),['MemoryEnrollmentDisabled','MemoryEnrollmentStale','MemoryEnrollmentReady']);
 export const memoryAdmission=(present,explicit,automatic,focus,sequence,maximumInputs,pending,maximumPending)=>memoryTag(Core.memory_admission(!!present,!!explicit,!!automatic,count(focus),count(sequence),count(maximumInputs),count(pending),count(maximumPending)),['MemoryTargetMissing','MemoryTargetAmbiguous','MemoryInputFull','MemoryBacklogFull','MemoryInputReady']);
@@ -796,6 +800,16 @@ export function compositionFresh(required,actual) {
 
 export const matrixComplete=(active,qualified,joined,accepted,ready)=>coreBoolean(Core.matrix_complete(active,qualified,joined,accepted,ready));
 export const matrixRevisit=(changed,hard)=>coreBoolean(Core.matrix_revisit(changed,hard));
+function fiveFacts(operation,facts){
+ if(facts.length!==5||!facts.every(v=>typeof v==='boolean'))fail('INVALID_ARGUMENT','Expected five observed Boolean facts');
+ return operation(...facts);
+}
+export const selectionCurrent=(...facts)=>coreBoolean(fiveFacts(Core.selection_current,facts));
+export const noticeAction=(...facts)=>fiveFacts(Core.notice_action,facts);
+export const challengeResult=(...facts)=>fiveFacts(Core.challenge_result,facts);
+export const observationUse=(...facts)=>fiveFacts(Core.observation_use,facts);
+export const exerciseReady=(...facts)=>coreBoolean(fiveFacts(Core.exercise_ready,facts));
+export const runtimeReport=(...facts)=>fiveFacts(Core.runtime_report,facts);
 export const supportContested=(asserted,withdrawn,recorded,latest)=>coreBoolean(Core.support_contested(asserted,withdrawn,rank(recorded),rank(latest)));
 export const briefAction=(selected,aligned,covered,settled,unique)=>coreBoolean(Core.brief_action(selected,aligned,covered,settled,unique));
 export function guardBasis(latest,context,policy,chain,clockFree){
@@ -805,4 +819,8 @@ export function guardBasis(latest,context,policy,chain,clockFree){
 export function associationView(wanted,scope,current,guarded,history){
  if(![wanted,scope,current,guarded,history].every(v=>typeof v==='boolean'))fail('INVALID_ARGUMENT','Association requires observed Boolean facts');
  return Core.association_view(wanted,scope,current,guarded,history);
+}
+export function workspaceLink(operator,listed,scoped,member,multiple){
+ if(![operator,listed,scoped,member,multiple].every(v=>typeof v==='boolean'))fail('INVALID_ARGUMENT','Workspace links require observed Boolean facts');
+ return Core.workspace_link(operator,listed,scoped,member,multiple);
 }

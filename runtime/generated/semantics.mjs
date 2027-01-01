@@ -3350,6 +3350,25 @@ function $memory_configure(_revision_0, _expected_0, _receipts_0, _maximum_0, _c
   return $Bool_pick($$accounting_equal(_revision_0, _expected_0), $$Bool_pick($$accounting_le(_maximum_0, _receipts_0), {$: "MemoryConfigurationFull"}, $$Bool_pick((_x_0 || _x_1), {$: "MemoryConfigurationChange"}, {$: "MemoryConfigurationSame"})), {$: "MemoryConfigurationStale"});
 }
 
+function $memory_projection(_sessions_0, _bytes_0) {
+  return $Bool_pick($$accounting_le(_sessions_0, {$: "BudgetCount", "high": 0, "low": 4096}), $$Bool_pick($$Bool_and($$accounting_le(_sessions_0, {$: "BudgetCount", "high": 0, "low": 128}), $$accounting_le(_bytes_0, {$: "BudgetCount", "high": 0, "low": 131072})), {$: "MemoryHintDirect"}, {$: "MemoryHintIndexed"}), {$: "MemoryHintFull"});
+}
+
+function $memory_journal_room(_files_0, _maximum_0, _reserved_0, _budget_0) {
+  const _fits_0 = $$accounting_le(_reserved_0, _budget_0);
+  return $Bool_pick($$accounting_le(_maximum_0, _files_0), $$Bool_pick(_fits_0, {$: "MemoryRoomCount"}, {$: "MemoryRoomBoth"}), $$Bool_pick(_fits_0, {$: "MemoryRoomReady"}, {$: "MemoryRoomBytes"}));
+}
+
+function $memory_journal(_active_0, _state_0, _terminal_0, _receipt_0, _matched_0, _saved_0, _unchanged_0) {
+  return $Bool_pick(_active_0, {$: "MemoryJournalKeep"}, $$Bool_pick($$Bool_and(_matched_0, $$Bool_and($$String_eq(_state_0, "committed"), $$Bool_and($$String_eq(_terminal_0, "completed"), $$String_eq(_receipt_0, "succeeded")))), $$Bool_pick(_saved_0, $$Bool_pick(_unchanged_0, {$: "MemoryJournalRelease"}, {$: "MemoryJournalKeep"}), {$: "MemoryJournalCopy"}), {$: "MemoryJournalKeep"}));
+}
+
+function $memory_capacity_wake(_scope_0, _same_0, _room_0) {
+  const _x_0 = $$Bool_and($$String_eq(_scope_0, "session"), _same_0);
+  const _x_1 = $$Bool_and($$String_eq(_scope_0, "processing"), (_same_0 || _room_0));
+  return (_x_0 || _x_1);
+}
+
 function $memory_disable_input(_enabled_0, _automatic_0, _status_0) {
   return $Bool_and($$Bool_not(_enabled_0), $$Bool_and(_automatic_0, $$String_eq(_status_0, "pending")));
 }
@@ -5250,6 +5269,22 @@ function $memory_configure_1(_revision_0, _expected_0, _receipts_0, _maximum_0, 
   return $memory_configure(_revision_0, _expected_0, _receipts_0, _maximum_0, _current_0, _requested_0);
 }
 
+function $memory_projection_1(_sessions_0, _bytes_0) {
+  return $memory_projection(_sessions_0, _bytes_0);
+}
+
+function $memory_journal_room_1(_files_0, _maximum_0, _reserved_0, _budget_0) {
+  return $memory_journal_room(_files_0, _maximum_0, _reserved_0, _budget_0);
+}
+
+function $memory_journal_1(_active_0, _state_0, _terminal_0, _receipt_0, _matched_0, _saved_0, _unchanged_0) {
+  return $memory_journal(_active_0, _state_0, _terminal_0, _receipt_0, _matched_0, _saved_0, _unchanged_0);
+}
+
+function $memory_capacity_wake_1(_scope_0, _same_0, _room_0) {
+  return $memory_capacity_wake(_scope_0, _same_0, _room_0);
+}
+
 function $memory_disable_input_1(_enabled_0, _automatic_0, _status_0) {
   return $memory_disable_input(_enabled_0, _automatic_0, _status_0);
 }
@@ -5706,6 +5741,32 @@ function $matrix_revisit(_changed_0, _hard_consumer_0) {
   return (_changed_0 || _hard_consumer_0);
 }
 
+function $selection_current(_target_0, _actor_0, _context_0, _decision_0, _checkout_0) {
+  return $Bool_and(_target_0, $$Bool_and(_actor_0, $$Bool_and(_context_0, $$Bool_and(_decision_0, _checkout_0))));
+}
+
+function $notice_action(_available_0, _ordered_0, _known_0, _equal_0, _withdrawn_0) {
+  return $Bool_pick($$Bool_not(_available_0), "unavailable", $$Bool_pick($$Bool_not(_ordered_0), "refresh", $$Bool_pick($$Bool_not(_known_0), "unknown", $$Bool_pick(_equal_0, "quiet", $$Bool_pick(_withdrawn_0, "withdrawn", "changed")))));
+}
+
+function $challenge_result(_declared_0, _extra_0, _different_0, _covered_0, _agrees_0) {
+  const _x_0 = $$Bool_not(_declared_0);
+  const _x_1 = (_extra_0 || _different_0);
+  return $Bool_pick((_x_0 || _x_1), "propose", $$Bool_pick($$Bool_not(_covered_0), "unresolved", $$Bool_pick(_agrees_0, "quiet", "propose")));
+}
+
+function $observation_use(_trusted_0, _covered_0, _same_inputs_0, _same_recipe_0, _same_rule_0) {
+  return $Bool_pick($$Bool_not(_trusted_0), "disputed", $$Bool_pick($$Bool_not(_covered_0), "unknown", $$Bool_pick($$Bool_and(_same_inputs_0, _same_recipe_0), $$Bool_pick(_same_rule_0, "matches", "reconsider"), "recheck")));
+}
+
+function $exercise_ready(_implemented_0, _bound_0, _covered_0, _distinct_0, _reviewed_0) {
+  return $Bool_and(_implemented_0, $$Bool_and(_bound_0, $$Bool_and(_covered_0, $$Bool_and(_distinct_0, _reviewed_0))));
+}
+
+function $runtime_report(_started_0, _supported_0, _same_build_0, _same_receiver_0, _active_0) {
+  return $Bool_pick($$Bool_and($$Bool_and(_started_0, _supported_0), $$Bool_and(_same_build_0, _same_receiver_0)), $$Bool_pick(_active_0, "active", "inactive"), "unknown");
+}
+
 function $support_contested(_asserted_0, _withdrawn_0, _recorded_0, _latest_0) {
   return $Bool_and(_withdrawn_0, $$Bool_not($$Bool_and(_asserted_0, $$rank_le(_latest_0, _recorded_0))));
 }
@@ -5720,6 +5781,10 @@ function $guard_basis(_latest_0, _context_0, _policy_0, _chain_0, _clock_free_0)
 
 function $association_view(_wanted_0, _scope_0, _current_0, _guarded_0, _history_0) {
   return $Bool_pick($$Bool_not(_wanted_0), "closed", $$Bool_pick($$Bool_not(_scope_0), "unavailable", $$Bool_pick($$Bool_and(_current_0, _guarded_0), $$Bool_pick(_history_0, "associated", "selection-only"), "refresh")));
+}
+
+function $workspace_link(_operator_0, _listed_0, _scoped_0, _member_0, _multiple_0) {
+  return $Bool_pick($$Bool_not(_operator_0), "restricted", $$Bool_pick($$Bool_not(_listed_0), "unassigned", $$Bool_pick($$Bool_not(_scoped_0), "linked", $$Bool_pick($$Bool_not(_member_0), "related", $$Bool_pick(_multiple_0, "shared", "direct")))));
 }
 
 function $String_eq(_a_0, _b_0) {
@@ -6502,6 +6567,10 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "memory:focus_release": run_lib((a0,a1,a2,a3,a4,a5) => run_loop($memory_focus_release(a0,a1,str_in(a2),str_in(a3),a4,str_in(a5))), 6),
   "memory:focus_changed": run_lib((a0,a1,a2,a3) => run_loop($memory_focus_changed(a0,a1,str_in(a2),str_in(a3))), 4),
   "memory:configure": run_lib((a0,a1,a2,a3,a4,a5) => run_loop($memory_configure(a0,a1,a2,a3,a4,a5)), 6),
+  "memory:projection": run_lib((a0,a1) => run_loop($memory_projection(a0,a1)), 2),
+  "memory:journal_room": run_lib((a0,a1,a2,a3) => run_loop($memory_journal_room(a0,a1,a2,a3)), 4),
+  "memory:journal": run_lib((a0,a1,a2,a3,a4,a5,a6) => run_loop($memory_journal(a0,str_in(a1),str_in(a2),str_in(a3),a4,a5,a6)), 7),
+  "memory:capacity_wake": run_lib((a0,a1,a2) => run_loop($memory_capacity_wake(str_in(a0),a1,a2)), 3),
   "memory:disable_input": run_lib((a0,a1,a2) => run_loop($memory_disable_input(a0,a1,str_in(a2))), 3),
   "memory:enrollment": run_lib((a0,a1,a2) => run_loop($memory_enrollment(a0,a1,a2)), 3),
   "memory:admission": run_lib((a0,a1,a2,a3,a4,a5,a6,a7) => run_loop($memory_admission(a0,a1,a2,a3,a4,a5,a6,a7)), 8),
@@ -6804,6 +6873,10 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "memory_focus_release": run_lib((a0,a1,a2,a3,a4,a5) => run_loop($memory_focus_release_1(a0,a1,str_in(a2),str_in(a3),a4,str_in(a5))), 6),
   "memory_focus_changed": run_lib((a0,a1,a2,a3) => run_loop($memory_focus_changed_1(a0,a1,str_in(a2),str_in(a3))), 4),
   "memory_configure": run_lib((a0,a1,a2,a3,a4,a5) => run_loop($memory_configure_1(a0,a1,a2,a3,a4,a5)), 6),
+  "memory_projection": run_lib((a0,a1) => run_loop($memory_projection_1(a0,a1)), 2),
+  "memory_journal_room": run_lib((a0,a1,a2,a3) => run_loop($memory_journal_room_1(a0,a1,a2,a3)), 4),
+  "memory_journal": run_lib((a0,a1,a2,a3,a4,a5,a6) => run_loop($memory_journal_1(a0,str_in(a1),str_in(a2),str_in(a3),a4,a5,a6)), 7),
+  "memory_capacity_wake": run_lib((a0,a1,a2) => run_loop($memory_capacity_wake_1(str_in(a0),a1,a2)), 3),
   "memory_disable_input": run_lib((a0,a1,a2) => run_loop($memory_disable_input_1(a0,a1,str_in(a2))), 3),
   "memory_enrollment": run_lib((a0,a1,a2) => run_loop($memory_enrollment_1(a0,a1,a2)), 3),
   "memory_admission": run_lib((a0,a1,a2,a3,a4,a5,a6,a7) => run_loop($memory_admission_1(a0,a1,a2,a3,a4,a5,a6,a7)), 8),
@@ -6918,8 +6991,15 @@ const $$Char_is_eq = $Char_is_eq;export default {
   "composition_fresh": run_lib((a0,a1) => run_loop($composition_fresh_1(a0,a1)), 2),
   "matrix_complete": run_lib((a0,a1,a2,a3,a4) => run_loop($matrix_complete(a0,a1,a2,a3,a4)), 5),
   "matrix_revisit": run_lib((a0,a1) => run_loop($matrix_revisit(a0,a1)), 2),
+  "selection_current": run_lib((a0,a1,a2,a3,a4) => run_loop($selection_current(a0,a1,a2,a3,a4)), 5),
+  "notice_action": run_lib((a0,a1,a2,a3,a4) => str_out(run_loop($notice_action(a0,a1,a2,a3,a4))), 5),
+  "challenge_result": run_lib((a0,a1,a2,a3,a4) => str_out(run_loop($challenge_result(a0,a1,a2,a3,a4))), 5),
+  "observation_use": run_lib((a0,a1,a2,a3,a4) => str_out(run_loop($observation_use(a0,a1,a2,a3,a4))), 5),
+  "exercise_ready": run_lib((a0,a1,a2,a3,a4) => run_loop($exercise_ready(a0,a1,a2,a3,a4)), 5),
+  "runtime_report": run_lib((a0,a1,a2,a3,a4) => str_out(run_loop($runtime_report(a0,a1,a2,a3,a4))), 5),
   "support_contested": run_lib((a0,a1,a2,a3) => run_loop($support_contested(a0,a1,a2,a3)), 4),
   "brief_action": run_lib((a0,a1,a2,a3,a4) => run_loop($brief_action(a0,a1,a2,a3,a4)), 5),
   "guard_basis": run_lib((a0,a1,a2,a3,a4) => run_loop($guard_basis(a0,a1,a2,a3,a4)), 5),
   "association_view": run_lib((a0,a1,a2,a3,a4) => str_out(run_loop($association_view(a0,a1,a2,a3,a4))), 5),
+  "workspace_link": run_lib((a0,a1,a2,a3,a4) => str_out(run_loop($workspace_link(a0,a1,a2,a3,a4))), 5),
 };

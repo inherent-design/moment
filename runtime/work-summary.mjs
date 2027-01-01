@@ -5,7 +5,7 @@ export function workLabel(purpose) {
   let space=false,ended=false;
   for(const point of purpose){
     if(/[\r\n\u2028\u2029]/u.test(point)){ended=points.length>0;continue;}
-    if(/[\s\p{Cc}\p{Bidi_Control}]/u.test(point)){space=points.length>0;continue;}
+    if(/[\s\p{Cc}\p{Cf}]/u.test(point)){space=points.length>0;continue;}
     if(ended||points.length+Number(space)>=100)
       return {label:points.slice(0,99).join('').trimEnd()+'…',labelTruncated:true};
     if(space)points.push(' ');

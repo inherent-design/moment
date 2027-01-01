@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { bytesDigest,canonical,digest,fail,DomainError,resultError } from './json.mjs';
 import { publishPrivate } from './private-files.mjs';
 import { catalogIdentity } from './bindings.mjs';
+import {localGuardPathFits} from './read-guards.mjs';
 import {observeCodexVersion,codexApiError} from './codex-api.mjs';
 
 const optionalStat=path=>{try{return lstatSync(path);}catch(error){if(error.code==='ENOENT')return;throw error;}};
@@ -147,12 +148,16 @@ function acquireLock(path) {
 }
 
 /** Explicit host operation; never exposed as a model tool. Preview is observational. */
-export function createIntegration({stage=stageCodexConfig,onPhase=async()=>{},credentialFile=process.env.MOMENT_CREDENTIAL_FILE}={}) {
+export function createIntegration({stage=stageCodexConfig,onPhase=async()=>{},credentialFile=process.env.MOMENT_CREDENTIAL_FILE,localReadGuards=false}={}) {
   async function reconcile(request) {
     let release;
     try {
       if(!request || !['connect','disconnect'].includes(request.action) || typeof request.apply!=='boolean' || Object.keys(request).some(k=>!['action','codexHome','momentHome','apply'].includes(k))) fail('INVALID_ARGUMENT','Use connect/disconnect with explicit roots and an apply boolean');
       const codexHome=canonicalRoot(request.codexHome),momentHome=canonicalRoot(request.momentHome),target=join(codexHome,'config.toml');
+      if(typeof localReadGuards!=='boolean')fail('INVALID_ARGUMENT','Select local read guards with a boolean');
+      const guard=request.action==='connect' && localReadGuards;
+      if(guard && (process.platform!=='darwin'||!localGuardPathFits(join(momentHome,'runtime'))))
+        fail('CAPABILITY_UNAVAILABLE','Local read guards need macOS and a shorter private socket path');
       const directory=join(momentHome,'integrations/codex',digest(codexHome).slice(7)),receiptPath=join(directory,'receipt.json'),journalPath=join(directory,'pending.json');
       const outcome=(state,reason,extra={})=>({ok:true,value:{state,reason,target,...extra}});
       const conflict=reason=>outcome('conflict',reason);
@@ -183,7 +188,11 @@ export function createIntegration({stage=stageCodexConfig,onPhase=async()=>{},cr
       }
       const before=snapshot(target),receiptSnapshot=snapshot(receiptPath,true),receipt=receiptSnapshot.exists?JSON.parse(receiptSnapshot.bytes):undefined;
       if(receipt && (receipt.formatVersion!==1 || receipt.codexHome!==codexHome || receipt.momentHome!==momentHome || receipt.entryDigest!==bytesDigest(receipt.entryBlock))) return conflict('Owned registration receipt does not match these roots; inspect its custody');
-      const launcher={command:realpathSync(process.execPath),args:[new URL('./cli.mjs',import.meta.url).pathname,'mcp'],env:{MOMENT_HOME:momentHome,MOMENT_CATALOG_REVISION:catalogIdentity.digest,...(credentialFile?{MOMENT_CREDENTIAL_FILE:canonicalRootFile(credentialFile)}:{})}};
+      const launcher={command:realpathSync(process.execPath),args:[new URL('./cli.mjs',import.meta.url).pathname,'mcp'],env:{
+        MOMENT_HOME:momentHome,MOMENT_CATALOG_REVISION:catalogIdentity.digest,
+        ...(guard?{MOMENT_LOCAL_READ_GUARDS:'1'}:{}),
+        ...(credentialFile?{MOMENT_CREDENTIAL_FILE:canonicalRootFile(credentialFile)}:{}),
+      }};
       if(request.action==='connect' && process.version!=='v26.13.0') fail('UNSUPPORTED_VERSION','Run the pinned Node 26.13.0 runtime before generating an installation launcher');
       const plan=await stage({before:before.bytes,action:request.action,launcher,ownedBlock:receipt?.entryBlock});
       if(plan.present && (!receipt || receipt.entryDigest!==bytesDigest(plan.currentBlock) || receipt.configEntryDigest!==digest(plan.currentEntry))) return conflict('A preexisting or edited Moment entry is not the unchanged owned registration; preserve and inspect it');

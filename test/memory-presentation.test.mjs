@@ -164,3 +164,32 @@ test('a return after an aside prioritizes the selected working set over the othe
     assert.equal(map.lastAssessment?.explanation,undefined);
   }
 });
+
+test('the discovery hint leaves room for the return point and the previous small map selection',()=>{
+  const p=packet();
+  p.subscription={enabled:true,revision:1};
+  p.automation={state:'input-observed'};
+  for(const [limit,minimum] of [[1536,0],[1792,3],[2048,5]]){
+    const text=memoryMap(p,limit,'SessionStart'),map=decode(text);
+    assert.ok(Buffer.byteLength(text)<=limit);
+    assert.equal(map.workingSet.returnPoint,p.workingSet.returnPoint);
+    assert.deepEqual(map.entries.map(e=>e.sourceId),p.entries.map(e=>e.sourceId));
+    assert.ok(map.entries.filter(e=>e.note).length>=minimum);
+    assert.match(text,/location.*without browse/);
+  }
+});
+
+test('returning and changed scope can suggest discovery without a new read or an unconditional instruction',()=>{
+  const p=packet();p.subscription={enabled:true,revision:1};p.automation={state:'input-observed'};
+  p.workingSet={...p.workingSet,returnPoint:'Check the revised selection'};
+  const render=event=>memoryMap(p,2048,event);
+  assert.doesNotMatch(render('UserPromptSubmit'),/browse:\{/);
+  assert.match(render('SessionStart'),/workspace\.attach then workspace\.read.*location.*browse:\{query:.*without browse/);
+  p.assessmentContext={state:'changed',scope:'working-set-purpose',assessmentId:p.lastAssessment.dispatchId,changedFields:['purpose'],reason:'New focus'};
+  const changed=render('UserPromptSubmit');
+  assert.match(changed,/location.*browse:\{query:.*without browse/);
+  assert.equal(decode(changed).workingSet.returnPoint,p.workingSet.returnPoint);
+  assert.ok(Buffer.byteLength(changed)<=2048);
+  p.subscription.enabled=false;
+  for(const event of ['SessionStart','UserPromptSubmit'])assert.doesNotMatch(render(event),/browse:\{/);
+});

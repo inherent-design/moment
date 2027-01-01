@@ -38,8 +38,8 @@ function boundaryValidator(id,kind,binding) {
 }
 // Compiling the two large schemas after the final read can make even
 // a local answer arrive late. Only cache code, never an earlier verdict.
-export function prepareReadResponse() {
-  const id='workspace.read',binding=bindingMap.get(id);
+export function prepareReadResponse(id) {
+  const binding=bindingMap.get(id);
   boundaryValidator(id,'output',binding);
   boundaryValidator(id,'envelope',binding);
 }

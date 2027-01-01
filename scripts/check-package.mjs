@@ -7,10 +7,12 @@ import {createHash,randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {Client} from '@modelcontextprotocol/client';
 import {StdioClientTransport} from '@modelcontextprotocol/client/stdio';
+import Ajv2020 from 'ajv/dist/2020.js';
 import {exposedOperations} from '../runtime/bindings.mjs';
 import {openHome} from '../runtime/home.mjs';
 import {captureSource,verifySource,verifyPackedSource} from './release-source.mjs';
 import {qualifyPackagedHousekeeping,qualifyPackagedProducer} from '../verification/package-housekeeping.mjs';
+import {qualifyPackagedAssessment} from '../verification/package-assessment.mjs';
 import {qualifyPackagedCohorts} from '../verification/package-cohorts.mjs';
 import {qualifyPackagedManagedWork} from '../verification/package-managed-work.mjs';
 
@@ -54,6 +56,37 @@ try {
  assert.equal(run(bin,['version'],recipient).trim(),'Moment '+pkg.version);
  assert.equal(JSON.parse(run(bin,['status','--json'],recipient)).value.health.state,'stopped');
  assert.match(run(bin,['agents','workspace.read'],recipient),/workspace.read/);
+ // These offline views travel separately from the unmodified MCP schemas.
+ const ajv=new Ajv2020({strict:true});
+ const validate={};
+ for(const id of ['workspace.attach','workspace.read','incident.list','guidance.read','memory.read','memory.recovery.read','memory.notice.read','managed.status','matrix.assess','matrix.challenge']){
+  const binding=catalog.operations.find(op=>op.id===id);
+  validate[id]={};
+  for(const side of ['input','output']){
+   const schema=JSON.parse(run(bin,['agents',id,'--schema',side],recipient));
+   assert.ok(schema.$comment.includes(binding[side+'Schema'].ref.digest));
+   validate[id][side]=ajv.compile(schema);
+  }
+ }
+ const records={};
+ for(const kind of ['return','candidate','activity','exercise','observation','projection']){
+  const doc=JSON.parse(run(bin,['matrix','schema',kind],recipient));
+  assert.ok(doc.title.includes('Moment '));
+  records[kind]=ajv.compile(doc);
+ }
+ const sample={systemId:randomUUID(),contextId:randomUUID(),incidentId:randomUUID()};
+ const intake=run(bin,['matrix','intake','--system',sample.systemId,'--context',sample.contextId,'--incident',sample.incidentId,
+  '--claim','A returning reader can find a correction.'],recipient);
+ const draft=JSON.parse(intake);
+ assert.deepEqual(draft.target,sample);
+ assert.ok(draft.cells.some(c=>c.id==='recipient'));
+ assert.ok(draft.cells.every(c=>c.phase==='empty'&&c.integration==='pending'&&!c.proof));
+ const path=join(recipient,'change.moment.matrix.json');
+ writeFileSync(path,intake,{flag:'wx'});
+ assert.equal(JSON.parse(run(bin,['matrix','check','--file',path,'--json'],recipient)).total,draft.cells.length);
+ const projection=JSON.parse(run(bin,['matrix','project','--file',path],recipient));
+ assert.ok(records.projection(projection));
+ assert.ok(projection.cells.every(c=>c.stage==='unstarted'&&c.readiness==='unknown'));
  assert.equal(existsSync(home),false,'Offline installed discovery created personal state');
  checks.push('Production-only installation, executable CLI and offline discovery');
  transport=new StdioClientTransport({command:process.execPath,args:[join(installed,'runtime/cli.mjs'),'mcp'],env,stderr:'pipe'});
@@ -61,6 +94,8 @@ try {
  client=new Client({name:'moment-package-check',version:pkg.version});
  await client.connect(transport);
  const tools=await client.listTools();
+ assert.match(client.getInstructions().split('\n')[0],/location.*without browse/);
+ assert.ok(!tools.tools.some(t=>t.name==='moment_incident_list'));
  assert.deepEqual(tools.tools.map(t=>t.name).sort(),exposedOperations().map(id=>'moment_'+id.replaceAll('.','_')).sort());
  assert.ok(tools.tools.some(t=>t.name==='moment_context_create'));
  assert.equal(existsSync(home),false,'MCP discovery initialized service state');
@@ -69,6 +104,22 @@ try {
  assert.equal(created.structuredContent?.result?.ok,true,JSON.stringify(created));
  const module=await import(pathToFileURL(join(recipient,'node_modules',...pkg.name.split('/'),'runtime/client.mjs')));
  const domain=module.createClient(home);
+ const session={runtimeId:'codex',sessionId:randomUUID()};
+ const inspected=await client.callTool({name:'moment_memory_recovery_read',arguments:{session}});
+ const recoveryPacket=inspected.structuredContent?.result?.value;
+ assert.equal(inspected.structuredContent?.result?.ok,true);
+ assert.equal(validate['memory.recovery.read'].input({session}),true);
+ assert.equal(validate['memory.recovery.read'].output(recoveryPacket),true);
+ assert.equal(recoveryPacket.recovery.projection,'current');
+ assert.equal(recoveryPacket.recovery.enabledSessions,0);
+ assert.equal(recoveryPacket.recovery.preservedJournals,0);
+ assert.equal(validate['memory.read'].output(recoveryPacket),false);
+ const memoryStatus=JSON.parse(run(bin,['memory','status','--session',session.sessionId,'--json'],recipient));
+ assert.equal(validate['memory.read'].output(memoryStatus.value),true);
+ assert.equal(validate['memory.recovery.read'].output(memoryStatus.value),false);
+ const detail=JSON.parse(run(bin,['memory','status','--session',session.sessionId,'--recovery','--json'],recipient));
+ assert.deepEqual(detail.value,recoveryPacket);
+ checks.push('Owner-only recovery read on the installed CLI and MCP, separate from the original memory schema');
  const described=await domain.call('system.describe',{protocolVersion:'0.1'});
  assert.equal(described.ok,true,JSON.stringify(described));assert.equal(described.value.catalog.digest,catalog.identity.digest);assert.equal(described.value.implementationVersion,pkg.version,'Installed domain reports the actual qualified package version');
  const baselines=JSON.parse(readFileSync(join(root,'verification/release-compatibility.json')));
@@ -94,11 +145,39 @@ try {
  assert.equal(saved.ok,true,JSON.stringify(saved));
  const attached=await domain.call('workspace.attach',{contextId:handoffId,incidentId});
  assert.equal(attached.value?.kind,'attached',JSON.stringify(attached));
+ // A returning reader knows words from the second line, before they have an ID.
+ const find={contextId:handoffId,browse:{query:'selected upgrade',limit:1}};
+ const directory=await domain.call('workspace.attach',find);
+ assert.equal(directory.value?.kind,'workspace',JSON.stringify(directory));
+ assert.equal(directory.value.page.total,1);
+ assert.equal(directory.value.page.items[0].ref.id,incidentId);
+ assert.equal(directory.value.page.items[0].digest,saved.value.digest);
+ assert.equal(directory.value.page.items[0].labelTruncated,true);
+ assert.equal(directory.value.attachment,undefined);
+ const search=await client.callTool({name:'moment_workspace_attach',arguments:find});
+ assert.deepEqual(search.structuredContent.result,directory);
+ assert.deepEqual(JSON.parse(run(bin,['workspace','selected','upgrade','--context',handoffId,'--limit','1','--json'],recipient)),directory);
+ assert.match(run(bin,['workspace','--context',handoffId],recipient),/Inspect with moment show/);
  const handoffRead={target:{systemId:attached.value.attachment.systemId,contextId:handoffId,incidentId}};
  const packet=await domain.call('workspace.read',handoffRead);
  assert.equal(packet.value?.incident.digest,saved.value.digest);
  const delivered=await client.callTool({name:'moment_workspace_read',arguments:handoffRead});
  assert.deepEqual(delivered.structuredContent.result,packet);
+ assert.ok(validate['workspace.attach'].input(find));
+ assert.ok(validate['workspace.attach'].output(directory.value));
+ assert.ok(validate['workspace.attach'].output(attached.value));
+ assert.ok(validate['incident.list'].output(directory.value.page));
+ assert.ok(validate['workspace.read'].input(handoffRead));
+ assert.ok(validate['workspace.read'].output(delivered.structuredContent.result.value));
+ assert.ok(!validate['workspace.read'].output(delivered.structuredContent));
+ assert.ok(!validate['workspace.read'].input({...handoffRead,$schema:'./extra.json'}));
+ const guideRequest={contextId:handoffId,location:recipient,compare:{}};
+ assert.ok(validate['guidance.read'].input(guideRequest));
+ const guide=await client.callTool({name:'moment_guidance_read',arguments:guideRequest});
+ assert.equal(guide.structuredContent.result.ok,true);
+ assert.ok(validate['guidance.read'].output(guide.structuredContent.result.value));
+ assert.deepEqual(guide.structuredContent.result.value.comparison.matches,[]);
+ checks.push('Fresh intake, sixteen offline operation schema views and the installed MCP search and read values');
  const preparation=delivered._meta?.['moment/readPreparationMs'];
  assert.ok(Number.isSafeInteger(preparation)&&preparation>=0);
  const list=JSON.parse(run(bin,['list','--context',handoffId,'--json'],recipient));
@@ -106,7 +185,15 @@ try {
  assert.equal(list.value.items[0].labelTruncated,true);
  const exact=JSON.parse(run(bin,['show',incidentId,'--context',handoffId,'--json'],recipient));
  assert.deepEqual(exact.value.incident,saved.value);
+ const selection=exact.value.attachment;
+ const fresh=JSON.parse(run(bin,['matrix','intake','--system',selection.systemId,'--context',selection.contextId,
+  '--incident',selection.incidentId,'--claim','Check the selected service.'],recipient));
+ assert.deepEqual(fresh.target,handoffRead.target);
+ assert.equal(fresh.parent,null);
+ assert.deepEqual(readFileSync(path,'utf8'),intake);
  checks.push('Installed MCP reports preparation time beside the same handoff the native client reads. CLI list and show recover that incident.');
+ await qualifyPackagedAssessment({recipient,domain,client,command:args=>run(bin,args,recipient),validate,records,snapshot:fresh,initial:saved.value.value});
+ checks.push('Compact return, six evidence and projection schemas, installed CLI and MCP match an adverse result, challenge a missing input, find a changed incident and reject a stale selection');
  await client.close();client=null;
  assert.equal((await domain.call('context.get',{contextId})).ok,true,'Closing bridge stopped shared service');
  cohortSettled=false;cohort=await qualifyPackagedCohorts({installed,home,bin,recipient,description:described.value,contextId,domain,run});cohortSettled=true;
@@ -127,12 +214,27 @@ try {
  writeFileSync(consumer,readFileSync(consumer,'utf8')+`
 import type {Brief,MatrixReview} from '${pkg.name}/contracts';
 declare const brief:Brief, review:MatrixReview;
+declare const compare:SurfaceInput<'matrix.assess'>;
+declare const probe:SurfaceInput<'matrix.challenge'>, sessionNotice:SurfaceInput<'memory.notice.read'>;
+const challenged=await managed.call('matrix.challenge',probe);
+if(challenged.ok)challenged.value.state satisfies 'quiet'|'unresolved'|'propose';
+const notice=await managed.call('memory.notice.read',sessionNotice);
+if(notice.ok)notice.value.basis satisfies 'none'|'binding'|'prepared';
+const inspection=await managed.call('matrix.assess',compare);
+if(inspection.ok){
+ inspection.value.rows[0].readiness satisfies 'qualifiable'|'held'|'unknown';
+ inspection.value.acceptance satisfies 'unassessed';
+}
 brief.display.recordedAction satisfies string|undefined;
 brief.pending satisfies number|null;
 review.support satisfies 'unassessed';
 review.cells[0].recheck?.path satisfies string[]|undefined;
 const summary=await client.call('incident.list',{contextId:'owned',limit:1,view:'summary'});
 if(summary.ok) summary.value.items[0].labelTruncated satisfies boolean;
+const rows=await client.call('incident.list',{contextId:'owned',view:'workspace',browse:{query:'release'},limit:4});
+if(rows.ok) rows.value.items[0].link satisfies string;
+const browse=await managed.call('workspace.attach',{location:'/example',browse:{limit:4}});
+if(browse.ok && browse.value.kind==='workspace') browse.value.page.items[0].revision satisfies number;
 const originals=await client.call('incident.list',{contextId:'owned',limit:1});
 if(originals.ok) originals.value.items[0].value.purpose satisfies string;
 const packet=await managed.call('workspace.read',{target:cohort.target,timeline:{question:'resume'}});

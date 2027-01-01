@@ -1,8 +1,8 @@
 import {randomUUID} from 'node:crypto';
 import {lstatSync,realpathSync,statfsSync} from 'node:fs';
-import {isAbsolute,resolve,relative,sep} from 'node:path';
+import {isAbsolute,resolve,relative,sep,join} from 'node:path';
 import {canonical,digest,fail,DomainError,failReadBudget} from './json.mjs';
-import {observeCheckoutLocation} from './projects.mjs';
+import {observeCheckoutLocation,ownsMain} from './projects.mjs';
 import {sealCursor,openCursor} from './cursors.mjs';
 import {boundLimits} from './authority.mjs';
 import * as core from './semantic-core.mjs';
@@ -69,10 +69,21 @@ export class ManagedWork {
   return {resource,basis,paths};
  }
  processingSessions(snapshot){return new Set(objects(snapshot,'streamRuns').filter(item=>!['sealed','reviewed','settled'].includes(item.value.state)).map(item=>sessionKey(item.value.session)));}
- readRoots(snapshot){
+ readRoots(snapshot,projectId){
   const policy=this.policy(snapshot),observed=snapshot.controlState.managedRoots?.current?.value;
   if(!policy?.enabled||!observed||observed.policyDigest!==digest(policy))fail('CAPABILITY_UNAVAILABLE','Managed filesystem roots need a current native observation');
-  return observed.roots.filter(root=>root.read).map(root=>{const real=realpathSync(root.path),s=lstatSync(real,{bigint:true});if(real!==root.realPath||String(s.dev)!==root.device||String(s.ino)!==root.inode||!s.isDirectory())fail('IDENTITY_CONFLICT','An admitted managed root was replaced; review its new identity');return real;});
+  return observed.roots.filter(root=>root.read&&(!projectId||!root.projectId||root.projectId===projectId)).map(root=>{
+   let real,s;
+   try{real=realpathSync(root.path);s=lstatSync(real,{bigint:true});}
+   catch(error){
+    if(['ENOENT','ENOTDIR','EACCES','ELOOP','EPERM'].includes(error.code))
+     fail('CAPABILITY_UNAVAILABLE','An admitted root is no longer accessible. Review its policy and location.');
+    throw error;
+   }
+   if(real!==root.realPath||String(s.dev)!==root.device||String(s.ino)!==root.inode||!s.isDirectory())
+    fail('IDENTITY_CONFLICT','An admitted managed root was replaced; review its new identity');
+   return real;
+  });
  }
  entry(snapshot,namespace,id,access,{owner=false}={}){
   const item=snapshot.controlState[namespace]?.[id];
@@ -135,31 +146,56 @@ export class ManagedWork {
   this.private(access);const policy=this.policy(snapshot);
   if(!policy?.enabled||!policy.roots.some(root=>root.read&&inside(resolve(root.path),resolve(input.location))))fail('FORBIDDEN','Checkout observation is outside the admitted read roots');
   if(!isAbsolute(input.location))fail('INVALID_ARGUMENT','Checkout location must be absolute');
-  const actual=observeCheckoutLocation(input.location,this.readRoots(snapshot),{aliases:policy.roots.filter(root=>root.read).map(root=>root.path)}),rootIdentity=actual.rootIdentity;
+  const actual=this.identifyCheckout(snapshot,input.projectId,input.location),rootIdentity=actual.rootIdentity;
   const value={id:input.checkoutId,systemId:this.k.store.systemId,projectId:input.projectId,path:actual.path,kind:actual.kind,rootIdentity,status:'current',evidence:input.evidence};
   if(actual.commonDir){
    value.commonDir=actual.commonDir;value.commonDirIdentity=actual.commonDirIdentity;
   }
   if(actual.gitDir){value.gitDir=actual.gitDir;value.gitDirIdentity=actual.gitDirIdentity;}
   if(actual.head)value.head=actual.head;
-  if(this.projectRegistry)this.verifyProject(snapshot,input.projectId,actual);
   const old=snapshot.controlState.checkouts?.[input.checkoutId]?.value;
   if(old&&old.projectId!==input.projectId)fail('IDENTITY_CONFLICT','A checkout cannot change project identity');
   value.generation=old?core.counterAdd(old.generation,same(old.rootIdentity,rootIdentity)&&same(old.commonDirIdentity??null,value.commonDirIdentity??null)?0:1,'Checkout generation'):1;
   return value;
  }
- verifyProject(snapshot,projectId,actual){
+ // Discovery, launch and artifact binding all need a native checkout.
+ // Never requalify from the stored common directory alone.
+ identifyCheckout(snapshot,projectId,location){
+  const roots=this.readRoots(snapshot,projectId);
+  const aliases=this.policy(snapshot).roots.filter(root=>root.read&&(!root.projectId||root.projectId===projectId)).map(root=>root.path);
+  if(!roots.length)fail('FORBIDDEN','The project has no admitted read root.');
+  const locations=this.projectRegistry?this.projectLocations(projectId,roots,aliases):undefined;
+  const directories=locations?.filter(l=>l.kind==='directory').map(l=>l.path);
+  const actual=observeCheckoutLocation(location,roots,{aliases,directories});
+  if(locations)this.verifyProject(locations,actual,roots,aliases);
+  return actual;
+ }
+ recheckCheckout(snapshot,checkout){
+  const current=this.identifyCheckout(snapshot,checkout.projectId,checkout.path);
+  for(const key of ['path','kind','rootIdentity','gitDir','gitDirIdentity','commonDir','commonDirIdentity'])
+   if(!same(current[key]??null,checkout[key]??null))fail('IDENTITY_CONFLICT','The observed checkout changed. Review the project and its checkout again.');
+ }
+ projectLocations(projectId,roots,aliases){
   const registry=this.projectRegistry();if(registry.systemId!==this.k.store.systemId||registry.projects.length>256)fail('IDENTITY_CONFLICT','Project registry has an unsupported identity or bound');
   const selected=registry.projects.find(project=>project.id===projectId);if(!selected||!Array.isArray(selected.locations)||selected.locations.length>64)fail('NOT_FOUND','Register the selected project location before observing its checkout');
-  const roots=this.readRoots(snapshot),aliases=this.policy(snapshot).roots.filter(root=>root.read).map(root=>root.path);let matched=false;
-  for(const location of selected.locations){
-   let path;try{path=realpathSync(location.path);}catch(error){if(error.code==='ENOENT')continue;throw error;}
-   if(path===actual.path){matched=true;break;}
-   if(!roots.some(root=>inside(root,path)))continue;
-   const observed=observeCheckoutLocation(path,roots,{aliases});
-   if(actual.commonDir&&observed.commonDir===actual.commonDir&&same(observed.commonDirIdentity,actual.commonDirIdentity)){matched=true;break;}
+  const locations=[];
+  for(const entry of selected.locations){
+   if(!isAbsolute(entry.path)||![...roots,...aliases].some(root=>inside(root,entry.path)))continue;
+   let path;try{path=realpathSync(entry.path);}catch(error){if(error.code==='ENOENT')continue;throw error;}
+   if(roots.some(root=>inside(root,path)))locations.push({path,kind:entry.kind});
   }
-  if(!matched)fail('IDENTITY_CONFLICT','Checkout is not independently associated with this project; register a clone or relocated root explicitly');
+  return locations;
+ }
+ verifyProject(locations,actual,roots,aliases){
+  if(locations.some(l=>l.path===actual.path))return;
+  const checkout=c=>c.gitDir!==c.commonDir||c.gitDir===join(c.path,'.git');
+  for(const {path,kind} of locations){
+   if(!actual.commonDir||!checkout(actual))break;
+   if(kind==='git-worktree'&&ownsMain(path,actual.commonDir))return;
+   const observed=observeCheckoutLocation(path,roots,{aliases,directories:[path]});
+   if(observed.path===path&&observed.commonDir===actual.commonDir&&checkout(observed)&&same(observed.commonDirIdentity,actual.commonDirIdentity))return;
+  }
+  fail('IDENTITY_CONFLICT','Checkout is not independently associated with this project; register a clone or relocated root explicitly');
  }
  sameEnrollment(feature,subscription){
   return feature.basis.some(b=>b.key==='memory-enrollment'&&b.revision===String(subscription.revision));
@@ -183,6 +219,22 @@ export class ManagedWork {
   if(value.session&&!access.operator)return false;
   const work=value.work;if(work)try{this.target(snapshot,work,access);}catch(error){if(error instanceof DomainError)return false;throw error;}
   const links=[...(value.evidence?.sources??[]),...producerOutputRefs(value.outputContract),...(value.formatVersion===1&&Array.isArray(value.findings)&&Array.isArray(value.required)?refs(value):[]),...(Array.isArray(value.previous)?value.previous:[]),...(value.selectedHistory??[])];return links.every(ref=>{try{const selected=this.scope(snapshot,ref,access,'control.get',{ref});return selected.access.canRead(ref);}catch(error){if(error instanceof DomainError)return false;throw error;}});
+ }
+ // A discovery page can mention one selected publication. It cannot
+ // follow a link into another context or borrow managed.status authority.
+ workspaceRecording(snapshot,incident,principal,boundGrant){
+  const heads=incident.value.continuation.map(ref=>snapshot.controlState.workHeads?.[ref.id]).filter(Boolean);
+  if(heads.length!==1)return;
+  const [{value,ref,revision}]=heads,{work,pendingOperations}=value;
+  if(!sameManagedWork(work,{...incident.ref,incidentId:incident.ref.id})||
+     !incident.value.continuation.some(r=>same(r,ref)))return;
+  try{
+   const access=this.k.authorize(snapshot,'control.get',principal,{contextId:snapshot.context.id,ref},boundGrant);
+   const links=[...refs(value),...value.evidence.sources,...pendingOperations,...value.history];
+   if(!links.every(r=>r.systemId===ref.systemId&&r.contextId===ref.contextId&&access.canRead(r)))return;
+   this.guardControl(snapshot,ref,access);
+   return {id:ref.id,revision,state:value.state,pending:pendingOperations.length,...(work.projectId?{projectId:work.projectId}:{})};
+  }catch(error){if(!(error instanceof DomainError))throw error;}
  }
  guardControl(snapshot,ref,access){
   for(const name of ['managedSessions','managedPolicies','managedRoots','managedEvents','artifactRoots'])if(objects(snapshot,name).some(item=>item.ref?.id===ref.id))this.private(access);
@@ -230,7 +282,9 @@ export class ManagedWork {
   try{return this.statusPage(snapshot,input,principal,access);}finally{this.readFrame=previous;}
  }
  statusPage(snapshot,input,principal,access){
-  if(input.session)this.private(access);
+  if(input.session||input.checkoutLocation)this.private(access);
+  if(input.checkoutLocation&&!input.work?.projectId)
+   fail('INVALID_ARGUMENT','Select work with a project for checkout observation.');
   let selected=input.session?snapshot.controlState.managedSessions?.[sessionKey(input.session)]?.value:undefined;
   const native=input.session&&this.nativeState?.(input.session);
   const focus=native?(native.focus?.revision??0):null,subscription=native?.subscription;
@@ -256,6 +310,13 @@ export class ManagedWork {
   if(policy&&access.operator){const stored=snapshot.controlState.managedPolicies.current;output.policy={ref:stored.ref,digest:stored.digest,revision:policy.revision,enabled:policy.enabled};}
   if(input.work){
    const incident=this.target(snapshot,input.work,access),selected=this.scope(snapshot,input.work,access,'incident.get',{incidentId:input.work.incidentId}),workSnapshot=selected.snapshot,workAccess=selected.access,current=workSnapshot.controlState.currentWorkHeads?.[input.work.incidentId];
+   if(input.checkoutLocation){
+    // Reuse the native read roots and bidirectional Git checks. This observation
+    // neither creates a checkout nor implies anything about dirty files.
+    const actual=this.identifyCheckout(snapshot,input.work.projectId,input.checkoutLocation);
+    output.checkout={kind:actual.kind,digest:digest({projectId:input.work.projectId,actual,policy:output.policy.digest}),
+     ...(actual.head?{head:actual.head}:{})};
+   }
    if(current){const h=this.entry(workSnapshot,'workHeads',current.id,workAccess);if(this.visible(workSnapshot,h,workAccess)){
     output.work=h.value;const reasons=[];
     if(current.incidentDigest!==incident.digest)reasons.push('Incident changed after this head was selected');
@@ -268,7 +329,7 @@ export class ManagedWork {
    }}
   }
   const maximumBytes=input.maximumBytes??16384,limit=input.limit??20;if(!Number.isSafeInteger(limit)||limit<1||limit>100||maximumBytes<1024||maximumBytes>262144)fail('INVALID_ARGUMENT','Select a bounded status page');
-  const query=digest({session:input.session??null,work:input.work??null,streamIds:input.streamIds??null,sections:input.sections??null,includeProfiles:input.includeProfiles??false,includeUseIndex:input.includeUseIndex??false,limit,maximumBytes}),scope=access.scopeKey;
+  const query=digest({...(input.checkoutLocation?{checkout:output.checkout}:{}),session:input.session??null,work:input.work??null,streamIds:input.streamIds??null,sections:input.sections??null,includeProfiles:input.includeProfiles??false,includeUseIndex:input.includeUseIndex??false,limit,maximumBytes}),scope=access.scopeKey;
   let offset=0;
   let cursor;
   if(input.cursor){cursor=openCursor(input.cursor,this.k.cursorKey);if(cursor.query!==query||cursor.principal!==principal||cursor.scope!==scope||cursor.context!==snapshot.context.id||cursor.revision!==snapshot.context.revision)fail('CURSOR_EXPIRED','Managed status changed; start a fresh selection','refresh');offset=cursor.offset;}

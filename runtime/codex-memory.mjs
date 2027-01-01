@@ -1,6 +1,7 @@
-import {mkdirSync,mkdtempSync,realpathSync,openSync,closeSync,fstatSync,readSync,existsSync,rmSync,accessSync,lstatSync,readdirSync,opendirSync,constants} from 'node:fs';
+import {mkdirSync,mkdtempSync,realpathSync,openSync,closeSync,fstatSync,readSync,existsSync,rmSync,accessSync,lstatSync,opendirSync,constants} from 'node:fs';
 import {join,delimiter,isAbsolute,dirname,basename} from 'node:path';
 import Ajv from 'ajv/dist/2020.js';
+import {reserveJournal} from './memory-journals.mjs';
 import {openCodexTransport} from './codex-transport.mjs';
 import {writeCheckpoint} from './home.mjs';
 import {replacePrivate,readPrivateBytes,readPrivateJson as privateNativeJson} from './private-files.mjs';
@@ -114,15 +115,13 @@ export class CodexMemoryProvider {
     this.maximumJobBytes=this.assessment.kind==='memory'?524288:131072;
     this.directory=join(this.root,'runtime',this.assessment.directory);
   }
-  async ready() {
+  async ready(retain) {
     if(this.closed) fail('CAPABILITY_UNAVAILABLE','Native memory provider is closed');
     if(this.native) return {id:this.assessment.id,model:this.profile.model};
     const accessSession=readMemoryAccessSession(this.profile.credentialFile);
-    mkdirSync(this.directory,{recursive:true,mode:0o700});mkdirSync(join(this.directory,'jobs'),{recursive:true,mode:0o700});
-    if(readdirSync(this.directory).filter(name=>name.startsWith('instance-')).length>=64)fail('LIMIT_EXCEEDED','Owned native instance retention is full; inspect preparation/recovery markers before new inference');
-    const journals=readdirSync(join(this.directory,'jobs'));let journalBytes=0;
-    for(const name of journals){const stat=lstatSync(join(this.directory,'jobs',name));if(!stat.isFile() || stat.uid!==process.getuid() || stat.mode&0o077)fail('IDENTITY_CONFLICT','Native journal custody needs inspection');journalBytes+=stat.size;}
-    if(journals.length>=this.profile.maximumJournals || journalBytes+this.maximumJobBytes>this.profile.maximumJournalBytes)fail('LIMIT_EXCEEDED','Native memory journal retention is full; inspect retained recovery evidence before starting new inference');
+    this.lastJournalCheck=undefined;
+    reserveJournal(this.directory,this.profile,this.maximumJobBytes,this.assessment.kind==='memory'?retain:undefined,
+      check=>{this.lastJournalCheck=check;});
     this.instance=realpathSync(mkdtempSync(join(this.directory,'instance-')));const env=ownedEnvironment(this.instance),workspace=join(this.instance,'workspace');mkdirSync(workspace,{mode:0o700});
     this.environment=env;this.workspace=workspace;
     writeCheckpoint(join(env.CODEX_HOME,'profile.json'),{formatVersion:1,kind:'moment-owned-memory-worker',model:this.profile.model});

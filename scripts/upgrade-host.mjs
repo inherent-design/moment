@@ -5,6 +5,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
 import {pathToFileURL} from 'node:url';
+import {nativeStartupReservation} from '../runtime/native-startup.mjs';
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const optional=path=>{try{return lstatSync(path);}catch(error){if(error.code==='ENOENT')return;throw error;}};
@@ -24,13 +25,15 @@ function durable(path,value,exclusive=false) {
  const parent=openSync(dirname(path),'r');try{fsyncSync(parent);}finally{closeSync(parent);}
 }
 function envelope(text) {const parsed=JSON.parse(text),result=parsed.result??parsed;requireThat(result.ok===true,result.error?.message??'Moment command did not succeed');return result.value;}
-export function clientProcesses(text,ownPid=process.pid) {
- return text.split('\n').flatMap(line=>{
-  const match=line.trim().match(/^(\d+)\s+(\S+)\s+(.*)$/);if(!match||Number(match[1])===ownPid)return [];
-  const [,pid,name,args]=match;
-  const caller=/\b(?:runtime\/cli\.mjs\s+(?:mcp|call|captures|managed|memory|guidance|housekeeping|connect|disconnect|show|list|start|restart|stop)|runtime\/mcp\.mjs|(?:managed|memory)-hook\.mjs)\b/.test(args);
-  return /^(codex|Codex)(?:\.exe)?$/.test(basename(name))||caller?[{pid:Number(pid),kind:'Codex/TUI or Moment caller'}]:[];
- });
+export function clientProcesses(text,ownPid=process.pid,executables='') {
+ const callers=new Set(),codex=name=>/^(?:codex|Codex|codex-moment|codex-tui)(?:\.exe)?$/.test(basename(name));
+ for(const [body,names] of [[text,false],[executables,true]])for(const line of body.split('\n')){
+  const match=line.trim().match(/^(\d+)\s+(.+)$/);if(!match||Number(match[1])===ownPid)continue;
+  const [,pid,value]=match;
+  const caller=!names&&/(?:^|[\s/])(?:(?:runtime\/cli\.mjs|moment)\s+(?:mcp|call|captures|managed|memory|guidance|housekeeping|connect|disconnect|show|list|start|restart|stop|workspace|matrix|brief|project|projects|timeline)|runtime\/mcp\.mjs|(?:managed|memory)-hook\.mjs)\b/.test(value);
+  if(codex(names?value:value.split(/\s+/,1)[0])||caller)callers.add(Number(pid));
+ }
+ return [...callers].map(pid=>({pid,kind:'Codex/TUI or Moment caller'}));
 }
 function nativeLabor(home) {
  const path=join(home,'runtime/native-labor.json'),st=optional(path);
@@ -245,12 +248,34 @@ function refreshManagedHooks(moment,codex,plan,run,invoke) {
  checkPolicy('managed-after');
  return {id,configurationDigest:host.digest,hooksDigest:hooks.digest,setupDigest:setup.digest,ownedRows:9,nativeCoverage:'unobserved'};
 }
+// Verify the selected launcher and the running service separately. The
+// private socket name is ephemeral and does not belong in an upgrade receipt.
+function guardedLauncher(entry,node,next,moment,release) {
+ const {launcher,ownedEntryDigest}=entry;
+ requireThat(/^sha256:[a-f0-9]{64}$/.test(ownedEntryDigest)&&launcher?.command===realpathSync(node)&&
+  launcher.args?.length===2&&launcher.args[0]===join(next,'runtime/cli.mjs')&&launcher.args[1]==='mcp'&&
+  launcher.env?.MOMENT_HOME===moment&&launcher.env.MOMENT_CATALOG_REVISION===release.catalogDigest&&
+  launcher.env.MOMENT_LOCAL_READ_GUARDS==='1','Local read guard launcher differs from the selected registration');
+ return ownedEntryDigest;
+}
+async function observeReadGuard(next,moment,contextId) {
+ const {request}=await import(pathToFileURL(join(next,'runtime/client.mjs')));
+ let guard;
+ const reply=await request(moment,'context.get',{contextId},{timeoutMillis:5000,onReadGuard:name=>{guard=name;}});
+ requireThat(reply.result?.ok&&reply.result.value?.id===contextId&&/^r-[a-f0-9]{32}$/.test(guard),'Service did not return a local read guard for the selected context');
+ const entry=optional(join(moment,'runtime',guard));
+ requireThat(entry?.isSocket()&&entry.uid===process.getuid(),'Local read guard is unavailable. Inspect the current service before continuing');
+}
+
 /** All subprocesses are bounded and waited. Failed writes retain their receipts. */
 export async function upgradeHost(release,options={}) {
  const home=options.home??homedir(),node=options.node??process.execPath,pnpm=options.pnpm??join(home,'.local/share/mise/installs/aqua-pnpm-pnpm/12.18.0/pnpm');
  requireThat(process.platform==='darwin'||process.platform==='linux','This upgrade script supports the qualified macOS/Linux hosts only');
  requireThat(process.versions.node==='26.13.0','Use the pinned Node26.13.0 executable');
  requireThat(release.name==='@inherent.design/moment'&&/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/.test(release.version)&&/^sha512-[A-Za-z0-9+/]+=*$/.test(release.integrity)&&/^[a-f0-9]{64}$/.test(release.sha256),'Invalid exact release descriptor');
+ requireThat(release.localReadGuards===undefined||typeof release.localReadGuards==='boolean','Invalid local read guard selection');
+ const guarded=release.localReadGuards===true;
+ requireThat(!guarded||process.platform==='darwin','Local read guards need macOS');
  const cliRoot=join(home,'.local/share/moment-cli'),moment=join(home,'.local/share/moment'),codex=join(home,'.codex'),link=join(cliRoot,'current');
  directory(home);directory(cliRoot);directory(moment);directory(codex);directory(join(cliRoot,'releases'));
  const registry=JSON.parse(regular(join(moment,'registry.json'))),database=join(moment,'runtime/store.sqlite');
@@ -267,28 +292,41 @@ export async function upgradeHost(release,options={}) {
  const state={status:'PREPARING',source:local?'local-archive':'npm',version:release.version,previousVersion:oldVersion,previousLink:oldLink,run,steps:[],hostCutover:false};
  const save=()=>durable(join(run,'status.json'),state);
  const env={...process.env,HOME:home,CODEX_HOME:codex,MOMENT_HOME:moment,PATH:dirname(node)+delimiter+(process.env.PATH??'')};
- const runCommand=options.command??((program,args)=>{
-  const result=spawnSync(program,args,{env,cwd:run,encoding:'utf8',maxBuffer:4194304,timeout:180000});
+ delete env.MOMENT_LOCAL_READ_GUARDS;
+ const runCommand=options.command??((program,args,environment=env)=>{
+  const result=spawnSync(program,args,{env:environment,cwd:run,encoding:'utf8',maxBuffer:4194304,timeout:180000});
   return {status:result.status,stdout:result.stdout??'',stderr:result.stderr??'',error:result.error?.message};
  });
  const command=(label,program,args)=>{
-  const result=runCommand(program,args);durable(join(run,label+'.json'),{program,args,...result});
+  const environment=guarded&&label==='new-start'?{...env,MOMENT_LOCAL_READ_GUARDS:'1'}:env;
+  const result=runCommand(program,args,environment);durable(join(run,label+'.json'),{program,args,...result});
   state.steps.push({label,status:result.status});save();
   requireThat(!result.error&&result.status===0,`${label} failed; keep callers closed if cutover began and inspect ${run}/${label}.json`);return result.stdout;
  };
  const call=(label,build,args)=>envelope(command(label,node,[join(build,'runtime/cli.mjs'),...args]));
  const quiet=()=>{
-  const observed=runCommand('/bin/ps',['-axo','pid=,comm=,args=']);requireThat(observed.status===0&&!observed.error,'Cannot verify client retirement');
-  const callers=clientProcesses(observed.stdout);durable(join(run,'caller-check-'+state.steps.length+'.json'),{callers});
+  // Darwin truncates comm before another column, even when the final
+  // column is wide. Collect both last-column views and retain no arguments.
+  const views=['args','comm'].map(column=>{
+   const observed=runCommand('/bin/ps',['-axww','-o','pid=,'+column+'=']);
+   requireThat(observed.status===0&&!observed.error&&observed.stdout.split('\n').some(line=>Number(line.trim().split(/\s+/,1)[0])===process.pid),'Cannot verify client retirement');
+   return observed.stdout;
+  });
+  const callers=clientProcesses(views[0],process.pid,views[1]);durable(join(run,'caller-check-'+state.steps.length+'.json'),{callers});
   requireThat(!callers.length,`Close Codex/TUIs and Moment callers before proceeding. Live caller PIDs: ${callers.map(row=>row.pid).join(', ')}`);
   return (options.inspectGuards??inspectUpgradeGuards)(moment);
  };
  const preservedPaths=[join(codex,'hooks.json'),...['managed-host.json','managed-setup.json','housekeeping-producer.json','housekeeping-family.json','housekeeping-preparation.json','housekeeping-execution.json','capture-assessment.json'].map(name=>join(moment,'runtime',name))];
  const preserved=()=>Object.fromEntries(preservedPaths.map(path=>[path,optional(path)?sha(regular(path)):null]));
- let before;
+ let before,startup;
  try {
   before=preserved();save();quiet();
-  if(release.managedRefresh)checkRefreshBasis(moment,codex,release.managedRefresh);
+  if(release.managedRefresh){
+   checkRefreshBasis(moment,codex,release.managedRefresh);
+   const check=nativeStartupReservation(moment);
+   requireThat(!check||check.release,'Another operator holds native startup. Leave the current service in place');
+   check?.release();
+  }
   requireThat(command('pnpm-version',pnpm,['--version']).trim()==='12.18.0','Use pinned pnpm12.18.0');
   const contextId=registry.projects?.flatMap(project=>project.contextIds??[])[0];requireThat(contextId,'Existing project context is required for meaningful upgrade readback');
   const oldStatus=call('old-status',old,['status','--context',contextId,'--json']);
@@ -328,8 +366,10 @@ export async function upgradeHost(release,options={}) {
   requireThat(next.startsWith(recipient+'/')&&JSON.parse(regular(join(next,'package.json'))).version===release.version,'Installed package identity differs');
   const offline=command('offline-catalog',node,[join(next,'runtime/cli.mjs'),'agents','system.describe']).split('\n').filter(Boolean).map(line=>JSON.parse(line));
   requireThat(offline[0]?.catalog?.digest===release.catalogDigest,'Installed catalog differs from the qualified release');
-  const preview=call('connect-preview',next,['connect','--codex-home',codex,'--moment-home',moment,'--json']);
+  const connect=['connect','--codex-home',codex,'--moment-home',moment,...(guarded?['--local-read-guards']:[])];
+  const preview=call('connect-preview',next,[...connect,'--json']);
   requireThat(['planned','unchanged'].includes(preview.state),'MCP registration conflicts or needs recovery; current installation is preserved');
+  const entry=guarded&&guardedLauncher(preview,node,next,moment,release);
   quiet();requireThat(sha(regular(join(moment,'registry.json')))===registryHash,'Project registry changed; inspect the current selected store');
   const producer=release.producerReconciliation&&selectProducerBasis(moment,release.producerReconciliation,run);
   if(producer)await readProducerBasis(moment,next,producer,offline[0].catalog.sourceDigest);
@@ -345,17 +385,27 @@ export async function upgradeHost(release,options={}) {
    if(stopped.retired===false)stopped=await settleAcceptedStop(stopped,oldStatus.health.instanceId,moment,old,run,options.inspectStoppedService);
    requireThat(stopped.retired===true&&stopped.health?.state==='stopped','Old service retirement is unconfirmed or another service appeared; do not cut over');
    quiet();requireThat(readlinkSync(link)===oldLink,'Current changed after service retirement; inspect before retrying');
+   if(release.managedRefresh){
+    startup=nativeStartupReservation(moment,{create:true});
+    requireThat(startup.release,'Another operator holds native startup. Preserve the stopped installation');
+    state.nativeStartup='reserved';save();
+   }
    state.status='SWITCH_INTENT';state.nextLink=next;save();switchCurrent(link,oldLink,next);state.hostCutover=true;state.status='SWITCHED';save();
   }
-  const applied=call('connect-apply',next,['connect','--codex-home',codex,'--moment-home',moment,'--apply','--json']);
+  const applied=call('connect-apply',next,[...connect,'--apply','--json']);
   requireThat(['applied','unchanged'].includes(applied.state),'MCP registration is not settled; retain the exact installer journal before retrying');
+  if(guarded)requireThat(guardedLauncher(applied,node,next,moment,release)===entry,'Applied local read guard differs from the preview');
   if(release.producerReconciliation){
    state.producerReconciliation=await reconcileProducer(moment,next,producer,offline[0].catalog.sourceDigest,run);
    before[join(moment,'runtime/housekeeping-producer.json')]=state.producerReconciliation.configurationSha256;save();
   }
   requireThat(JSON.stringify(preserved())===JSON.stringify(before),'A hook or maintenance policy changed; preserve it and inspect before starting new work');
-  // Raw `call` deliberately does not start a service. This supported managed
-  // read performs authenticated matching-build startup, without enabling work.
+  // A guarded launcher cannot opt an on-demand service into local reads.
+  // Perform the explicit start before any managed request could start it.
+  if(guarded){
+   const started=call('new-start',next,['start','--json']);
+   requireThat(started.action==='start'&&started.health?.state==='ready','Inspect local read guard startup');
+  }
   let maintenance=call('new-managed-status',next,['housekeeping','status','--maximum-bytes','65536','--json']);
   if(release.producerReconciliation){
    const until=Date.now()+30000;
@@ -377,6 +427,13 @@ export async function upgradeHost(release,options={}) {
    before[join(moment,'runtime/managed-setup.json')]=state.refresh.setupDigest.slice(7);
    requireThat(JSON.stringify(preserved())===JSON.stringify(before),'An unrelated policy changed during hook refresh. Inspect the retained setup request');
   }
+  if(guarded){
+   await observeReadGuard(next,moment,contextId);
+   state.localReadGuards='observed';save();
+  }
+  if(startup){
+   const guard=startup;startup=undefined;guard.release();state.nativeStartup='released';
+  }
   state.status='COMPLETE';state.catalog=description.catalog;state.preservedPoliciesAndHooks=!state.refresh;save();
   if(state.refresh)console.log('Nine Moment hook entries refreshed. Review hook trust on restart and verify an ordinary message.');
   console.log(`Moment ${release.version} is installed and verified. Reopen Codex/TUIs now.\nReceipts: ${run}\n`+(release.producerReconciliation?'The separately qualified producer enrollment was reconciled; both retained runs were preserved.':'Source-bound maintenance enrollment was preserved; it may hold until separately requalified.'));
@@ -386,12 +443,17 @@ export async function upgradeHost(release,options={}) {
   const guidance=state.hostCutover?'The installation already switched. Inspect current and the retained requests before any further write.':'Inspect current before retrying.';
   try{save();}catch{}throw Error(`${error.message}\nReceipts: ${run}\n${guidance} No database rollback or forced cleanup was performed.`);
  }finally{
-  const actual=JSON.parse(regular(lock));requireThat(actual.pid===lockValue.pid&&actual.run===run,'Upgrade lock changed; preserve it');unlinkSync(lock);
+  try{
+   if(startup?.release){startup.release();state.nativeStartup='released after interruption';save();}
+  }finally{
+   const actual=JSON.parse(regular(lock));requireThat(actual.pid===lockValue.pid&&actual.run===run,'Upgrade lock changed; preserve it');unlinkSync(lock);
+  }
  }
 }
 
 export function renderUpgradeScript(release,{localArchive=false}={}) {
- const source=readFileSync(new URL(import.meta.url),'utf8').split('\nexport function renderUpgradeScript')[0].replace(/^export /gm,'');
+ const source=readFileSync(new URL(import.meta.url),'utf8').split('\nexport function renderUpgradeScript')[0].replace(/^export /gm,'')
+  .replace("import {nativeStartupReservation} from '../runtime/native-startup.mjs';",()=>nativeStartupReservation.toString());
  const args=localArchive?",{localArchive:join(dirname(realpathSync(process.argv[2])),'moment.tgz')}":'';
  return '#!/bin/bash\nset -euo pipefail\n# Close Codex/TUIs and other Moment callers before running. This script never closes them for you.\nexec "$HOME/.local/share/mise/installs/node/26.13.0/bin/node" --input-type=module - "$0" <<\'MOMENT_UPGRADE_JS\'\n'+source+'\ntry { await upgradeHost('+JSON.stringify(release)+args+'); } catch(error) { console.error(error.message); process.exitCode=1; }\nMOMENT_UPGRADE_JS\n';
 }

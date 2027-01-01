@@ -13,7 +13,8 @@ async function run(){
   if(typeof event.session_id!=='string' || !event.session_id.length || Buffer.byteLength(event.session_id)>256)throw Error('Missing native session identity');
   const home=inspectHome(),session={runtimeId:config.runtimeId,sessionId:event.session_id};
   if(!home.registry || !enrollmentHint(home.root,home.registry.systemId,session))return {};
-  return (await import('./memory-commands.mjs')).handleMemoryHook(event,config);
+  const {handleMemoryHook,nativeMapBytes}=await import('./memory-commands.mjs');
+  return handleMemoryHook(event,{...config,maximumBytes:nativeMapBytes});
 }
 try{console.log(JSON.stringify(await run()));}
 catch(error){console.log(JSON.stringify({systemMessage:'Moment session memory is unavailable ('+(error.code??'INPUT_ERROR')+'); the current conversation can continue.'}));}

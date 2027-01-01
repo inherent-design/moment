@@ -86,12 +86,12 @@ for (const owner of owners) {
   const contract = await readFile(path.join(root, owner.contract), "utf8");
   const methods = contract.match(owner.pattern)?.[1];
   if (!methods) failures.push(`Missing method interface: ${owner.contract}`);
-  const names = [...(methods ?? "").matchAll(/^  ["']([a-z]+\.[a-z]+)["']:/gm)].map(match => match[1]);
+  const names = [...(methods ?? "").matchAll(/^  ["']([a-z]+(?:\.[a-z]+)+)["']:/gm)].map(match => match[1]);
   if (!names.length) failures.push(`No methods found under the declaration convention: ${owner.contract}`);
   const reference = await readFile(path.join(root, owner.reference), "utf8");
   const protocol = owner.section ? reference.split(`${owner.section}\n`)[1]?.split(/\n## /)[0] : reference;
   if (!protocol) failures.push(`Missing method reference section: ${owner.reference}`);
-  const documented = [...(protocol ?? "").matchAll(/^\| `([a-z]+\.[a-z]+)` \|/gm)].map(match => match[1]);
+  const documented = [...(protocol ?? "").matchAll(/^\| `([a-z]+(?:\.[a-z]+)+)` \|/gm)].map(match => match[1]);
   for (const name of names) {
     if (documented.filter(value => value === name).length !== 1) failures.push(`Method must have exactly one reference entry in ${owner.reference}: ${name}`);
   }

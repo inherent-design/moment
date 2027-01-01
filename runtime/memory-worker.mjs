@@ -40,7 +40,7 @@ export class MemoryWorker {
       if(demand==='MemoryWorkerIdle') {this.state={state:'ready',reason:'No eligible input is pending'};return;}
       // Provider qualification and supported authentication precede dispatch.
       this.state={state:'ready',reason:'Preparing the configured checker for admitted input'};
-      const identity=await this.provider.ready();
+      const identity=await this.provider.ready(this.memory.preserveJournal?.bind(this.memory));
       if(this.closed) return;
       dispatch=this.memory.claim(identity);
       if(!dispatch) {this.state={state:'ready',reason:'No eligible input is pending',model:identity.model};return;}

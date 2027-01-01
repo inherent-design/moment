@@ -16,11 +16,13 @@ Moment's implementation target is a local kernel whose reactions can be explaine
 | Reactions, scheduling, resources, and execution recovery | [Reactions](reference/reactions.md) |
 | Callable API, errors, transport, and concurrency | [Protocol](reference/protocol.md) |
 | Hosts, agents, prompts, messaging, and other systems | [Integration](reference/integration.md) |
+| Find a decision by name or checkout | [Workspace discovery](reference/managed-integration.md#find-a-decision) |
+| Get argument help or validate a saved success value | [Documented schemas](reference/managed-integration.md#use-a-schema-in-an-editor) |
 | Return to a decision in this checkout | [Brief](reference/managed-integration.md#read-a-brief) |
 | Read a handoff, compare decisions, or verify a cited version | [Project timeline](reference/managed-integration.md#read-a-project-timeline) |
 | Managed MCP, shared bindings, attachment, lifecycle, installer contract and human commands | [Managed integration](reference/managed-integration.md) |
 | Capture dispositions, bounded minimization and operator custody | [Capture preservation](reference/captures.md) |
-| Review a claim, compare snapshots, or branch a changed requirement | [Intent matrices](reference/matrices.md) |
+| Start a change, review a claim, compare snapshots, or branch a changed requirement | [Intent matrices](reference/matrices.md) |
 | Experiment packages, reader/capacity reservations and opt-in maintenance | [Housekeeping](reference/housekeeping.md) |
 | Personal store, repository identity, and retention | [Storage](reference/storage.md) |
 | Exact programmatic boundary shapes | [API declarations](../contracts/index.ts) |

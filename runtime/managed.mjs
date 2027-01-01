@@ -1,6 +1,10 @@
+import {compactReturn,selectRead} from './workspace-return.mjs';
+import {samePin} from './evidence-records.mjs';
+import {assessMatrix} from './matrix-assessment.mjs';
 import {workspaceTimeline,inContinuation,isWorkHead} from './workspace-timeline.mjs';
 import {basisReference,supportChanged} from './work-support.mjs';
 import {compositionFresh} from './semantic-core.mjs';
+import {workspaceDirectory} from './workspace-index.mjs';
 import {workLabel} from './work-summary.mjs';
 import {captureRead,retainedCapture} from './captures.mjs';
 import {publishHousekeeping,readHousekeeping} from './housekeeping-records.mjs';
@@ -57,6 +61,16 @@ function adapter(profile,session) {
   const exposed=exposedOperations(profile);
   async function attach(s,input) {
     const {home,domain,description}=s,projects=home.registry.projects;
+    if(input.directory){
+      if(Object.keys(input).length!==1)fail('INVALID_ARGUMENT','Request local names separately from work selection');
+      if(profile!=='operator'||description.grants)fail('FORBIDDEN','Local names require an operator request with the local owner credential');
+      const result=workspaceDirectory(home,input.directory);
+      const current=await domain('system.describe',{protocolVersion:'0.1'});
+      if(current.grants||current.principalId!==description.principalId||current.instanceId!==description.instanceId||
+         current.systemId!==description.systemId||current.catalog?.digest!==catalogIdentity.digest)
+        fail('REVISION_CONFLICT','Connection changed while reading the directory. Start a fresh search.','refresh');
+      return result;
+    }
     if(input.incidentCursor!==undefined&&(!input.incidentCursor||!input.contextId||input.incidentId))
       fail('INVALID_ARGUMENT','Continue the work list with its contextId and incidentCursor, without an incidentId');
     const accessible=async id=>{
@@ -65,14 +79,21 @@ function adapter(profile,session) {
     };
     const projectById=id=>projects.find(p=>p.id===id);
     if(input.projectId && !projectById(input.projectId)) notFound();
-    let projectIds=input.projectId?[input.projectId]:undefined,unresolvedLocation=false;
+    const name=input.browse?.projectName;
+    if(input.browse&&input.incidentId||name&&(input.projectId||input.location))
+      fail('INVALID_ARGUMENT','Browse before selecting an incident. Use one project name instead of a checkout or project ID.');
+    if(name&&description.grants)notFound();
+    let projectIds=name?projects.filter(p=>p.label===name).map(p=>p.id):input.projectId?[input.projectId]:undefined;
+    if(name&&!projectIds.length)notFound();
+    let unresolvedLocation=!!name&&projectIds.length!==1,basis=projectIds?'project':'context';
     if(input.location) {
       const identified=identifyProject(home.registry,input.location);
       const ids=identified.status==='matched'?[identified.projectId]:identified.candidateIds??[];
       if(projectIds && !projectIds.every(id=>ids.includes(id))) fail('INVALID_ARGUMENT','Project and location selectors disagree');
       projectIds=projectIds??ids;unresolvedLocation=identified.status!=='matched';
+      basis=identified.basis;
     }
-    if(!Object.keys(input).length) return {kind:'needs_selection',reason:'no_context',candidates:[],more:false};
+    if(!input.contextId&&!projectIds&&!input.incidentId) return {kind:'needs_selection',reason:'no_context',candidates:[],more:false};
     let ids;
     if(input.contextId) ids=[input.contextId];
     else if(projectIds) ids=projectIds.flatMap(id=>projectById(id)?.contextIds??[]);
@@ -85,16 +106,26 @@ function adapter(profile,session) {
       if(context) contexts.push(context);
       else if(input.contextId) notFound();
     }
-    if(input.contextId && projectIds && !projectIds.some(id=>(projectById(id)?.contextIds??[]).includes(input.contextId) && associatedProjectIds(home,input.contextId).includes(id))) fail('INVALID_ARGUMENT','Context and project associations disagree');
+
     const options=[];
     for(const context of contexts) {
+      const links=projectIds&&new Set(associatedProjectIds(home,context.id));
+      const associated=projectIds?.filter(id=>links.has(id)&&projectById(id)?.contextIds?.includes(context.id));
+      if(projectIds && !associated.length){
+        if(input.contextId)fail('INVALID_ARGUMENT','Context and project associations disagree');
+        continue;
+      }
       let incident;
       if(input.incidentId) {
         try { incident=await domain('incident.get',{contextId:context.id,incidentId:input.incidentId}); }
         catch(error) { if(['NOT_FOUND','FORBIDDEN','POLICY_INDETERMINATE'].includes(error.code)) continue;throw error; }
       }
-      const associated=projectIds?.filter(id=>(projectById(id)?.contextIds??[]).includes(context.id) && associatedProjectIds(home,context.id).includes(id));
-      if(projectIds && !associated?.length) continue;
+      if(input.browse&&unresolvedLocation&&!description.grants&&associated?.length>1){
+        // A single shared context cannot disambiguate two registrations.
+        for(const id of associated)options.push({contextId:context.id,projectId:id,...workLabel(projectById(id).label)});
+        if(options.length>20)break;
+        continue;
+      }
       const projectId=associated?.length===1?associated[0]:undefined;
       options.push({contextId:context.id,...(incident?{incidentId:incident.ref.id}:{}),...(projectId?{projectId}:{}),...workLabel(incident?.value.purpose??context.label)});
     }
@@ -104,6 +135,26 @@ function adapter(profile,session) {
     if(unresolvedLocation) return selection('ambiguous_project',options);
     if(options.length>1) return selection(projectIds?.length>1?'ambiguous_project':'ambiguous_context',options);
     const selected=options[0];
+    if(input.browse){
+      const {contextId,projectId}=selected,{query,state,limit=8}=input.browse;
+      const page=await domain('incident.list',{contextId,view:'workspace',limit,
+        browse:{...(query?{query}:{}),...(state?{state}:{}),...(projectId?{projectId}:{})},
+        ...(input.incidentCursor?{cursor:input.incidentCursor}:{})});
+      const grant=description.grants?.[contextId];
+      const latest=await domain('context.get',{contextId});
+      const current=await domain('system.describe',{protocolVersion:'0.1'});
+      if(page.systemId!==description.systemId||page.contextId!==contextId||page.projectId!==projectId||
+        latest.revision!==page.snapshotRevision||current.systemId!==description.systemId||
+        current.instanceId!==description.instanceId||current.principalId!==description.principalId||
+        current.catalog?.digest!==catalogIdentity.digest||canonical(current.grants?.[contextId]??null)!==canonical(grant??null))
+        fail('REVISION_CONFLICT','Workspace changed during discovery. Start a fresh search.','refresh');
+      if(projectId){
+        const after=inspectHome({override:home.root});
+        if(canonical(home.registry)!==canonical(after.registry??null)||!associatedProjectIds(after,contextId).includes(projectId))
+          fail('REVISION_CONFLICT','Project routing changed during discovery. Start a fresh search.','refresh');
+      }
+      return {kind:'workspace',basis,principalId:current.principalId,...(grant?{grant}:{}),catalog:catalogIdentity,page};
+    }
     if(!selected.incidentId) {
       const incidents=await domain('incident.list',{contextId:selected.contextId,statuses:['open','resting'],view:'summary',limit:20,...(input.incidentCursor?{cursor:input.incidentCursor}:{})});
       if(input.incidentCursor || incidents.items.length>1 || incidents.nextCursor) return {
@@ -116,7 +167,7 @@ function adapter(profile,session) {
     const {label,labelTruncated,...target}=selected;
     return {kind:'attached',attachment:{...target,systemId:description.systemId,principalId:description.principalId,...(description.grants?.[target.contextId]?{grant:description.grants[target.contextId]}:{}),catalog:catalogIdentity}};
   }
-  async function read(s,input,beforeRecheck,onReadGuard) {
+  async function read(s,input,beforeRecheck,onReadGuard,assessment) {
     const {domain,description,home}=s,{target}=input;
     if(target.systemId!==description.systemId) notFound();
     const context=await domain('context.get',{contextId:target.contextId});
@@ -129,10 +180,12 @@ function adapter(profile,session) {
     const attachment={...target,principalId:description.principalId,...(description.grants?.[target.contextId]?{grant:description.grants[target.contextId]}:{}),catalog:catalogIdentity};
     // Each part of this packet takes an independent authenticated socket.
     // Discard the whole selection if its scope or authority moved in between.
-    async function finish() {
+    const guard=input.select?await selectRead(domain,description,attachment,context,incident,input.select):undefined;
+    async function finish(result=packet) {
       // Only the local bridge supplies this observation. Leave the last
       // context and authority reads inside the receiver's measured interval.
       beforeRecheck?.();
+      const observation=await guard?.recheck();
       const latest=await domain('context.get',{contextId:target.contextId},onReadGuard);
       if(latest.revision!==context.revision)
         fail('REVISION_CONFLICT','Context changed during selection. Refresh the context.','refresh');
@@ -142,7 +195,8 @@ function adapter(profile,session) {
          canonical(current.grants?.[target.contextId]??null)!==canonical(attachment.grant??null))
         fail('REVISION_CONFLICT','Connection changed during selection. Refresh the attachment.','refresh');
       if(target.projectId) checkProject(inspectHome({override:home.root}));
-      return packet;
+      guard?.finish(observation,latest,current);
+      return result;
     }
     // This recognizes the one immutable server instruction, never a grant,
     // a project guideline, an assessment, or a cached workspace selection.
@@ -150,7 +204,8 @@ function adapter(profile,session) {
     const reuse=directives.length===1&&input.knownDirectiveDigest===directives[0].digest;
     const instructions=reuse?{reusedDigest:input.knownDirectiveDigest,directives}:{text:catalog.instructions,directives};
     const packet={attachment,context,...(incident?{incident}:{}),records:[],messages:[],omittedRefs:[],instructions,catalog:catalogIdentity};
-    if(target.incidentId){try{const retained=await retainedCapture(home.root,{systemId:target.systemId,contextId:target.contextId,incidentId:target.incidentId},domain);if(retained)packet.captureDisposition={availability:'registered',generation:retained.head.generation,manifestDigest:retained.head.digest,record:retained.head.record};}catch(error){if(!(error instanceof DomainError))throw error;packet.captureDisposition={availability:'unavailable',reason:error.code};}}
+    if(guard)packet.selection=guard.selection;
+    if(target.incidentId&&!assessment){try{const retained=await retainedCapture(home.root,{systemId:target.systemId,contextId:target.contextId,incidentId:target.incidentId},domain);if(retained)packet.captureDisposition={availability:'registered',generation:retained.head.generation,manifestDigest:retained.head.digest,record:retained.head.record};}catch(error){if(!(error instanceof DomainError))throw error;packet.captureDisposition={availability:'unavailable',reason:error.code};}}
     const maximumBytes=input.maximumBytes??16384,limit=input.limit??20;
     const size=()=>Buffer.byteLength(canonical(packet));
     const budgetFailure=message=>{
@@ -186,7 +241,34 @@ function adapter(profile,session) {
       if(item.record.value.kind==='relation') for(const ref of Object.values(item.record.value.roles).flat()) await readable(ref);
       for(const support of item.support) for(const ref of support.assertion.value.evidence.sources) await readable(ref);
     }
-    const explicit=input.detailRefs??[];
+    const original=input.select?.original;
+    if(original&&(!input.select.expected||input.detailRefs||input.timeline||input.includeMessages))
+      fail('INVALID_ARGUMENT','Use select.original with the same expected selection alone.');
+    if(input.select&&input.timeline?.throughRevision!==undefined)
+      fail('INVALID_ARGUMENT','Request a historical cutoff separately from a current selection.');
+    const sole=incident?.value.continuation.length===1&&incident.value.continuation[0];
+    if(assessment||original){
+      const resolved=sole&&await resolveReference(sole);
+      const current=resolved?.field==='records'&&compactReturn(incident,resolved.item);
+      if(current?.state!=='recorded')fail('REVISION_CONFLICT','Read one current, undisputed return point before selecting its evidence.','refresh');
+      const pin=original??assessment.candidate;
+      const pins=original?[current.source,current.point.previous,...current.point.sources]:current.point.sources;
+      if(!pins.some(p=>p&&p.id===pin.id&&p.revision===pin.revision&&p.digest===pin.digest))notFound();
+      const lookup=async id=>{
+        const {field,item}=await resolveReference({systemId:target.systemId,contextId:target.contextId,id});
+        if(field!=='records'||item.record.value.kind!=='atom')notFound();
+        return item;
+      };
+      if(assessment){
+        if(assessment.witness&&!pins.some(p=>p&&p.id===assessment.witness.id&&p.revision===assessment.witness.revision&&p.digest===assessment.witness.digest))notFound();
+        const result=await assessMatrix(assessment,packet.selection,current,lookup);
+        return finish(result);
+      }
+      if(!samePin(original,(await lookup(original.id)).record))
+        fail('IDENTITY_CONFLICT','The selected original differs from its recorded pin.');
+      packet.returnPoint=current;
+    }
+    const explicit=original?[{systemId:target.systemId,contextId:target.contextId,id:original.id}]:input.detailRefs??[];
     if(input.timeline){
       const selection=input.timeline;
       if(input.includeMessages)fail('INVALID_ARGUMENT','Read messages separately from a timeline');
@@ -251,11 +333,21 @@ function adapter(profile,session) {
       if(resolved.field==='records') await dependencies(resolved.item);
       details.push({ref,...resolved});
     }
-    const continuation=(incident?.value.continuation??[]).filter(ref=>!explicit.some(item=>item.id===ref.id));
+    const continuation=(original?[]:incident?.value.continuation??[]).filter(ref=>!explicit.some(item=>item.id===ref.id));
     const page=continuation.length?await query(continuation.slice(0,100)):explicit.length?{items:[]}:await domain('graph.query',{contextId:target.contextId,selector:{assertionStatus:'any'},limit});
     const byId=new Map(page.items.map(item=>[item.record.ref.id,item])),seen=new Set();
     const automatic=continuation.length?continuation.map(ref=>({ref,field:'records',item:byId.get(ref.id)})):page.items.map(item=>({ref:item.record.ref,field:'records',item}));
     const candidates=[...details,...automatic].filter(({ref})=>{if(seen.has(ref.id))return false;seen.add(ref.id);return true;});
+    // Reuse the ordinary page. Admit a compact decision only after checking
+    // dependencies, before a large body can displace the decision or its holds.
+    if(sole&&!original){
+      const candidate=candidates.find(c=>c.ref.id===sole.id);
+      const point=candidate?.field==='records'&&compactReturn(incident,candidate.item);
+      if(point)try{
+        await dependencies(candidate.item);
+        packet.returnPoint=point;
+      }catch(error){if(error.code!=='NOT_FOUND')throw error;}
+    }
     const messages=input.includeMessages?(await domain('messages.read',{contextId:target.contextId,limit,includeAcknowledged:false})).items.filter(message=>!target.incidentId || message.value.incidentId===target.incidentId):[];
     // Reserve every visible omission before selecting bodies. Returning an item
     // replaces its reference; later omissions cannot invalidate an earlier fit.
@@ -282,6 +374,11 @@ function adapter(profile,session) {
       if(includedRecords<limit){const before=included.size;include(field,item,index);if(included.size>before)includedRecords++;}
     }
     for(const [index,message] of messages.entries()) include('messages',message,candidates.length+index);
+    if(original&&packet.omittedRefs.length){
+      packet.records.push(checked.get(original.id).item);
+      packet.omittedRefs=[];
+      budgetFailure('The selected original exceeds this budget');
+    }
     // Keep the final bound explicit if the packet gains fields in the future.
     if(size()>maximumBytes) budgetFailure('Selected context and omission references exceed the byte budget; reduce detail or request a larger maximumBytes');
     return finish();
@@ -312,6 +409,7 @@ function adapter(profile,session) {
           value=await registerProject(s.home,s.domain,input);
         }
         else if(operation==='workspace.read') value=await read(s,input,beforeRecheck,onReadGuard);
+        else if(operation==='matrix.assess'||operation==='matrix.challenge') value=await read(s,{target:input.target,select:input.select},beforeRecheck,onReadGuard,input);
         else value=await s.domain(operation,input);
       }
       validateBoundary(operation,'output',value);

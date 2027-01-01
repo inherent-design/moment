@@ -48,7 +48,7 @@ async function describe(client,principalId,{systemId,contextId}) {
 
 const gitIdentity=o=>digest([o.rootIdentity,o.gitDirIdentity,o.commonDirIdentity]);
 
-// Shared Git storage is enough for discovery, never a checkout binding.
+// Verified worktree membership can route a read. Bind the exact checkout separately.
 // The caller names the registered checkout. A missing or unreadable
 // registration and a different worktree give the same empty answer.
 async function registered(client,scope,checkoutId,path) {

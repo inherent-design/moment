@@ -20,6 +20,32 @@ Keep declared future operations addressable as unavailable metadata when specifi
 
 `moment agents [operation-id] [--limit N] [--cursor CURSOR]` emits versioned NDJSON: one manifest and bounded operation records. Default output is concise metadata; selecting an ID yields its exact schemas, semantics, retry rules, and source references. Pagination is bound to the catalog identity and profile, with a default limit of 20, limits 1–100 and a maximum 256 KiB response. Discovery can run offline from the installed build, without creating a store, starting a service, reading private credentials, or scanning histories. Offline metadata makes no current-eligibility claim.
 
+## Use a schema in an editor
+
+Check `moment help agents` for `--schema`. In an empty private directory, save the argument and success schemas separately. Both commands run offline.
+
+```sh
+moment agents workspace.attach --schema input > attach-input.schema.json
+moment agents workspace.attach --schema output > attach-output.schema.json
+```
+
+Associate each file with one kind of saved value. For example, put these files in a VS Code workspace root and use the following workspace settings.
+
+```json
+{
+  "json.schemas": [
+    { "fileMatch": ["*.moment.workspace-attach.input.json"], "url": "./attach-input.schema.json" },
+    { "fileMatch": ["*.moment.workspace-attach.output.json"], "url": "./attach-output.schema.json" }
+  ]
+}
+```
+
+Try `{"location":"/example","browse":{"query":"correction","limit":2}}` in `find.moment.workspace-attach.input.json`. Inspect `query`, then change `limit` to `21` to see the upper bound. Replace the path with your checkout before making a call. Keep `$schema` out of the arguments. For a successful MCP call, save only `structuredContent.result.value` as `found.moment.workspace-attach.output.json`. Inspect `kind` before using it. A page of choices still requires selection. Errors, complete tool responses and `moment show --brief` have different shapes.
+
+Documented schemas cover `workspace.attach`, `workspace.read`, `matrix.assess`, `matrix.challenge`, `managed.status`, `incident.list`, `guidance.read`, `memory.read`, `memory.notice.read`, and `memory.recovery.read`. For `moment memory status --recovery --json`, validate `value` against the `memory.recovery.read` output. An ordinary status uses `memory.read`. Use `input` for arguments and `output` for a success value. Each invocation prints one Draft 2020-12 schema. The `$comment` records the source name, version, original digest and a separate digest of the documented schema excluding that comment. Check the original against `moment agents OPERATION` after an upgrade. Refresh the editor copy when either changes. The original binding and MCP tool schemas keep their own identities.
+
+Editor validation covers structure. The service checks permitted combinations, current scope and authorization. For example, `incident.list` accepts up to 100 rows in ordinary reads but only 20 with `view` set to `workspace`. It requires the operator profile over MCP. Use [workspace discovery](#find-a-decision) on the default profile. An offline schema cannot tell which tools the connected bridge exposes.
+
 ## MCP projection and results
 
 Use `@modelcontextprotocol/server` 2.4.0 with its stdio serving entry and 2025-era compatibility enabled; use the matching client package in conformance tests. These exact SDK dependencies are installed in the pnpm lockfile. Installed Codex 0.167.2 was observed opening MCP `2025-06-18`, so that revision is the minimum required real-client path. Test `2025-11-25` and `2026-07-28` with the pinned SDK as additional negotiated paths. Do not require modern-only features for the baseline. The SDK documents serving older clients from the same factory. [Pinned SDK compatibility](https://github.com/modelcontextprotocol/typescript-sdk/blob/v2.4.0/docs/serving/legacy-clients.md)
@@ -28,13 +54,13 @@ The default continuity profile exposes the following operations; discovery owns 
 
 | Boundary | Operations |
 | --- | --- |
-| Discovery and context | `bindings.discover`, `workspace.attach`, `workspace.read`, `captures.read`, `context.create` |
+| Discovery and context | `bindings.discover`, `workspace.attach`, `workspace.read`, `matrix.assess`, `matrix.challenge`, `captures.read`, `context.create` |
 | Experiment continuity | `housekeeping.record`, `housekeeping.read`, `housekeeping.status`, `housekeeping.acquire`, `housekeeping.release` |
 | Purpose and evidence | `incident.create`, `incident.update`, `incident.reopen`, `work.publish`, `graph.query`, `graph.transact`, `transition.propose`, `transition.commit` |
 | Checkouts and sessions | `checkout.observe`, `session.attach`, `session.bind`, `session.read`, `session.close`, `managed.status` |
 | Shared work and output | `participation.claim`, `participation.release`, `stream.configure`, `stream.begin`, `stream.observe`, `stream.seal` |
 | Coordination and composition | `messages.send`, `messages.read`, `messages.ack`, `events.read`, `prompt.compose` |
-| Session memory | `memory.read`, `memory.assessments.read`, `memory.focus`, `memory.configure` |
+| Session memory | `memory.read`, `memory.notice.read`, `memory.recovery.read`, `memory.assessments.read`, `memory.focus`, `memory.configure` |
 | Source-backed candidates | `guidance.register`, `guidance.refresh`, `guidance.review`, `guidance.read` |
 | Work recovery | `execution.cancel`, `execution.reconcile` |
 
@@ -56,9 +82,58 @@ Preflight stdio input using the existing bounded strict JSON parser before handi
 
 Session memory provides selected-source and assessment reads, reversible focus and configuration with explicit runtime/session selection. It is owner-local and does not create a semantic context or project adoption. Reads report processing coverage, selection and whole-source omissions, and invoke no checker. Focus retains scoped work/guidance references under current authority without activating a goal or enrolling a session. The [session-memory integration](integration.md#session-conversational-memory) owns hooks, operator commands and provider status. The continuity profile includes registered-source candidates and capture availability; generated bindings own its current inventory. Earlier tool inventories qualify only their tested builds.
 
+## Find a decision
+
+A handoff mentions the shader fallback. The incident ID is in another conversation. Start in the checkout where the decision matters. These commands use a running service with workspace discovery. Check `moment help workspace` in your build. Preview.20 supports `moment list --context ID` and the earlier [attachment](#attachment-and-selected-context) picker.
+
+```sh
+moment workspace
+moment workspace shader fallback
+moment workspace --resting
+moment workspace --history shader
+```
+
+The first command lists open incidents. A search includes resting work, even if the words are on a later line of the purpose. Supply up to eight words. All must occur in the available purpose, incident ID, or routing names and IDs. Matching ignores case and applies Unicode compatibility normalization. Use `--current` to include open and resting work without a search, `--resting` for resting work alone, or `--history` for completed and cancelled decisions. History here means their current records. Use a [timeline](#read-a-project-timeline) for earlier events.
+
+The header shows the checkout match, context and revision. Project links rank the results **within a context**. They don't hide other work in it. A decision can have one link to this project (`direct`), include it among several (`shared`), or have verified links only to neighbours (`related`). With a context alone, `linked` means some project links are known. `unassigned` means Moment could verify none. `restricted` means local names and links are withheld. A link identifies an association. To find the owner or who agreed to accept a change, check the decision and the receiving project.
+
+Use `--limit` for one to 20 results per page (eight by default). Repeating a search with `--page 2` starts a fresh read and follows it to that page. This shortcut goes to page 32. For a pinned continuation, take `value.page.nextCursor` from `--json`, repeat the same filters, limit and checkout or project selector, and pass `--cursor CURSOR --context ID`. A context alone drops the checkout selector. Start over if the context, selected credential or visible routing changed. If more than 1,024 visible incidents share a context, use the summary pages from `moment list`.
+
+Read the original before you reuse a step. Replace the two IDs with those shown in the result.
+
+```sh
+moment show INCIDENT --context ID --json
+moment show INCIDENT --context ID --checkout "$PWD" --brief
+```
+
+A row can show the revision and pending count from a single selected work head when the caller can read it and its dependencies. That count describes the recording. A missing count is unknown. Compare the incident with the step, read omitted sources as needed, and check the [brief](#read-a-brief) for the selected checkout. Reading cannot select a new continuation, start a goal, register a project or grant permission.
+
+### When the route is unclear
+
+* For several contexts, repeat the search with `--checkout . --context ID`. To leave the checkout out, use `--context ID` on its own.
+* For a move or clone, try `moment workspace --project ID`. A local owner can use an exact registered name, or `moment workspace --projects WORDS` to find the ID. Multiple matches still need a choice. Confirm the new [association](#attachment-and-selected-context) separately.
+* To look for a document, a local owner can use `moment workspace --files WORDS`. It groups filenames by local destination, including files with no incident. It never reads their prose. A filename gives neither status nor authorization. For an incident alias, use the returned ID with its context.
+* The two owner directories need an operator client and the local owner credential. Their JSON has `value.kind` set to `directory`. Use `--page` for a fresh directory read. A client may pin the previous `digest` as `directory.expectedDigest` on the next page. A partial directory or missing result leaves other routes possible.
+
+The name lookup visits at most 1,024 entries under `intents/`, including up to 32 immediate child directories. It skips hidden entries and `archive`. It follows up to eight local name links to a regular Markdown source within that view, or to `intent.md` or `intent-current.md` under an incident ID. The home alias must resolve to this store. A row previews at most three names and three projects. Omission counts refer to the available metadata. Partial or unavailable metadata leaves authorized incident search by ID or purpose intact.
+
+### Search through an agent
+
+An enabled memory subscription can point to the search when a session resumes with a work binding, return point, or previous input. A prompt can also carry the pointer when an assessment's context changed and there is a return point. The hook uses the existing memory map budget. It does not run the search, open an incident, or select a task. A registered directory inside a larger repository can supply its own `AGENTS.md`. A nested checkout has its own boundary.
+
+With a supporting catalog, call `workspace.attach` through `moment_workspace_attach` using the actual location. Use a known `contextId` when the location is unavailable. A query on its own can return `needs_selection` with `reason` set to `no_context`. Supply the missing scope and try again. A successful browse lists choices even for a single match.
+
+```json
+{"location":"/work/pack","browse":{"query":"shader fallback","limit":4}}
+```
+
+When `kind` is `workspace`, read `page.items`. Check `page.metadata` and `page.total`. A delegated reader gets only permitted rows and counts. Local project names and file aliases are unavailable to it. To continue, keep the selectors and `browse` filters, set `contextId` to `page.contextId` and pass `page.nextCursor` as `incidentCursor`. The underlying `incident.list` view `workspace` requires a current read, a limit of one to 20 and no `statuses` or `atRevision`. The ordinary and summary views keep their own paging and snapshot rules.
+
+For the chosen row, call `workspace.attach` again with the identifying selectors and `incidentId`, without `browse` or a cursor. Use [workspace.read](#attachment-and-selected-context) with the returned target. Verify the scope, revision and digest against what you chose. Recheck a changed selection before acting. An ambient reminder can point here. It never supplies the decision or adds another persistent index.
+
 ## Attachment and selected context
 
-Begin ordinary recovery with `workspace.attach` using the known project location or selection. When it returns `needs_selection`, call `workspace.attach` again with the chosen candidate's context and incident IDs. Build the `workspace.read` target with only `systemId`, `contextId` and optional `projectId`/`incidentId` from the attachment; its `principalId`, `grant` and `catalog` are authenticated metadata, outside the routing input. Candidates are alternatives and do not yet supply a complete read target. `includeMessages` is optional and additionally requires `messages.read` authority; a context-only reader can omit it. MCP already advertises callable input schemas. Use `bindings.discover` with an `operationId` when additional operation metadata is needed; unfiltered discovery returns a bounded page of bindings with schemas. Follow `nextCursor` for more. Check `exposedOperations` for the selected profile.
+Begin ordinary recovery with `workspace.attach` using the known project location or selection. When `needs_selection` offers candidates, call `workspace.attach` again with the chosen IDs. A context choice can lead to a second choice of incident. If there are no candidates, check the location, selectors and access before creating work. Build the `workspace.read` target with only `systemId`, `contextId` and optional `projectId`/`incidentId` from the attachment; its `principalId`, `grant` and `catalog` are authenticated metadata, outside the routing input. Candidates are alternatives and do not yet supply a complete read target. `includeMessages` is optional and additionally requires `messages.read` authority; a context-only reader can omit it. MCP already advertises callable input schemas. Use `bindings.discover` with an `operationId` when additional operation metadata is needed; unfiltered discovery returns a bounded page of bindings with schemas. Follow `nextCursor` for more. Check `exposedOperations` for the selected profile.
 
 `workspace.attach` is a read-only adapter operation. It accepts optional explicit project, location, context, and incident selectors and returns an `AttachmentResult`. Selection order is explicit context/incident, an explicit project association, then an explicit canonical location/Git worktree association or a trusted host assignment. The bridge's own launch directory is never assumed to be the agent's active project. Without a usable selector/assignment, return `needs_selection`; do not scan the host or guess from window focus. Origins remain hints. Shared launch directory, project identity, containment, and authority stay distinct. Known clone/move handling reuses [project discovery](storage.md#project-identity); unresolved alternatives are never merged. If selectors disagree, refuse them rather than applying a preferred subset.
 
@@ -66,7 +141,7 @@ To associate a new checkout, the local operator first needs an enabled managed p
 
 A location should identify an associated repository or worktree. A container holding several repositories need not be associated itself; lack of a match there does not establish that its individual projects lack Moment context. Supply the actual project location when the task identifies one. Shared launch directories do not choose an incident, and several saved incidents are legitimate alternatives rather than evidence that work has started or stopped.
 
-Read only candidate contexts allowed by the selected credential bindings and current policy. Filter unauthorized alternatives before counting candidates or reporting ambiguity; explicit inaccessible IDs return `NOT_FOUND`. `incident.list` is a new kernel read: it requires its action and applies current `incident.get` admission and incident scope to each row before pagination, including historical pages. Status filters intersect; an explicitly empty set matches nothing. Use existing encrypted, principal/grant/query/snapshot-bound cursors and 1–100 limits. No hidden counts or other actors' mailboxes are returned. Previously saved policy is not expanded during an upgrade; missing authority produces an actionable refusal. Owner-authorized policy updates continue through existing publication/activation.
+Read only candidate contexts allowed by the selected credential bindings and current policy. Filter unauthorized alternatives before counting candidates or reporting ambiguity; explicit inaccessible IDs return `NOT_FOUND`. `incident.list` requires its own action and applies current `incident.get` admission and incident scope to each row before pagination, including historical pages. In the ordinary and summary views, status filters intersect and an explicitly empty set matches nothing. Use limits of 1–100 there. The [workspace view](#search-through-an-agent) uses smaller pages. All cursors are encrypted and bound to the principal, grant, query, and snapshot. No hidden counts or other actors' mailboxes are returned. Previously saved policy is not expanded during an upgrade; missing authority produces an actionable refusal. Owner-authorized policy updates continue through existing publication/activation.
 
 Choose a context or open/resting incident only when evidence identifies one unambiguous candidate. Return `needs_selection` with up to 20 authorized options and a truthful `more` flag when none or several fit. Candidate labels use the context label or the first nonempty line of the incident purpose. An incident label has at most 100 Unicode code points. `labelTruncated` marks omitted text. Use the selected ID to read the incident, then use the returned digest to identify its version.
 
@@ -82,9 +157,28 @@ A missing, invalid, expired or revoked selected delegate credential never falls 
 
 Stable server guidance explains purpose, operation selection, retry handling, and quoted-evidence boundaries. Keep its first 512 characters self-contained. Versioned per-operation instructions and selected admitted prompt templates share catalog provenance; dynamic findings and policy changes are fetched through normal reads without redefining every tool. Generated policy still activates only under current authority. Availability never mandates a swarm, a fixed research pipeline, or a record for every conversation. MCP does not automatically save conversation or intercept compaction; agents retain meaningful continuation explicitly.
 
-The installed `moment.continuity` directive version `10` carries the [goal-handoff convention](integration.md#continuity-between-goals) in server instructions, offline discovery and context packets. Tool descriptions distinguish durable mail from native live coordination, identify continuation updates as coordinated work, and describe prompt composition as rendering an admitted template. These guide selection alongside session memory and registered-source candidate tools in the continuity profile; current schemas and admission rules remain authoritative. A new bridge process loads the updated catalog. Existing bridges retain their loaded guidance; refetching their tool lists does not hot-load changed source files. Use a client refresh/reconnection that recreates the Moment bridge. The new catalog identity requires a matching Moment service build; a client refresh cannot upgrade an already running older service, and incompatibility is reported rather than forcing a restart.
+Check the directive version in the loaded catalog. Version `14` adds [return notices](integration.md#check-a-return-notice) and [receiving challenges](matrices.md#challenge-a-missing-input). The `moment.continuity` directive carries the [goal-handoff convention](integration.md#continuity-between-goals) in server instructions, offline discovery and context packets. Tool descriptions distinguish durable mail from native live coordination, identify continuation updates as coordinated work, and describe prompt composition as rendering an admitted template. These guide selection alongside session memory and registered-source candidate tools in the continuity profile; current schemas and admission rules remain authoritative. A new bridge process loads the updated catalog. Existing bridges retain their loaded guidance; refetching their tool lists does not hot-load changed source files. Use a client refresh/reconnection that recreates the Moment bridge. The new catalog identity requires a matching Moment service build; a client refresh cannot upgrade an already running older service, and incompatibility is reported rather than forcing a restart.
 
 When a build rollout is authorized, coordinate the service and its clients: a new bridge refuses an older service, and a cached older bridge refuses a new service. Confirm the discovered catalog and an actual selected read after refreshing, rather than treating a reload acknowledgment as sufficient evidence. Isolated protocol-only checks on Codex 0.169.0 found that unchanged MCP configuration retains its existing bridges across reload and a subsequent turn. Changing the generated `MOMENT_CATALOG_REVISION` environment value and calling `config/mcpServer/reload` replaced the bridges of two existing idle threads without restarting their app-server. The marker carries the catalog digest as a discovery revision, not permission or a security boundary. Those observations do not establish behavior during active work. Hooks use a separate retained thread snapshot. A later zero-inference owned 0.169.0 probe qualified `config/batchWrite` with `edits: []` and `reloadUserConfig: true`: an existing thread then reported the changed hook metadata, without a process restart. This refresh preserves native trust requirements; it does not itself trust a changed hook or prove execution. Earlier tests found that MCP reload and unsubscribe/resume did not refresh an existing thread's disabled hook set, while an owned app-server restart and same-thread resume loaded the new untrusted definition. Coordinate an initial hook rollout and review definitions through the native hook browser; a successful inventory lookup is not proof that hooks executed. See [verification](../development/verification.md#read-packing-candidate-evidence) for the controlled case and limits.
+
+### Check a return before relying on it
+
+Use an ordinary incident read first. When the sole selected atom carries a supported `moment.return/1` value in `returnPoint`, the reader reserves its decision, independent holds, next check and original pins before choosing full bodies. An omitted body remains in `omittedRefs`. If the metadata itself exceeds the bound, read the byte diagnostic. With an older client, several references or an untyped incident, inspect the incident and needed originals directly.
+
+For a dependent read, request `workspace.read` with the same target and `select: {}`. On the CLI use the following sequence. Set `at` to the reported selection digest and `id` to one exact source, predecessor or return record ID.
+
+```sh
+moment show "$incident" --context "$context" --select
+moment show "$incident" --context "$context" --select --at "$at" --original "$id" --json
+```
+
+Read `returnPoint.state` before using the quote. Only `recorded` carries a point. The incident, target, recording revision and digest must agree. `changed`, `disputed`, and `invalid` call for review. The original body can still contain an older proposal. Preserve uncertain effects, holds and the actual incident status. A recorded check grants no permission to run it.
+
+For an MCP original, set `select.expected` to `selection.digest` and `select.original` to the full pin. Omit timeline, messages and detail selectors. Request 32 KiB if a known original needs it, up to 64 KiB on a size refusal. The CLI requests 64 KiB for that one pin. Compare [receiving evidence](matrices.md#compare-a-receiving-build) with the same selection. A pin can outlive access. An access refusal leaves coverage unresolved. A revision conflict requires fresh attachment and review, including in a fork.
+
+To check a registered checkout, include the project ID in the work target and `select.checkout` with the absolute `location` and the **host policy** `contextId`. Repeat those inputs on dependent reads. Add `--checkout "$path" --host-context "$host"` to both commands. This optional check uses `managed.status` with `work` and `checkoutLocation`. It requires the local operator, an adopted read root for the project and an independently associated location. It writes no registration. The check covers native directory identity and available Git metadata. Measure working files and built artifacts separately.
+
+The adapter checks the context revision, incident, reader, grant, service instance, catalog, project association and requested checkout again before returning. This describes observations during the read. It cannot reserve the scope, detect every change that was reversed between observations, or validate an action after the response. Check current authority and preconditions at the action itself.
 
 ### Reuse verified instructions
 
@@ -156,7 +250,7 @@ The command set is intentionally small. Existing raw `call`, `credential`, `veri
 | `moment tools plan --without SERVER[,SERVER...] [--toml]` | Print a proposed Codex configuration that disables named servers. No settings change. Use `--json` instead of `--toml` for the thread configuration. |
 | `moment show INCIDENT --context ID [--resume] [--details] [--json]` | Read the status, purpose, completion criteria, and selected records for one incident. The service can start. Use JSON for the complete packet and omission references. |
 | `moment stop` | Owner-requested graceful stop of the currently authenticated instance; confirmed retirement reported separately. |
-| `moment connect --codex-home PATH --moment-home PATH [--apply] [--json]` | Preview or apply only Moment's Codex MCP registration in the explicit target. |
+| `moment connect --codex-home PATH --moment-home PATH [--local-read-guards] [--apply] [--json]` | Preview or apply only Moment's Codex MCP registration in the explicit target. |
 | `moment disconnect --codex-home PATH --moment-home PATH [--apply] [--json]` | Preview or remove the unchanged owned registration, preserving all runtime data. |
 
 Use `moment help COMMAND` for one task or `moment help all` for an overview. The `captures --help` and `housekeeping --help` subcommands give detailed operator syntax. Inspect the resulting state if a service transition reports a partial result. A confirmed stop can be followed by failed startup. Never repeat an ambiguous stop against another process.
@@ -397,6 +491,8 @@ Implement handlers, strict schemas, shared semantic admission, selected-credenti
 
 `pnpm moment connect --codex-home /explicit/codex --moment-home /explicit/moment` previews the exact owned TOML entry and launcher without creating either target. `--json` returns an `IntegrationEnvelope`, including the launcher and owned-entry content/digest for review. The explicit `--apply` operation publishes only the supported Codex CLI’s verified staged change. It uses the actual Node 26.13.0 executable and this checkout’s CLI; optional credentials appear only as a file locator in the emitted environment. Neither command invokes inference, reloads a running client or registers a login service. Real installation is a separate user operation.
 
+On macOS, add `--local-read-guards` to both preview and apply only for a client that supports the [local read guard](protocol.md#local-read-guard). This records the option in the owned MCP launcher. It does not change an existing service or grant permission to share a decision. Previewing and applying a plain `connect` removes this option from the owned entry.
+
 The selected Moment home retains private ownership and interrupted-publication custody under `integrations/codex/<digest-of-canonical-codex-home>/`. The receipt binds the exact entry, normalized supported-CLI definition, canonical roots, launcher, Codex version and catalog. A cooperating installer holds a private SQLite transaction guard while PID/nonce files retain inspectable custody. Live/uncertain locks refuse replacement and a proven retired owner can be reclaimed under that guard without signaling it. Expected-old file identity and content are rechecked immediately before publication. This is not atomic coordination with non-cooperating editors; apply requires quiet target configuration.
 
 Generate the owned entry through Codex in empty staging, then validate the combined configuration through Codex's parsed inventory. Editing a full staged configuration can normalize unrelated nested server tables. Preserve their original bytes instead. For an existing owned registration, remove only its unique exact receipt block and verify the remaining parsed inventory; a foreign, edited or ambiguous block cannot acquire ownership. Retain any inserted newline inside the owned block so disconnect restores a file without a final newline exactly.
@@ -421,12 +517,12 @@ Require confirmed retirement; a stop acknowledgment alone is insufficient. If th
 For an installation managed by pnpm, install the exact release and check which launcher your shell selects.
 
 ```sh
-pnpm add --global @inherent.design/moment@0.2.0-preview.20
+pnpm add --global @inherent.design/moment@0.2.0-preview.21
 command -v moment
 moment version
 ```
 
-Confirm `Moment 0.2.0-preview.20` before updating MCP. If a wrapper or checkout comes first on `PATH`, select the intended launcher explicitly. For a different version or a release age restriction, see [installation](../../README.md#install).
+Confirm `Moment 0.2.0-preview.21` before updating MCP. If a wrapper or checkout comes first on `PATH`, select the intended launcher explicitly. For a different version or a release age restriction, see [installation](../../README.md#install).
 
 Preview the registration using the actual Codex and Moment homes. These examples use the standard locations and require the pinned Node.js runtime.
 
@@ -434,7 +530,7 @@ Preview the registration using the actual Codex and Moment homes. These examples
 moment connect --codex-home "$HOME/.codex" --moment-home "$HOME/.local/share/moment"
 ```
 
-Check the launcher and store in the preview before applying.
+Check the launcher and store in the preview before applying. If you need the optional macOS [local read guard](protocol.md#local-read-guard), include the same flag on both commands and start the matching service explicitly before reconnecting.
 
 ```sh
 moment connect --codex-home "$HOME/.codex" --moment-home "$HOME/.local/share/moment" --apply
@@ -448,9 +544,20 @@ Native memory hooks have their own launcher, retained client snapshot, and trust
 
 Run `moment managed status`. For structured evidence use `moment managed status --json`. Read `value.host.diagnostics` on success or `error.message` if the service cannot answer. Check `moment status --details` for the selected home, installed catalog, and any catalog the running service reported. Both status commands leave a stopped service alone.
 
+If a prompt is missing or memory has stopped advancing, check the selected home first. When it is appropriate to start the service, run `moment memory status --recovery` in the affected session. This command can initialize a new store. Starting a configured service can also resume queued work. Use `--runtime ID --session ID` to select it explicitly. The JSON form and `memory.recovery.read` report the same owner-only observations in `recovery`.
+
+- Check `subscription` first. It records the selected session’s actual enrollment and revision. `enabledSessions` counts subscriptions across this store. `projection` compares the hook hint with all current enrollments. A missing, different, or unavailable file can explain why a standalone hook missed an enabled session. A managed hook checks the store directly. A matching hint alone cannot prove delivery.
+- Compare observed and processed inputs. If work is pending, inspect `worker`. An unknown dispatch holds the shared checker slot until its outcome is established. Preserve its journal and instance. Never repeat the user’s operation to clear a backlog.
+- Inspect `lastJournalCheck` when present. It reports file and byte limits, including the reservation for one new job, **after** any transfers and **before** native startup. It describes the last completed check in this service process. A later dispatch can fill that slot. `preservedJournals` counts the private records already transferred across restarts.
+- If configuration might have committed, keep the original request. A failed publication gets one deferred repair from current subscriptions. [Reconcile the exact request](storage.md#session-memory-storage) to confirm the outcome. Reading status neither retries inference nor changes enrollment.
+
 If a callback says the event was saved and reports `UNSUPPORTED_VERSION`, keep the original event. The worker may process the prompt even though this turn received no memory map. When the client and service report different catalogs, compare the configured hook command with the one printed by `moment managed hooks --moment-home /absolute/path/to/store`. This prints a definition for review. Check the CLI, callback, and running service against the same build, even when their version numbers match. Updating the MCP bridge alone leaves the hook command unchanged. After an authorized update, check native hook trust and confirm that the next ordinary return receives its context. Do not replay the operation.
 
 A `pendingEvents` value of `null` means the count is unavailable. Read the diagnostic and preserve uncertain publication state. A zero count describes the current queue only. It cannot establish that a previous hook was saved or that Codex received its response. If a writer stays busy, identify the matching writer and outstanding publication before considering recovery. Do not delete the lock, reset the counter, or repeat the user operation.
+
+If the callback says the session backlog is full, the saved prompt has no memory sequence yet. Continue the conversation. Check `moment managed status` and `moment memory status --recovery`. When a committed result or cancellation frees space, the worker checks the retained event again in journal order. A session backlog waits for progress in that session. A processing limit can clear when another session finishes. An uncertain dispatch still occupies its slot.
+
+Recovery checks the original delivery, enrollment, and exchange selection again. It cannot repeat the user operation or return context to a past turn. A changed original, a disabled prepared input, or a permanent storage limit needs review. Keep the event and its preparation record. A decreasing `heldEvents` count alone cannot establish that a particular prompt was processed.
 
 Held events occupy intake slots even if every admitted assessment succeeded. An explicitly null optional transcript path means no transcript selection. The original event retains its identity. Other malformed fields still fail. An unavailable checkout during optional guidance discovery leaves that scope unobserved. It grants no alternative checkout or execution rights.
 

@@ -17,6 +17,16 @@ import type {
   ImplementationReceiver, ImplementationCheck, ImplementationHandoff, ImplementationPin, Digest,
 } from "./index.js";
 
+// A guarded return can supply a comparison. Use one named reader at a time.
+export function selectedComparison(packet: ManagedMethods['workspace.read']['output'], receiver: string,
+  candidateId: string): ManagedMethods['matrix.assess']['input'] | undefined {
+  const {selection,returnPoint,attachment:{systemId,contextId,projectId,incidentId}}=packet;
+  if (!selection || selection.checkout || !incidentId || returnPoint?.state!=='recorded') return;
+  const candidate=returnPoint.point.sources.find(pin=>pin.id===candidateId);
+  if (!candidate) return;
+  return {target:{systemId,contextId,incidentId,...(projectId?{projectId}:{})},
+    select:{expected:selection.digest},candidate,receiver};
+}
 export function selectedContext(result: AttachmentResult): string | undefined {
   return result.kind === "attached" ? result.attachment.contextId : undefined;
 }

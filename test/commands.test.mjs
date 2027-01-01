@@ -34,6 +34,19 @@ test('service questions are independent of work and do not start an uninitialize
   assert.equal(existsSync(root),false);
 });
 
+test('recovery help distinguishes a stopped host check from reading session memory',t=>{
+  const parent=mkdtempSync(join(tmpdir(),'moment-recovery-start-')),root=join(parent,'new');
+  t.after(()=>{if(!existsSync(root)||run(root,['stop']).status===0)rmSync(parent,{recursive:true,force:true});});
+  for(const topic of ['memory','managed'])assert.match(run(root,['help',topic]).stdout,/memory status can start the service/);
+  assert.equal(machine(root,['managed','status'],1).error.code,'NOT_FOUND');
+  assert.equal(existsSync(root),false);
+  const status=machine(root,['memory','status','--recovery','--session','private-qualification']);
+  assert.equal(status.value.observedThrough,0);
+  assert.equal(status.value.subscription.enabled,false);
+  assert.equal(machine(root,['status']).value.health.state,'ready');
+  assert.equal(machine(root,['stop']).value.retired,true);
+});
+
 test('managed start, start again, restart and stop report observed instance boundaries',t=>{
   const root=mkdtempSync(join(tmpdir(),'moment-managed-ops-'));
   t.after(()=>{if(run(root,['stop']).status===0)rmSync(root,{recursive:true,force:true});});

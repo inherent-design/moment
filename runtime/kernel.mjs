@@ -18,6 +18,7 @@ import * as core from './semantic-core.mjs';
 
 import { kernelMethods as methods } from './operations.mjs';
 import {incidentSummary} from './work-summary.mjs';
+import {workspacePage} from './workspace-index.mjs';
 
 const bootstrapActions = [...methods];
 const equal = (a,b) => canonical(a) === canonical(b);
@@ -43,10 +44,10 @@ function observesClock(condition){
 
 /** In-process API. principalId must come from an authenticated transport binding. */
 export class Kernel {
-  constructor(store, { ownerId, cursorKey, clock, catalog, instanceId,guidance }) {
+  constructor(store, { ownerId, cursorKey, clock, catalog, instanceId,guidance,readWorkspaceIndex }) {
     if (!ownerId || !cursorKey || Buffer.byteLength(cursorKey) < 32) throw new Error('An operator identity and cursor encryption key are required');
     this.store = store;
-    this.catalog=catalog;this.instanceId=instanceId;
+    this.catalog=catalog;this.instanceId=instanceId;this.readWorkspaceIndex=readWorkspaceIndex;
     this.ownerId = ownerId;
     this.cursorKey = cursorKey;
     this.schemaValidators = new Map();
@@ -554,13 +555,20 @@ export class Kernel {
     return !!item && [...item.value.continuation,...(item.evidence?.sources ?? [])].every(access.canRead);
   }
   listIncidents(snapshot,current,input,principalId,access,boundGrant) {
-    const selection=digest(input.view?{statuses:input.statuses??null,view:input.view}:input.statuses??null);
+    const browsing=input.view==='workspace';
+    if(browsing&&(input.atRevision!==undefined||input.statuses||input.limit>20)||!browsing&&input.browse)
+      fail('INVALID_ARGUMENT','Use browse with the current workspace view and a limit of 1 to 20, without statuses or atRevision');
+    const selection=digest(browsing?{view:input.view,browse:input.browse??{}}:
+      input.view?{statuses:input.statuses??null,view:input.view}:input.statuses??null);
     const scope={scope:'incident.list',principalId,authority:access.scopeKey,contextId:input.contextId,selection};
-    let offset=0;
+    let offset=0,cursor;
     if(input.cursor) {
-      const cursor=openCursor(input.cursor,this.cursorKey);
+      cursor=openCursor(input.cursor,this.cursorKey);
       if(Object.entries(scope).some(([k,v])=>cursor[k]!==v) || !Number.isSafeInteger(cursor.offset) || cursor.offset<0 || (input.atRevision!==undefined && input.atRevision!==cursor.revision)) fail('INVALID_ARGUMENT','Cursor does not match incident selection');
-      snapshot=this.store.read(input.contextId,cursor.revision);offset=cursor.offset;
+      if(browsing&&cursor.revision!==current.context.revision)
+        fail('REVISION_CONFLICT','The context changed. Start a fresh workspace search.','refresh');
+      if(!browsing)snapshot=this.store.read(input.contextId,cursor.revision);
+      offset=cursor.offset;
     }
     const selected=Object.values(snapshot.controlState.incidents??{}).filter(item=>{
       if(input.statuses && !input.statuses.includes(item.value.status)) return false;
@@ -570,6 +578,9 @@ export class Kernel {
         return this.incidentVisible(item,access) && this.incidentVisible(latest,access);
       } catch(error) { if(!(error instanceof DomainError)) throw error;return false; }
     }).sort((a,b)=>a.ref.id.localeCompare(b.ref.id));
+    if(browsing)return workspacePage({selected,scope,operator:access.operator,readIndex:this.readWorkspaceIndex,
+      recording:id=>this.managed.workspaceRecording(snapshot,snapshot.controlState.incidents[id],principalId,boundGrant),
+      revision:current.context.revision,systemId:this.store.systemId,input,cursor,key:this.cursorKey});
     const items=selected.slice(offset,offset+input.limit);
     const page={snapshotRevision:snapshot.context.revision,...(offset+input.limit<selected.length?{nextCursor:sealCursor({...scope,revision:snapshot.context.revision,offset:offset+input.limit},this.cursorKey)}:{})};
     return input.view==='summary'

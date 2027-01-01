@@ -1,5 +1,6 @@
 import {inspectHome} from './home.mjs';
-import {associatedProjectIds} from './projects.mjs';
+import {compactReturn} from './workspace-return.mjs';
+import {associatedProjectIds,identifyProject} from './projects.mjs';
 import {selectSource} from './guidance.mjs';
 import {bytesDigest,canonical,DomainError,fail} from './json.mjs';
 import {sameRef} from './authority.mjs';
@@ -36,15 +37,21 @@ export function validateMemoryBindings(value) {
 /** Same authorized domain reader for admission and serving; no self-RPC or model call. */
 export function createMemoryBindings({root,kernel,principalId}) {
   const domain=(method,input)=>{const result=kernel.call(method,input,principalId);if(!result.ok)throw new DomainError(result.error.code,result.error.message,result.error.retry);return result.value;};
-  const work=target=>{
+  const work=(target,observe,location,automatic)=>{
     if(!core.sameText(target.systemId,kernel.store.systemId))fail('NOT_FOUND','Work binding is unavailable in this system');
     const context=domain('context.get',{contextId:target.contextId});
     if(target.projectId){
       const home=inspectHome({override:root});
       if(!core.sameText(home.registry?.systemId??'',target.systemId))fail('NOT_FOUND','Project and work association is unavailable');
+      if(automatic){
+        const found=location&&identifyProject(home.registry,location);
+        if(found?.status!=='matched'||found.projectId!==target.projectId)
+          fail('NOT_FOUND','Current hook location does not identify the bound project');
+      }
       if(!core.memoryProject(home.registry,target,associatedProjectIds(home,target.contextId)))fail('NOT_FOUND','Project and work association is unavailable');
     }
     const incident=target.incidentId?domain('incident.get',{contextId:target.contextId,incidentId:target.incidentId}):undefined;
+    if(observe)observe(context,incident);
     return {target,contextState:context.state,...(incident?{incidentStatus:incident.value.status,continuation:{incidentRevision:incident.revision,incidentDigest:incident.digest,selectedRefs:incident.value.continuation.slice(0,8),omittedRefCount:Math.max(0,incident.value.continuation.length-8),freshness:'unknown'}}:{})};
   };
   const guidance=binding=>{
@@ -67,6 +74,43 @@ export function createMemoryBindings({root,kernel,principalId}) {
     return {binding,freshness:capture.freshness??'historical'};
   };
   return {
+    notice(value,location,automatic){
+      validateMemoryBindings(value);
+      let current;
+      work(value.work,(context,incident)=>{
+        const {revision,digest}=incident,{status,continuation}=incident.value;
+        let support=continuation.length?'multiple':'none',returnPoint;
+        if(continuation.length===1){
+          const ref=continuation[0];
+          if(ref.contextId!==value.work.contextId||ref.systemId!==value.work.systemId)
+            fail('NOT_FOUND','Return source is outside this incident');
+          const row=domain('graph.query',{contextId:ref.contextId,selector:{ids:[ref.id],assertionStatus:'any'},limit:1}).items[0];
+          const point=compactReturn(incident,row);
+          support=point?.state??'untyped';
+          if(point?.state==='recorded')returnPoint=point.source;
+        }
+        current={revision,digest,status,support:context.state==='open'?support:'closed',
+          ...(context.state==='open'&&returnPoint?{returnPoint}:{})};
+      },location,automatic);
+      const guides=(value.guidance??[]).map(({source})=>{
+        if(source.systemId!==kernel.store.systemId)fail('NOT_FOUND','Foreign guide');
+        const contextId=source.contextId;
+        // Visibility through control.get alone cannot stand in for the
+        // recipient's guidance.read. Request metadata, never the guide text.
+        const listed=domain('guidance.read',{contextId,sourceIds:[source.id],captureIds:[],maximumBytes:65536,limit:1});
+        const sourceValue=listed.sources.find(item=>sameRef(source,item.ref))?.value;
+        if(!sourceValue)fail('NOT_FOUND','Current guide source is unavailable');
+        const base={contextId,sourceId:source.id};
+        if(!sourceValue.active)return {...base,state:'withdrawn'};
+        const {latest}=sourceValue;
+        if(latest?.state!=='ready')return {...base,state:'unavailable'};
+        const captured=domain('control.get',{contextId,ref:latest.capture});
+        if(!sameRef(source,captured.value.source)||!sameRef(latest.capture,captured.ref)||
+           captured.value.definitionDigest!==sourceValue.definitionDigest)fail('IDENTITY_CONFLICT','Current guide identity changed');
+        return {...base,captureId:captured.ref.id,state:'current'};
+      });
+      return {current,guides};
+    },
     validate(value){validateMemoryBindings(value);if(value.work)work(value.work);for(const binding of value.guidance??[])guidance(binding);},
     read(value){
       validateMemoryBindings(value);const packet={guidance:[],omitted:[]};

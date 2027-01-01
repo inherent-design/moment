@@ -14,7 +14,7 @@ import {inspectHome} from './home.mjs';
 import {enrollmentHint} from './memory-enrollment.mjs';
 import {argumentsFor} from './commands.mjs';
 import {canonical,DomainError,fail} from './json.mjs';
-import {memoryMap,memoryStatus} from './memory-presentation.mjs';
+import {memoryStatus} from './memory-presentation.mjs';
 
 const safe=value=>String(value).replace(/[\x00-\x08\x0b-\x1f\x7f]/g,'');
 const quote=value=>"'"+String(value).replaceAll("'","'\\''")+"'";
@@ -31,21 +31,19 @@ async function call(client,method,input) {
   if(!result.ok) throw Object.assign(new DomainError(result.error.code,result.error.message,result.error.retry),{details:result.error.details});
   return result.value;
 }
+// The paired Codex hook spiller estimates one token per four UTF-8 bytes.
+// Bound the whole generated reply before packing sources. Spilling after
+// serialization can leave a shortened body beside the original digest.
+const nativeContextLimit=5000;
+export const nativeMapBytes=nativeContextLimit*4;
 export function memoryHookDefinitions(runtimeId,codexHome=process.env.CODEX_HOME??join(homedir(),'.codex'),momentHome,sessionId) {
   if(typeof runtimeId!=='string' || !runtimeId.length || Buffer.byteLength(runtimeId)>256) fail('INVALID_ARGUMENT','Select an explicit runtime identity');
   if(sessionId!==undefined)validateBoundary('memory.read','input',{session:{runtimeId,sessionId}});
   const command=(momentHome?'MOMENT_HOME='+quote(momentHome)+' ':'')+[process.execPath,fileURLToPath(new URL('./memory-hook.mjs',import.meta.url)),canonical({runtimeId,codexHome,...(sessionId===undefined?{}:{sessionId})})].map(quote).join(' ');
   return {description:'Moment source-attributed session memory. Review and trust these exact hooks before use.',hooks:{
-    UserPromptSubmit:[{hooks:[{type:'command',command,timeout:10,statusMessage:'Moment: capture enabled session memory',additionalContextLimit:5000}]}],
-    SessionStart:[{matcher:'startup|resume|compact|clear|fork',hooks:[{type:'command',command,timeout:10,statusMessage:'Moment: restore enabled session memory',additionalContextLimit:5000}]}],
+    UserPromptSubmit:[{hooks:[{type:'command',command,timeout:10,statusMessage:'Moment: capture enabled session memory',additionalContextLimit:nativeContextLimit}]}],
+    SessionStart:[{matcher:'startup|resume|compact|clear|fork',hooks:[{type:'command',command,timeout:10,statusMessage:'Moment: restore enabled session memory',additionalContextLimit:nativeContextLimit}]}],
   }};
-}
-function hookOutput(event,packet,maximumBytes) {
-  const warning=['unavailable','unknown'].includes(packet.worker?.state)?{systemMessage:'Moment session memory: '+packet.worker.reason}:{};
-  const meaningfulFocus=packet.bindings||packet.omittedFields?.includes('/bindings')||packet.workingSet&&(packet.workingSet.purposeKey!=='default'||packet.workingSet.purpose||packet.workingSet.returnPoint||packet.workingSet.basisSourceIds.length);
-  if(!packet.entries.length && !packet.gaps.length && !packet.pending.length && !packet.lastAssessment && !meaningfulFocus) return warning;
-  const additionalContext=memoryMap(packet,maximumBytes,event.hook_event_name);
-  return {...warning,hookSpecificOutput:{hookEventName:event.hook_event_name,additionalContext}};
 }
 export async function handleMemoryHook(event,{runtimeId,sessionId,maximumBytes,codexHome=process.env.CODEX_HOME??join(homedir(),'.codex')}) {
   // Root session hooks only. A child's parent session_id cannot identify its own cache.
@@ -75,8 +73,8 @@ export async function handleMemoryHook(event,{runtimeId,sessionId,maximumBytes,c
       throw error;
     }
   }
-  const packet=await call(client,'memory.read',{session,maximumBytes:262144});
-  return packet.subscription.enabled?hookOutput(event,packet,maximumBytes):{};
+  return call(client,'memory.hook',{session,subscriptionRevision:before.subscription.revision,event:event.hook_event_name,
+    ...(typeof event.cwd==='string'?{location:event.cwd}:{}),...bound});
 }
 /** Human/operator projection; hook inference never runs in this command process. */
 export async function runMemoryCommand(args) {
@@ -88,9 +86,9 @@ export async function runMemoryCommand(args) {
 }
 async function memoryCommand(args) {
   const [operation,...rest]=args;
-  const {options,positionals}=argumentsFor(rest,['--runtime','--session','--maximum-bytes','--sources','--file','--codex-home','--moment-home','--working-set','--compare-work'],['--json','--sets']);
+  const {options,positionals}=argumentsFor(rest,['--runtime','--session','--maximum-bytes','--sources','--file','--codex-home','--moment-home','--working-set','--compare-work'],['--json','--sets','--recovery']);
   if(positionals.length) fail('INVALID_ARGUMENT','Unexpected memory command arguments');
-  const allowed={on:['--runtime','--session','--json'],off:['--runtime','--session','--json'],read:['--runtime','--session','--maximum-bytes','--sources','--working-set','--compare-work','--sets','--json'],status:['--runtime','--session','--maximum-bytes','--sources','--working-set','--compare-work','--sets','--json'],assessments:['--runtime','--session','--maximum-bytes','--file','--json'],hooks:['--runtime','--session','--codex-home','--moment-home','--json'],hook:['--runtime','--session','--codex-home','--maximum-bytes'],select:['--runtime','--codex-home','--file','--json']};
+  const allowed={notice:['--runtime','--session','--json'],on:['--runtime','--session','--json'],off:['--runtime','--session','--json'],read:['--runtime','--session','--maximum-bytes','--sources','--working-set','--compare-work','--sets','--recovery','--json'],status:['--runtime','--session','--maximum-bytes','--sources','--working-set','--compare-work','--sets','--recovery','--json'],assessments:['--runtime','--session','--maximum-bytes','--file','--json'],hooks:['--runtime','--session','--codex-home','--moment-home','--json'],hook:['--runtime','--session','--codex-home','--maximum-bytes'],select:['--runtime','--codex-home','--file','--json']};
   const accepted=allowed[operation]??(['focus','configure','observe','rebuild','cancel','reconcile'].includes(operation)?['--file','--json']:[]);
   if(Object.keys(options).some(key=>!accepted.includes(key)))fail('INVALID_ARGUMENT','Unsupported option for memory '+operation);
   const runtimeId=options['--runtime']??'codex',sessionId=options['--session']??process.env.CODEX_THREAD_ID;
@@ -112,9 +110,9 @@ async function memoryCommand(args) {
     const input={session:selection.session,...revision,deliveryId:randomUUID(),sourceIds:[],captures};validateBoundary('memory.rebuild','input',input);
     console.log(JSON.stringify({ok:true,value:{input:captures.length?input:null,coverage}}));return true;
   }
-  if(!['on','off','focus','configure','read','status','assessments','observe','rebuild','cancel','reconcile'].includes(operation)) fail('INVALID_ARGUMENT','Use moment memory on|off|focus|configure|read|status|assessments|hooks|hook|select|observe|rebuild|cancel|reconcile');
+  if(!['notice','on','off','focus','configure','read','status','assessments','observe','rebuild','cancel','reconcile'].includes(operation)) fail('INVALID_ARGUMENT','Use moment memory on|off|notice|focus|configure|read|status|assessments|hooks|hook|select|observe|rebuild|cancel|reconcile');
   let input;
-  if(['on','off'].includes(operation)) {
+  if(['notice','on','off'].includes(operation)) {
     input={session:{runtimeId,sessionId}};validateBoundary('memory.read','input',input);
   } else if(operation==='assessments') {
     if(options['--file']){
@@ -124,7 +122,7 @@ async function memoryCommand(args) {
     validateBoundary('memory.assessments.read','input',input);
   } else if(['read','status'].includes(operation)) {
     input={session:{runtimeId,sessionId},...(options['--maximum-bytes']?{maximumBytes:Number(options['--maximum-bytes'])}:{}),...(options['--sources']?{sourceIds:parseJson(options['--sources'])}:{}),...(options['--working-set']?{workingSetId:options['--working-set']}:{}),...(options['--sets']?{includeWorkingSets:true}:{}),...(options['--compare-work']?{compareWork:parseJson(options['--compare-work'])}:{})};
-    validateBoundary('memory.read','input',input);
+    validateBoundary(options['--recovery']?'memory.recovery.read':'memory.read','input',input);
   } else {
     if(!options['--file']) fail('INVALID_ARGUMENT','Owner-local memory changes require --file PATH|- with the exact structured input');
     input=await readJsonInput(options['--file']);validateBoundary('memory.'+operation,'input',input);
@@ -146,9 +144,19 @@ async function memoryCommand(args) {
     const journal=join(directory,randomUUID()+'.json');publishPrivate(journal,canonical(input)+'\n');
     try{value=await call(client,'memory.focus',input);unlinkSync(journal);}
     catch(error){if(error.retry!=='reconcile')unlinkSync(journal);else{error.details={...(error.details??{}),focusRequest:journal};error.message+=' Exact retry: moment memory focus --file '+journal;}throw error;}
-  } else value=await call(client,'memory.'+(operation==='status'?'read':operation==='assessments'?'assessments.read':operation),input);
+  } else value=await call(client,'memory.'+(options['--recovery']?'recovery.read':operation==='status'?'read':operation==='assessments'?'assessments.read':operation==='notice'?'notice.read':operation),input);
   if(options['--json']) console.log(JSON.stringify({ok:true,value}));
-  else if(['read','status'].includes(operation)) {
+  else if(operation==='notice'){
+    console.log('Bound work · '+value.state+' · '+value.basis+' · automatic '+(value.enabled?'on':'off'));
+    if(value.target)console.log('Incident '+value.target.incidentId+' · revision '+value.current.revision+' · '+value.current.support);
+    if(value.current?.returnPoint){
+      const pin=value.current.returnPoint;
+      console.log('Return record '+pin.id+' · revision '+pin.revision+' · '+pin.digest);
+    }
+    if(value.changes.length)console.log('Changed '+value.changes.join(', '));
+    for(const g of value.guides)console.log('Guide '+g.contextId+'/'+g.sourceId+' · '+g.state+(g.captureId?' · '+g.captureId:''));
+    console.log(value.check);
+  } else if(['read','status'].includes(operation)) {
     for(const line of memoryStatus(value))console.log(safe(line));
     if(operation==='read') for(const entry of value.entries) {
       console.log(safe(`Source ${entry.sourceId}; retention ${entry.weight}${entry.generality===undefined?'':'; generality '+entry.generality}${entry.note?'; '+entry.note:''}`));

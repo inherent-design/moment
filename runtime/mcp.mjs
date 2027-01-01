@@ -52,7 +52,7 @@ function buildMcpServer({root,credentialFile,profile='continuity'}={}) {
         active++;
         try {
           result=await managed.call(operation,input,()=>{
-            prepareReadResponse();
+            prepareReadResponse(operation);
             preparation=Math.floor(performance.now()-started);
           },observe?name=>{guard=name;}:undefined);
         } finally {active--;}

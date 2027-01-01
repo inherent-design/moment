@@ -1,4 +1,6 @@
 import { test } from 'node:test';
+import {selectionData,pin as recordPin} from './selection-fixture.mjs';
+import {assessmentFixture} from './assessment-fixture.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, existsSync, readFileSync, statSync, writeFileSync, mkdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,6 +10,8 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import Ajv2020 from 'ajv/dist/2020.js';
+import {documentedSchema} from '../runtime/documented-schema.mjs';
 import { bindingMap, exposedOperations, catalogIdentity, catalog } from '../runtime/bindings.mjs';
 import { createClient } from '../runtime/client.mjs';
 import { digest, bytesDigest, DomainError } from '../runtime/json.mjs';
@@ -62,6 +66,7 @@ test('SDK negotiates legacy and modern revisions and discovers the exact offline
     const describe=name=>listing.tools.find(tool=>tool.name===name).description;
     assert.match(describe('moment_memory_focus'),/work:null.*guidance:\[\]/);
     assert.match(describe('moment_memory_read'),/compareWork/);
+    assert.match(describe('moment_memory_recovery_read'),/stalled automatic memory/);
     assert.match(describe('moment_workspace_read'),/continuation membership/);
     assert.match(describe('moment_managed_status'),/work as an object/);
     assert.match(f.client.getInstructions(),/moment matrix review/);
@@ -69,6 +74,10 @@ test('SDK negotiates legacy and modern revisions and discovers the exact offline
     // of the first line for a deferred server, before tool discovery.
     const [cue]=f.client.getInstructions().split('\n');
     assert.ok([...cue].length<=250);
+    assert.match(cue,/location.*browse:\{query:.*without browse/);
+    assert.match(f.client.getInstructions(),/matrix intake/);
+    assert.match(describe('moment_bindings_discover'),/--schema/);
+    assert.match(describe('moment_workspace_attach'),/browse:\{\}/);
     assert.match(cue,/handoff or pause.*workspace\.attach then workspace\.read/);
     assert.match(cue,/earlier read can be stale/);
     assert.match(cue,/Skip this lookup when current evidence is already supplied/);
@@ -79,6 +88,8 @@ test('SDK negotiates legacy and modern revisions and discovers the exact offline
     assert.deepEqual([...shape.required].sort(),['contextId','incidentId','systemId']);
     assert.match(describe('moment_guidance_read'),/historical/);
     assert.match(describe('moment_workspace_read'),/resume entry marked disputed/);
+    assert.match(describe('moment_workspace_read'),/returnPoint.state/);
+    assert.match(describe('moment_matrix_assess'),/selection.digest/);
     assert.match(f.client.getInstructions(),/Discussion, investigation, writing an intent and implementation/);
     assert.match(f.client.getInstructions(),/OUTCOME_UNKNOWN/);
     t.diagnostic(JSON.stringify({version,tools:listing.tools.length,instructionBytes:Buffer.byteLength(f.client.getInstructions()),
@@ -155,10 +166,38 @@ test('actual SDK bridge shares admitted kernel results and preserves its service
   assert.match(missingEvidence.structuredContent.result.error.message,/evidence\.sources/);
   assert.deepEqual(missingEvidence.structuredContent.result,await native.call('incident.update',completion));
   assert.deepEqual(missingEvidence.structuredContent.result,cliResult(root,'incident.update',completion));
+  const find={contextId,browse:{query:id,limit:1}};
+  const schema=(op,side)=>new Ajv2020({strict:true}).compile(documentedSchema(op,side));
+  const attachResult=schema('workspace.attach','output');
+  const unscoped=await invoke('workspace.attach',{browse:find.browse});
+  assert.ok(attachResult(unscoped.structuredContent.result.value));
+  assert.equal(unscoped.structuredContent.result.value.reason,'no_context');
+  assert.ok(schema('workspace.attach','input')(find));
+  const discovery=await invoke('workspace.attach',find);
+  assert.deepEqual(discovery.structuredContent.result,await native.call('workspace.attach',find));
+  const choices=discovery.structuredContent.result.value;
+  assert.ok(attachResult(choices));
+  assert.ok(!('attachment' in choices));
+  const search={contextId,view:'workspace',browse:{query:id},limit:1};
+  assert.ok(schema('incident.list','input')(search));
+  assert.ok(schema('incident.list','output')(choices.page));
+  const op=(await connect(t,root,'2025-11-25','operator')).client;
+  const list=limit=>op.callTool({name:bindingMap.get('incident.list').mcpName,arguments:{...search,limit}});
+  const listPage=await list(1);
+  assert.deepEqual(listPage.structuredContent.result.value,choices.page);
+  const tooManyRows=await list(21);
+  assert.equal(tooManyRows.structuredContent.result.error.code,'INVALID_ARGUMENT');
+  assert.equal(choices.kind,'workspace');assert.equal(choices.page.items[0].ref.id,id);
+  assert.equal(choices.page.items[0].status,'open');
   const attachment=await invoke('workspace.attach',{contextId,incidentId:id});
+  assert.ok(attachResult(attachment.structuredContent.result.value));
   assert.equal(attachment.structuredContent.result.value.attachment.incidentId,id);
   const description=await native.call('system.describe',{protocolVersion:'0.1'});
   const packet=await invoke('workspace.read',{target:{systemId:description.value.systemId,contextId,incidentId:id}});
+  const validPacket=schema('workspace.read','output');
+  assert.ok(validPacket(packet.structuredContent.result.value));
+  assert.ok(!validPacket(packet.structuredContent));
+  assert.ok(!validPacket({...packet.structuredContent.result.value,$schema:'./extra.json'}));
   assert.equal(packet.structuredContent.result.value.incident.value.purpose,incident.purpose);
   const staleInput={...mutation,id:randomUUID(),idempotencyKey:'stale'},stale=await invoke('incident.create',staleInput);
   assert.equal(stale.isError,true);assert.equal(stale.structuredContent.result.error.code,'REVISION_CONFLICT');
@@ -341,6 +380,10 @@ test('every continuity tool executes a connected admitted workflow with native-e
   const memoryInput=await native.call('memory.observe',{session:memorySession,deliveryId:'sdk-source',message:{text:'Maybe preserve this wording as a proposal.',authorship:'human'}});
   assert.equal(memoryInput.ok,true,JSON.stringify(memoryInput));
   const memory=await equivalent('memory.read',{session:memorySession,sourceIds:memoryInput.value.sourceIds});
+  assert.equal(memory.recovery,undefined);
+  const inspected=await equivalent('memory.recovery.read',{session:memorySession});
+  assert.equal(inspected.recovery.projection,'current');assert.equal(inspected.recovery.enabledSessions,1);
+  assert.equal(inspected.recovery.configurationReceipts,1);assert.equal(inspected.recovery.preservedJournals,0);
   assert.equal(memory.sources[0].text,'Maybe preserve this wording as a proposal.');assert.equal(memory.pending.length,1);assert.equal(memory.worker.state,'disabled');
   const component=new SessionMemory(join(root,'runtime/session-memory.sqlite'),system.systemId);
   let assessedReceipt;
@@ -360,6 +403,14 @@ test('every continuity tool executes a connected admitted workflow with native-e
   await write('guidance.refresh',{sourceId:registeredId});
   const registration=await installGuidance(root,contextId,{additionalRefs:[ref(sourceId)]});assert.equal(registration.state,'ready');
   const guidance=await equivalent('guidance.read',{contextId,location:root});assert.equal(guidance.captures[0].text,'Observed through the actual SDK bridge');
+  const compareGuide={contextId,location:root,compare:{}};
+  const comparison=await equivalent('guidance.read',compareGuide);
+  const ajv=new Ajv2020({strict:true});
+  assert.ok(ajv.compile(documentedSchema('guidance.read','input'))(compareGuide));
+  const guideOutput=ajv.compile(documentedSchema('guidance.read','output'));
+  assert.ok(guideOutput(guidance)&&guideOutput(comparison));
+  assert.equal(comparison.comparison.matches[0].sourceId,registeredId);
+  assert.deepEqual(comparison.captures,[]);
   const sourceBinding={source:ref(registeredId),capture:guidance.captures[0].stored.ref,contentDigest:bytesDigest(guidance.captures[0].text),representation:'selected',applicability:'Only for this owned SDK bridge task.',materialOmissions:[]};
   await equivalent('memory.focus',{session:memorySession,expectedFocusRevision:1,idempotencyKey:'sdk-guidance-binding',action:{kind:'select',purposeKey:'bounded-sdk-work',guidance:[sourceBinding]}});
   const bound=await equivalent('memory.read',{session:memorySession});assert.deepEqual(bound.bindings.guidance[0].binding,sourceBinding);assert.deepEqual(bound.subscription,selected.subscription);
@@ -401,6 +452,21 @@ test('every continuity tool executes a connected admitted workflow with native-e
   const completed=await write('incident.update',{incidentId,incident:{...currentIncident.value,status:'completed'},evidence:managedEvidence});
   await write('incident.reopen',{incidentId,expectedIncidentDigest:completed.digest,state:'resting',reason:'Restore a resting purpose without activating a native goal',evidence:managedEvidence});
   const current=await equivalent('managed.status',{contextId,session:memorySession,work:workTarget,maximumBytes:65536});assert.equal(current.workApplicability.state,'historical');assert.equal(current.session.lifecycle,'closed');assert.equal(current.runs[0].state,'sealed');
+  const reviewer=await selectionData(root,system.systemId,root);
+  const paired=await assessmentFixture(reviewer);
+  const matrixResult=await equivalent('matrix.assess',await paired.prepare());
+  assert.equal(matrixResult.rows.at(-1).observation.outcome,'fail');
+  assert.equal(matrixResult.acceptance,'unassessed');
+  const candidateRecord=await reviewer.put(paired.candidate);
+  const observation=await reviewer.put({...paired.observation,inputs:paired.candidate.inputs,evidence:digest('receiving inputs')});
+  await reviewer.amend({sources:[candidateRecord,observation]});
+  const guarded=await equivalent('workspace.read',{target:reviewer.target,select:{}});
+  const challenge=await equivalent('matrix.challenge',{target:reviewer.target,select:{expected:guarded.selection.digest},
+    candidate:recordPin(candidateRecord),witness:recordPin(observation),receiver:'viewer',cell:'pair'});
+  assert.equal(challenge.state,'propose');
+  assert.deepEqual(challenge.undeclared,['decoder']);
+  const notice=await equivalent('memory.notice.read',{session:memorySession});
+  assert.deepEqual(notice.session,memorySession);
   assert.deepEqual([...seen].sort(),exposedOperations().sort());
 });
 
@@ -730,7 +796,13 @@ test('independent return distinguishes ordinary evidence, scoped publication and
  const many=await lookup(incidentId);
  await write('incident.update',{incidentId,incident:{...many.value,continuation:heads},evidence});
  const crowded={...resume,detailRefs:heads,limit:1};
+ const measured=ok(await invoke('workspace_read',{...crowded,maximumBytes:32768}));
+ const bytes=v=>Buffer.byteLength(JSON.stringify(v));
+ t.diagnostic(JSON.stringify({selected:heads.length,withOneEntry:bytes(measured),instructions:bytes(measured.instructions),
+  guidance:bytes(measured.timeline.guidance),entries:measured.timeline.entries.length}));
+ assert.equal(measured.timeline.entries.length,1);
  const all=ok(await invoke('workspace_read',crowded));
+ assert.deepEqual(all,measured);
  assert.equal(all.timeline.entries.length,1);
  assert.equal(all.omittedRefs.length,31);
  assert.ok(Buffer.byteLength(JSON.stringify(all))<=16384);

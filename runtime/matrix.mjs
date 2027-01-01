@@ -18,7 +18,8 @@ function validate(s){
  check(Buffer.byteLength(canonical(s))<=32768,'exceeds 32 KiB. Split independent claims.');
  const rows=new Map();
  for(const c of s.cells){
-  check(keys(c,'id claim axes phase integration lane needs related proof join accepted reason snapshot')&&key(c.id)&&!rows.has(c.id)&&string(c.claim),'has an invalid or duplicate claim');
+  check(keys(c,'id claim axes phase integration lane needs related proof join accepted reason snapshot')&&key(c.id)&&!rows.has(c.id),'has an invalid cell or duplicate ID');
+  check(string(c.claim),c.id+' needs a nonblank claim of at most 512 UTF-16 units without control characters');
   check(object(c.axes)&&Object.keys(c.axes).length>0&&Object.keys(c.axes).length<=12&&Object.entries(c.axes).every(([k,v])=>key(k)&&key(v)),c.id+' requires named coordinates');
   check(['empty','started','implemented','qualified'].includes(c.phase)&&['pending','partial','verified','irrelevant'].includes(c.integration)&&['active','deferred','dropped','retired'].includes(c.lane),c.id+' has an unknown state');
   check(edges(c.needs)&&edges(c.related)&&!c.needs.includes(c.id)&&!c.related.includes(c.id)&&!c.related.some(k=>c.needs.includes(k)),c.id+' has invalid dependencies');

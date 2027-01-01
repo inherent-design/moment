@@ -4,6 +4,8 @@ export type * from './captures.js';
 export type * from './cohorts.js';
 export type * from './housekeeping.js';
 export type * from './managed-work.js';
+import type {AssessmentInput,AssessmentResult,ChallengeInput,ChallengeResult,CurrentReturn,RecordPin,ReadSelection,SelectRead} from './assessment.js';
+export type * from './assessment.js';
 import type {ManagedWorkMethods,ManagedControl} from './managed-work.js';
 /** Public protocol 0.1 shapes; reference documents own semantics. Availability is catalogued separately. */
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -156,6 +158,42 @@ export interface IncidentSummary {
 export interface IncidentSummaryPage extends Page<IncidentSummary> {
   view: "summary";
   contextId: Id;
+}
+
+/** A current read of one authorized context. History is a separate status filter. */
+export interface WorkspaceFilter {
+  /** Match all words against visible purposes, IDs, and available local names. */
+  query?: string;
+  /** Defaults to open, or current (open and resting) when searching. */
+  state?: "open" | "resting" | "current" | "history";
+}
+export interface WorkspaceItem extends IncidentSummary {
+  revision: Revision;
+  /** Counts of references on the admitted incident, before reading their bodies. */
+  continuationCount: number;
+  evidenceCount: number;
+  /** One selected, readable local work head. Compare its recording with the
+   * incident. Pending counts are as recorded. Absence means unknown. */
+  recorded?: { id: Id; revision: Revision; state: Incident["status"]; pending: number; projectId?: Id };
+  /** Project links are routing evidence only. Unassigned means no verified link. */
+  link: "direct" | "shared" | "related" | "linked" | "unassigned" | "restricted";
+  aliases: string[];
+  omittedAliases: number;
+  projects: { id: Id; label: string; labelTruncated: boolean }[];
+  omittedProjects: number;
+}
+export interface IncidentWorkspacePage extends Page<WorkspaceItem> {
+  view: "workspace";
+  systemId: Id;
+  contextId: Id;
+  projectId?: Id;
+  projectLabel?: string;
+  state: "open" | "resting" | "current" | "history";
+  /** Local routing coverage is independent of authorized incident coverage. */
+  metadata: "local" | "partial" | "restricted" | "unavailable";
+  counts: { open: number; resting: number; completed: number; cancelled: number };
+  /** Number of visible matches across pages for the chosen filter. */
+  total: number;
 }
 
 export type IncidentCreation =
@@ -500,13 +538,31 @@ export type ToolPlanEnvelope = Result<{
   applied: false;
   config: { mcp_servers: Record<string, { enabled: false }> };
 }>;
+/** Local operator index. Names and registration counts have no runtime status. */
+export interface WorkspaceDirectory {
+  kind: "directory";
+  index: "projects" | "files";
+  systemId: Id;
+  /** Pin the same bounded selection when requesting a later page. */
+  digest: Digest;
+  page: number;
+  total: number;
+  more: boolean;
+  partial: boolean;
+  items: ({ projectId: Id; label: string; labelTruncated: boolean; contexts: Id[]; omittedContexts: number; locations: number }
+    | { names: string[]; omittedNames: number; incidentId?: Id })[];
+}
 export interface WorkspaceSelection {
+  /** Operator profile only. Use independently of checkout or incident selection. */
+  directory?: { index: "projects" | "files"; query?: string; page?: number; limit?: number; expectedDigest?: Digest };
   projectId?: Id;
   location?: string;
   contextId?: Id;
   incidentId?: Id;
   /** Resume only an explicitly selected context's visible work, never auto-select the final row. */
   incidentCursor?: Cursor;
+  /** Always return choices. Never select or activate even a single match. */
+  browse?: WorkspaceFilter & { limit?: number; projectName?: string };
 }
 /** Routing references only. Every subsequent operation rechecks actual credential authority. */
 export interface AttachmentTarget {
@@ -521,7 +577,10 @@ export interface Attachment extends AttachmentTarget {
   catalog: CatalogIdentity;
 }
 export type AttachmentResult =
+  | WorkspaceDirectory
   | { kind: "attached"; attachment: Attachment }
+  | { kind: "workspace"; basis: "location" | "git-worktree" | "project" | "context";
+      principalId: Id; grant?: Ref; catalog: CatalogIdentity; page: IncidentWorkspacePage }
   | { kind: "needs_selection"; reason: "no_context" | "ambiguous_project" | "ambiguous_context" | "ambiguous_incident";
       candidates: { contextId: Id; incidentId?: Id; projectId?: Id; label: string; labelTruncated?: boolean; status?: Incident["status"] }[];
       more: boolean; nextCursor?: Cursor; snapshotRevision?: Revision };
@@ -631,6 +690,8 @@ export interface WorkspaceTimeline {
   entries: TimelineEntry[];
 }
 export interface ContextPacket {
+  selection?: ReadSelection;
+  returnPoint?: CurrentReturn;
   timeline?: WorkspaceTimeline;
   attachment: Attachment;
   context: Context;
@@ -653,7 +714,9 @@ export interface ManagedMethods extends Pick<ManagedWorkMethods,'workspace.regis
   "captures.read": {input:CaptureReadInput; output:CapturePacket};
   "bindings.discover": { input: { operationId?: SurfaceOperation; cursor?: Cursor; limit?: number }; output: BindingPage };
   "workspace.attach": { input: WorkspaceSelection; output: AttachmentResult };
-  "workspace.read": { input: { target: AttachmentTarget; maximumBytes?: number; limit?: number; detailRefs?: Ref[]; includeMessages?: boolean; timeline?: TimelineSelection; knownDirectiveDigest?: Digest }; output: ContextPacket };
+  "matrix.challenge": { input: ChallengeInput; output: ChallengeResult };
+  "matrix.assess": { input: AssessmentInput; output: AssessmentResult };
+  "workspace.read": { input: { target: AttachmentTarget; select?: SelectRead; maximumBytes?: number; limit?: number; detailRefs?: Ref[]; includeMessages?: boolean; timeline?: TimelineSelection; knownDirectiveDigest?: Digest }; output: ContextPacket };
 }
 
 /** Owner-local conversational memory, independent of semantic Context identity. */
@@ -947,6 +1010,30 @@ export interface MemoryAdmission {
   admittedFocusRevision?: number;
 }
 export interface MemoryWorkerStatus { state: "disabled" | "ready" | "running" | "unavailable" | "unknown"; reason: string; model?: string }
+/** Owner-only aggregates. No session list, journal path, or checker input. */
+export interface MemoryRecovery {
+  enabledSessions: number;
+  configurationReceipts: number;
+  maximumConfigurationReceipts: number;
+  /** Comparison with the private hook hint at read time. This never repairs it. */
+  projection: "current" | "different" | "missing" | "unavailable";
+  preservedJournals: number;
+  /** Latest pre-dispatch reservation check in this service, after any transfers. */
+  lastJournalCheck?: {
+    checkedAt: Instant;
+    blockedBy: "none" | "files" | "bytes" | "both";
+    files: number;
+    maximumFiles: number;
+    bytes: number;
+    reservedBytes: number;
+    maximumBytes: number;
+    transferred: number;
+  };
+}
+/** A separate read keeps ordinary session packets compatible with earlier consumers. */
+export interface MemoryRecoveryPacket extends MemoryPacket {
+  recovery: MemoryRecovery;
+}
 export interface MemoryRead {
   /** Compare visible routing fields only. This never attaches or changes work. */
   compareWork?: AttachmentTarget;
@@ -988,6 +1075,27 @@ export interface MemoryPacket {
   /** Automatic presentation preference, separate from explicit read ceilings or model capacity. */
   presentation?: { maximumBytes: number };
   worker?: MemoryWorkerStatus;
+}
+// Keep new literal unions after the existing packet. Compiler encounter
+// order participates in its versioned schema identity.
+/** A comparison of bound, authorized records. It never attests to model receipt. */
+export interface NoticeRead {session:MemorySession}
+export interface NoticeReport {
+ kind:"moment.notice/1"; session:MemorySession; focus?:MemoryFocusState; enabled:boolean;
+ state:"unbound"|"unavailable"|"refresh"|"unknown"|"quiet"|"changed"|"withdrawn";
+ basis:"none"|"binding"|"prepared"; target?:AttachmentTarget;
+ previous?:{revision:Revision;digest:Digest};
+ current?:{revision:Revision;digest:Digest;status:string;support:string;returnPoint?:RecordPin};
+ guides:{contextId:Id;sourceId:Id;captureId?:Id;state:"current"|"withdrawn"|"unavailable"}[];
+ changes:string[]; check:string;
+}
+export interface MemoryHookInput {
+ session:MemorySession; subscriptionRevision:Revision; event:"SessionStart"|"UserPromptSubmit";
+ maximumBytes?:number; location?:string;
+}
+export interface MemoryHookOutput {
+ systemMessage?:string;
+ hookSpecificOutput?:{hookEventName:"SessionStart"|"UserPromptSubmit";additionalContext:string};
 }
 /** Only observed metrics belong here. Missing model usage and monetary cost stay absent. */
 export interface MemoryUsage { latencyMillis?: number; modelTokens?: number; inputTokens?: number; outputTokens?: number; cachedInputTokens?: number }
@@ -1100,6 +1208,9 @@ export interface Methods extends Omit<ManagedWorkMethods,'workspace.register'> {
   "housekeeping.release": {input:HousekeepingRelease; output:HousekeepingReleaseResult};
   "housekeeping.status": {input:{job?:string; proposalDigest?:Digest; maximumBytes?:number; handleIds?:Id[]}; output:HousekeepingPreparationStatus};
   "memory.read": { input: MemoryRead; output: MemoryPacket };
+  "memory.notice.read": { input: NoticeRead; output: NoticeReport };
+  "memory.hook": { input: MemoryHookInput; output: MemoryHookOutput };
+  "memory.recovery.read": { input: MemoryRead; output: MemoryRecoveryPacket };
   "memory.assessments.read": { input: MemoryAssessmentsRead; output: MemoryAssessmentPacket };
   "memory.focus": { input: MemoryFocus; output: MemoryFocusResult };
   "memory.configure": { input: MemoryConfigure; output: MemoryConfigureResult };
@@ -1130,7 +1241,7 @@ export interface Methods extends Omit<ManagedWorkMethods,'workspace.register'> {
   "schema.get": { input: Read & { schema: SchemaRef }; output: Json };
   "incident.create": { input: Mutation & { id: Id } & IncidentCreation; output: StoredIncident };
   "incident.get": { input: Read & { incidentId: Id }; output: StoredIncident };
-  "incident.list": { input: Read & { statuses?: Incident["status"][]; limit: number; cursor?: Cursor; view?: "summary" }; output: Page<StoredIncident> | IncidentSummaryPage };
+  "incident.list": { input: Read & { statuses?: Incident["status"][]; limit: number; cursor?: Cursor; view?: "summary" | "workspace"; browse?: WorkspaceFilter & { projectId?: Id } }; output: Page<StoredIncident> | IncidentSummaryPage | IncidentWorkspacePage };
   "incident.update": {
     input: Mutation & { incidentId: Id; incident: Incident; evidence: Evidence };
     output: StoredIncident;
@@ -1219,6 +1330,7 @@ export type Request = {
 /** A connected client supplies transport authentication; caller identity is not a param. */
 export interface MomentClient {
   call(method: "incident.list", input: Input<"incident.list"> & { view: "summary" }): Promise<Result<IncidentSummaryPage>>;
+  call(method: "incident.list", input: Input<"incident.list"> & { view: "workspace" }): Promise<Result<IncidentWorkspacePage>>;
   call(method: "incident.list", input: Input<"incident.list"> & { view?: never }): Promise<Result<Page<StoredIncident>>>;
   call<M extends Method>(method: M, input: Input<M>): Promise<Result<Output<M>>>;
 }
