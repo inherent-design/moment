@@ -14,7 +14,9 @@ import {fileURLToPath} from 'node:url';
 
 const archive=Buffer.from('Owned fixture archive'),release={name:'@inherent.design/moment',version:'0.2.0-preview.7',supportedFrom:['0.2.0-preview.5','0.2.0-preview.7'],sha256:createHash('sha256').update(archive).digest('hex'),integrity:'sha512-'+createHash('sha512').update(archive).digest('base64'),catalogDigest:'sha256:fixture'};
 function fixture(t,scenario={}) {
- const home=realpathSync(mkdtempSync(join(tmpdir(),'moment-upgrade-'))),moment=join(home,'.local/share/moment'),cli=join(home,'.local/share/moment-cli'),old=join(cli,'releases/0.2.0-preview.5'),recipient=join(cli,'releases',release.version),next=join(recipient,'node_modules/@inherent.design/moment'),link=join(cli,'current'),calls=[];
+ // The guarded upgrade binds a real socket under .local/share/moment/runtime.
+ const base=process.platform==='darwin'?'/tmp':tmpdir();
+ const home=realpathSync(mkdtempSync(join(base,'moment-upgrade-'))),moment=join(home,'.local/share/moment'),cli=join(home,'.local/share/moment-cli'),old=join(cli,'releases/0.2.0-preview.5'),recipient=join(cli,'releases',release.version),next=join(recipient,'node_modules/@inherent.design/moment'),link=join(cli,'current'),calls=[];
  t.after(()=>rmSync(home,{recursive:true,force:true}));
  for(const path of [join(home,'.codex'),join(moment,'runtime'),join(moment,'incidents'),old])mkdirSync(path,{recursive:true,mode:0o700});
  writeFileSync(join(moment,'registry.json'),JSON.stringify({systemId:'system',projects:[{contextIds:['context']}]}),{mode:0o600});writeFileSync(join(moment,'runtime/store.sqlite'),'owned fixture');writeFileSync(join(old,'package.json'),JSON.stringify({version:'0.2.0-preview.5'}));symlinkSync(old,link);

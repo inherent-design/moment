@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {readWorkspaceIndex,workspaceDirectory} from '../runtime/workspace-index.mjs';
+import {openHome} from '../runtime/home.mjs';
 import {readPrivateJson} from '../runtime/private-files.mjs';
 import {workLabel} from '../runtime/work-summary.mjs';
 
@@ -55,16 +56,15 @@ test('the directory stops at its fixed visit limit and discloses partial coverag
 });
 
 test('an absolute home alias is local only while it selects this store, and chains stay in bounds',t=>{
-  const {path}=files(t),root=join(path,'..'),alias=join(root,'.moment');
-  const registry={systemId:'bcacbb0d-12be-4ce8-9288-a60e5fe26bd8',projects:[]};
+  const {path}=files(t),parent=join(path,'..');
+  const home=openHome({home:parent,override:parent}),{root,alias}=home;
   const incidentId='729e2084-38a6-474b-a816-94e0fdd448fe';
   mkdirSync(join(root,'incidents',incidentId),{recursive:true});
   writeFileSync(join(root,'incidents',incidentId,'intent.md'),'private');
-  symlinkSync(root,alias,'dir');
   symlinkSync(join(alias,'incidents',incidentId,'intent.md'),join(path,'first.md'));
   symlinkSync('first.md',join(path,'second.md'));
   symlinkSync('second.md',join(path,'third.md'));
-  const list=()=>workspaceDirectory({root,alias,registry},{index:'files'});
+  const list=()=>workspaceDirectory(home,{index:'files'});
   const good=list();
   assert.equal(good.partial,false);
   assert.deepEqual(good.items,[{names:['first.md','second.md','third.md'],omittedNames:0,incidentId}]);

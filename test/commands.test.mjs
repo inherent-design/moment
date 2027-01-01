@@ -35,7 +35,8 @@ test('service questions are independent of work and do not start an uninitialize
 });
 
 test('recovery help distinguishes a stopped host check from reading session memory',t=>{
-  const parent=mkdtempSync(join(tmpdir(),'moment-recovery-start-')),root=join(parent,'new');
+  // Leave room for /runtime/moment.sock under the macOS temporary directory.
+  const parent=mkdtempSync(join(tmpdir(),'mrc-')),root=join(parent,'new');
   t.after(()=>{if(!existsSync(root)||run(root,['stop']).status===0)rmSync(parent,{recursive:true,force:true});});
   for(const topic of ['memory','managed'])assert.match(run(root,['help',topic]).stdout,/memory status can start the service/);
   assert.equal(machine(root,['managed','status'],1).error.code,'NOT_FOUND');
