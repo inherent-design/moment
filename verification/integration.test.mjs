@@ -21,8 +21,8 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 const commandEnv={PATH:process.env.PATH,HOME:process.env.HOME,CODEX_HOME:process.env.CODEX_HOME};
 
 const original='# Keep this owner comment\ncli_auth_credentials_store = "ephemeral"\n\n[mcp_servers.other]\ncommand = "/usr/bin/true"\n';
-function fixture(t,{config=true}={}) {
-  const root=realpathSync(mkdtempSync(join(tmpdir(),'mi-'))),codexHome=join(root,'c'),momentHome=join(root,'m'),target=join(codexHome,'config.toml');
+function fixture(t,{config=true,base=tmpdir()}={}) {
+  const root=realpathSync(mkdtempSync(join(base,'mi-'))),codexHome=join(root,'c'),momentHome=join(root,'m'),target=join(codexHome,'config.toml');
   const cleanups=[];t.after(async()=>{for(const cleanup of cleanups.reverse()) await cleanup();rmSync(root,{recursive:true,force:true});});
   if(config) {mkdirSync(codexHome,{mode:0o700});writeFileSync(target,original,{mode:0o600});}
   const request=(action='connect',apply=true)=>({action,codexHome,momentHome,apply});
@@ -33,7 +33,8 @@ function fixture(t,{config=true}={}) {
 const state=(result,expected)=>assert.equal(result.value?.state,expected,JSON.stringify(result));
 
 test('the local guard option belongs to the selected launcher, never the calling shell',async t=>{
-  const f=fixture(t);
+  // Leave room for the guard socket on Darwin. The long home below must still fail.
+  const f=fixture(t,{base:process.platform==='darwin'?'/tmp':tmpdir()});
   const run=(command,flags,expected=0)=>{
     const args=[cli.pathname,command,'--codex-home',f.codexHome,'--moment-home',f.momentHome,'--json',...flags];
     const env={...commandEnv,HOME:f.root,CODEX_HOME:f.codexHome,MOMENT_LOCAL_READ_GUARDS:'1'};
