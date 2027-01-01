@@ -433,6 +433,15 @@ test('byte reservation distinguishes a hard ceiling from a recoverable pressure 
   assert.deepEqual(f.memory.journalHistory(f.id),f.bytes);
 });
 
+test('a runtime directory open to other users blocks preparation before journal creation',async t=>{
+  const f=fixture(t),runtime=join(f.root,'runtime');
+  mkdirSync(runtime,{mode:0o700});
+  chmodSync(runtime,0o755);
+  await assert.rejects(f.provider.ready(),{code:'IDENTITY_CONFLICT'});
+  assert.equal(statSync(runtime).mode&0o777,0o755);
+  assert.deepEqual(readdirSync(runtime),[]);
+});
+
 test('a redirected native directory cannot create a jobs directory in another owner',async t=>{
   const f=fixture(t),foreign=join(f.root,'foreign');
   mkdirSync(foreign,{mode:0o700});mkdirSync(join(f.root,'runtime'),{mode:0o700});

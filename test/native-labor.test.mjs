@@ -67,7 +67,8 @@ test('shared native preparation is FIFO, unknown dispatch remains durable, and w
  slot.release('memory',d.id);await second;assert.equal(advanced,true);slot.release('guidance');slot.close();
 });
 test('restart after memory commit but before native settlement recovers the shared slot from exact retained receipt',async t=>{
- const root=mkdtempSync(join(tmpdir(),'moment-labor-memory-'));mkdirSync(join(root,'runtime'));const memory=new SessionMemory(join(root,'runtime/memory.sqlite'),randomUUID());
+ const root=mkdtempSync(join(tmpdir(),'moment-labor-memory-'));
+ const memory=new SessionMemory(join(root,'runtime/memory.sqlite'),randomUUID());
  const binary=join(root,'codex.mjs');writeFileSync(binary,'#!'+process.execPath+'\n'+readFileSync(new URL('./codex-memory-fixture.mjs',import.meta.url)),{mode:0o700});const credentialFile=join(root,'access.json'),claims=Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+3600})).toString('base64url');writeFileSync(credentialFile,JSON.stringify({tokens:{access_token:'fixture.'+claims+'.signature',account_id:'normal'}}),{mode:0o600});
  const session={runtimeId:'owned',sessionId:randomUUID()},engine=new CodexMemoryProvider(root,{binary,credentialFile}),first=new NativeLabor(root),provider=first.provider('memory',engine);
  memory.observe({session,deliveryId:randomUUID(),message:{text:'Preserve this exact wording.',authorship:'human'}});
